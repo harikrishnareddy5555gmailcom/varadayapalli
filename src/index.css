@@ -1,0 +1,234 @@
+/* Fonts loaded via <link> in index.html for faster preconnect */
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ==============================================
+   VILLAGE CONNECT PLATFORM - DESIGN SYSTEM
+   All colors must be HSL. All tokens here.
+   ============================================== */
+
+@layer base {
+  :root {
+    /* Brand Colors - Village Green Palette */
+    --background: 120 20% 97%;
+    --foreground: 140 40% 10%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 140 40% 10%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 140 40% 10%;
+
+    /* Primary - Forest Green */
+    --primary: 142 70% 30%;
+    --primary-foreground: 0 0% 100%;
+    --primary-light: 142 60% 42%;
+    --primary-dark: 142 80% 20%;
+
+    /* Secondary - Warm Earth */
+    --secondary: 38 80% 92%;
+    --secondary-foreground: 38 60% 25%;
+
+    /* Muted */
+    --muted: 120 15% 93%;
+    --muted-foreground: 140 15% 45%;
+
+    /* Accent - Golden Yellow */
+    --accent: 45 95% 55%;
+    --accent-foreground: 40 80% 15%;
+
+    /* Status Colors */
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 142 70% 30%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 90% 50%;
+    --warning-foreground: 38 80% 15%;
+    --info: 210 80% 50%;
+    --info-foreground: 0 0% 100%;
+
+    --border: 140 20% 87%;
+    --input: 140 20% 87%;
+    --ring: 142 70% 30%;
+
+    --radius: 0.75rem;
+
+    /* Sidebar */
+    --sidebar-background: 142 55% 22%;
+    --sidebar-foreground: 120 30% 92%;
+    --sidebar-primary: 45 95% 55%;
+    --sidebar-primary-foreground: 40 80% 15%;
+    --sidebar-accent: 142 50% 30%;
+    --sidebar-accent-foreground: 120 30% 95%;
+    --sidebar-border: 142 40% 28%;
+    --sidebar-ring: 45 95% 55%;
+
+    /* Gradients */
+    --gradient-primary: linear-gradient(135deg, hsl(142 70% 30%), hsl(160 65% 25%));
+    --gradient-hero: linear-gradient(160deg, hsl(142 70% 28%) 0%, hsl(160 60% 22%) 50%, hsl(40 70% 35%) 100%);
+    --gradient-card: linear-gradient(145deg, hsl(0 0% 100%), hsl(120 20% 97%));
+    --gradient-accent: linear-gradient(135deg, hsl(45 95% 55%), hsl(38 90% 50%));
+
+    /* Shadows */
+    --shadow-sm: 0 1px 3px hsl(140 30% 15% / 0.08);
+    --shadow-md: 0 4px 12px hsl(140 30% 15% / 0.12);
+    --shadow-lg: 0 8px 24px hsl(140 30% 15% / 0.16);
+    --shadow-card: 0 2px 8px hsl(140 30% 15% / 0.08), 0 0 0 1px hsl(140 20% 87%);
+  }
+
+  /* ── Dark Mode Tokens ───────────────────────────────────── */
+  .dark {
+    --background: 140 20% 7%;
+    --foreground: 120 15% 92%;
+
+    --card: 140 18% 10%;
+    --card-foreground: 120 15% 92%;
+
+    --popover: 140 18% 11%;
+    --popover-foreground: 120 15% 92%;
+
+    --primary: 142 60% 42%;
+    --primary-foreground: 0 0% 100%;
+    --primary-light: 142 55% 52%;
+    --primary-dark: 142 70% 28%;
+
+    --secondary: 38 40% 18%;
+    --secondary-foreground: 38 60% 75%;
+
+    --muted: 140 15% 14%;
+    --muted-foreground: 140 12% 58%;
+
+    --accent: 45 85% 50%;
+    --accent-foreground: 40 80% 10%;
+
+    --destructive: 0 75% 55%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 142 60% 38%;
+    --success-foreground: 0 0% 100%;
+    --warning: 38 85% 48%;
+    --warning-foreground: 38 80% 10%;
+    --info: 210 75% 55%;
+    --info-foreground: 0 0% 100%;
+
+    --border: 140 15% 18%;
+    --input: 140 15% 18%;
+    --ring: 142 60% 42%;
+
+    --sidebar-background: 140 22% 8%;
+    --sidebar-foreground: 120 20% 88%;
+    --sidebar-primary: 45 85% 50%;
+    --sidebar-primary-foreground: 40 80% 10%;
+    --sidebar-accent: 140 18% 13%;
+    --sidebar-accent-foreground: 120 20% 92%;
+    --sidebar-border: 140 18% 14%;
+    --sidebar-ring: 45 85% 50%;
+
+    --gradient-primary: linear-gradient(135deg, hsl(142 60% 38%), hsl(160 55% 30%));
+    --gradient-hero: linear-gradient(160deg, hsl(142 60% 25%) 0%, hsl(160 50% 18%) 50%, hsl(40 60% 25%) 100%);
+    --gradient-card: linear-gradient(145deg, hsl(140 18% 11%), hsl(140 20% 9%));
+    --gradient-accent: linear-gradient(135deg, hsl(45 85% 50%), hsl(38 80% 45%));
+
+    --shadow-sm: 0 1px 3px hsl(0 0% 0% / 0.3);
+    --shadow-md: 0 4px 12px hsl(0 0% 0% / 0.4);
+    --shadow-lg: 0 8px 24px hsl(0 0% 0% / 0.5);
+    --shadow-card: 0 2px 8px hsl(0 0% 0% / 0.3), 0 0 0 1px hsl(140 15% 18%);
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    font-family: 'Poppins', 'Noto Sans Telugu', sans-serif;
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: 'Poppins', sans-serif;
+    font-weight: 600;
+  }
+}
+
+@layer components {
+  /* Village Platform Card */
+  .vcp-card {
+    @apply bg-card rounded-xl border border-border shadow-sm;
+    box-shadow: var(--shadow-card);
+  }
+
+  /* Feed Post Card */
+  .feed-card {
+    @apply bg-card rounded-xl border border-border transition-all duration-200;
+    box-shadow: var(--shadow-sm);
+  }
+  .feed-card:hover {
+    box-shadow: var(--shadow-md);
+  }
+
+  /* Primary gradient button */
+  .btn-primary-gradient {
+    background: var(--gradient-primary);
+    @apply text-white font-semibold rounded-lg px-6 py-2.5 transition-all duration-200;
+    box-shadow: 0 2px 8px hsl(142 70% 30% / 0.3);
+  }
+  .btn-primary-gradient:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 4px 16px hsl(142 70% 30% / 0.4);
+  }
+
+  /* Status badges */
+  .badge-pending {
+    @apply bg-warning/15 text-yellow-700 border border-warning/30 rounded-full px-3 py-0.5 text-xs font-medium;
+  }
+  .badge-active {
+    @apply bg-success/15 text-green-700 border border-success/30 rounded-full px-3 py-0.5 text-xs font-medium;
+  }
+  .badge-banned {
+    @apply bg-destructive/15 text-red-700 border border-destructive/30 rounded-full px-3 py-0.5 text-xs font-medium;
+  }
+
+  /* Sidebar link */
+  .nav-link {
+    @apply flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all duration-150;
+  }
+  .nav-link:hover {
+    background: hsl(var(--sidebar-accent));
+    color: hsl(var(--sidebar-accent-foreground));
+  }
+  .nav-link.active {
+    background: hsl(var(--sidebar-primary));
+    color: hsl(var(--sidebar-primary-foreground));
+  }
+
+  /* Telugu text helper */
+  .telugu {
+    font-family: 'Noto Sans Telugu', sans-serif;
+  }
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: hsl(var(--muted)); border-radius: 3px; }
+::-webkit-scrollbar-thumb { background: hsl(var(--primary) / 0.4); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: hsl(var(--primary) / 0.6); }
+
+/* Animations */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes slideInLeft {
+  from { opacity: 0; transform: translateX(-16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes pulse-green {
+  0%, 100% { box-shadow: 0 0 0 0 hsl(142 70% 30% / 0.4); }
+  50% { box-shadow: 0 0 0 8px hsl(142 70% 30% / 0); }
+}
+
+.animate-fade-in-up { animation: fadeInUp 0.4s ease-out forwards; }
+.animate-fade-in { animation: fadeInUp 0.3s ease-out forwards; }
+.animate-slide-in-left { animation: slideInLeft 0.3s ease-out forwards; }
+.animate-pulse-green { animation: pulse-green 2s infinite; }

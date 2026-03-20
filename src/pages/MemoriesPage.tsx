@@ -1,0 +1,4163 @@
+// import React, { useRef, useState, useCallback } from 'react';
+// import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+// import { formatDistanceToNow } from 'date-fns';
+// import { Camera, MapPin, Trash2, X, Loader2, ImagePlus, BookHeart, Play, Video, XCircle } from 'lucide-react';
+// import { supabase } from '@/services/supabaseService';
+// import { useAuth } from '@/contexts/AuthContext';
+// import { useVillage } from '@/contexts/VillageContext';
+// import { Button } from '@/components/ui/button';
+// import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
+// import { toast } from 'sonner';
+// import { cn } from '@/lib/utils';
+// import { compressImages } from '@/lib/imageCompression';
+// import MediaLightbox, { MediaItem } from '@/components/MediaLightbox';
+
+// interface Memory {
+//   id: string;
+//   caption: string | null;
+//   image_urls: string[];
+//   location_tag: string | null;
+//   created_at: string;
+//   author_id: string;
+//   profiles: { full_name: string; avatar_url: string | null } | null;
+// }
+
+// function isVideo(url: string) {
+//   return /\.(mp4|mov|webm|ogg|m4v)(\?|$)/i.test(url);
+// }
+
+// function toMediaItems(urls: string[]): MediaItem[] {
+//   return urls.map(url => ({ url, type: isVideo(url) ? 'video' : 'image' }));
+// }
+
+// interface UploadProgress {
+//   loaded: number;
+//   total: number;
+//   fileName: string;
+//   fileIndex: number;
+//   totalFiles: number;
+// }
+
+// const MemoriesPage: React.FC = () => {
+//   const { user, profile, role } = useAuth();
+//   const { currentVillage } = useVillage();
+//   const qc = useQueryClient();
+
+//   const [caption, setCaption] = useState('');
+//   const [locationTag, setLocationTag] = useState('');
+//   const [showLocation, setShowLocation] = useState(false);
+//   const [mediaFiles, setMediaFiles] = useState<File[]>([]);
+//   const [mediaPreviews, setMediaPreviews] = useState<{ url: string; type: 'image' | 'video' }[]>([]);
+//   const [uploading, setUploading] = useState(false);
+//   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+//   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; index: number } | null>(null);
+
+//   // Abort controller ref for cancellation
+//   const abortRef = useRef<AbortController | null>(null);
+//   const isCancelledRef = useRef(false);
+//   const fileInputRef = useRef<HTMLInputElement>(null);
+
+//   const isAdmin = role === 'admin' || role === 'super_admin' || role === 'moderator';
+
+//   const { data: memories = [], isLoading } = useQuery({
+//     queryKey: ['memories', currentVillage?.id],
+//     queryFn: async () => {
+//       const { data, error } = await (supabase as any)
+//         .from('memories')
+//         .select('*, profiles!memories_author_id_fkey(full_name, avatar_url)')
+//         .eq('village_id', currentVillage!.id)
+//         .order('created_at', { ascending: false });
+//       if (error) throw error;
+//       return (data ?? []) as Memory[];
+//     },
+//     enabled: !!currentVillage?.id,
+//   });
+
+//   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+//     const files = Array.from(e.target.files ?? []).slice(0, 6 - mediaFiles.length);
+//     if (!files.length) return;
+//     // Images max 20MB, videos max 500MB
+//     const valid = files.filter(f => {
+//       if (f.type.startsWith('video/')) return f.size <= 500 * 1024 * 1024;
+//       return f.size <= 20 * 1024 * 1024;
+//     });
+//     if (valid.length < files.length) toast.error('Some files exceed limits (images: 20MB, videos: 500MB)');
+
+//     const newPreviews = valid.map(f => ({
+//       url: URL.createObjectURL(f),
+//       type: f.type.startsWith('video/') ? 'video' as const : 'image' as const,
+//     }));
+//     setMediaFiles(prev => [...prev, ...valid].slice(0, 6));
+//     setMediaPreviews(prev => [...prev, ...newPreviews].slice(0, 6));
+//     if (fileInputRef.current) fileInputRef.current.value = '';
+//   };
+
+//   const removeMedia = (i: number) => {
+//     URL.revokeObjectURL(mediaPreviews[i].url);
+//     setMediaFiles(f => f.filter((_, idx) => idx !== i));
+//     setMediaPreviews(p => p.filter((_, idx) => idx !== i));
+//   };
+
+//   const handleCancel = useCallback(() => {
+//     isCancelledRef.current = true;
+//     abortRef.current?.abort();
+//     setUploading(false);
+//     setUploadProgress(null);
+//     toast.info('Upload cancelled');
+//   }, []);
+
+//   /**
+//    * Upload a file with XMLHttpRequest so we can track progress + cancel.
+//    * Returns the public URL.
+//    */
+//   const uploadWithProgress = useCallback(
+//     (file: File, path: string, bucket: string, fileIndex: number, totalFiles: number): Promise<string> => {
+//       return new Promise((resolve, reject) => {
+//         if (isCancelledRef.current) { reject(new Error('cancelled')); return; }
+
+//         // Get upload URL via Supabase signed URL approach
+//         // We'll use fetch with manual progress tracking via XHR
+//         const url = `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/${bucket}/${path}`;
+//         const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+//         const { data: { session } } = { data: { session: null as any } };
+
+//         // Use XHR for progress
+//         const xhr = new XMLHttpRequest();
+
+//         // Store abort handle
+//         const prevAbort = abortRef.current;
+//         abortRef.current = new AbortController();
+//         abortRef.current.signal.addEventListener('abort', () => xhr.abort());
+
+//         xhr.upload.addEventListener('progress', (e) => {
+//           if (e.lengthComputable) {
+//             setUploadProgress({
+//               loaded: e.loaded,
+//               total: e.total,
+//               fileName: file.name,
+//               fileIndex,
+//               totalFiles,
+//             });
+//           }
+//         });
+
+//         xhr.addEventListener('load', async () => {
+//           if (xhr.status >= 200 && xhr.status < 300) {
+//             const { data } = supabase.storage.from(bucket).getPublicUrl(path);
+//             resolve(data.publicUrl);
+//           } else {
+//             reject(new Error(`Upload failed: ${xhr.statusText}`));
+//           }
+//         });
+
+//         xhr.addEventListener('error', () => reject(new Error('Upload network error')));
+//         xhr.addEventListener('abort', () => reject(new Error('cancelled')));
+
+//         xhr.open('POST', url);
+
+//         // Get session for auth header
+//         supabase.auth.getSession().then(({ data: { session } }) => {
+//           if (isCancelledRef.current) { xhr.abort(); reject(new Error('cancelled')); return; }
+//           xhr.setRequestHeader('Authorization', `Bearer ${session?.access_token ?? key}`);
+//           xhr.setRequestHeader('x-upsert', 'false');
+//           xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+//           xhr.send(file);
+//         });
+//       });
+//     },
+//     [],
+//   );
+
+//   const uploadMedia = async (): Promise<string[]> => {
+//     const urls: string[] = [];
+//     isCancelledRef.current = false;
+
+//     const imageFiles = mediaFiles.filter(f => f.type.startsWith('image/'));
+//     const videoFiles = mediaFiles.filter(f => f.type.startsWith('video/'));
+//     const totalFiles = imageFiles.length + videoFiles.length;
+//     let fileIndex = 0;
+
+//     // Compress images (no quality loss — just resize if oversized)
+//     const compressed = await compressImages(imageFiles, 'memory');
+//     for (const file of compressed) {
+//       if (isCancelledRef.current) throw new Error('cancelled');
+//       const ext = 'webp';
+//       const path = `${user!.id}/memories/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+//       const publicUrl = await uploadWithProgress(file, path, 'memory-gallery', fileIndex, totalFiles);
+//       urls.push(publicUrl);
+//       fileIndex++;
+//     }
+
+//     // Upload videos as-is (NO compression — preserve quality)
+//     for (const file of videoFiles) {
+//       if (isCancelledRef.current) throw new Error('cancelled');
+//       const ext = file.name.split('.').pop() ?? 'mp4';
+//       const path = `${user!.id}/memories/vid-${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+//       const publicUrl = await uploadWithProgress(file, path, 'memory-gallery', fileIndex, totalFiles);
+//       urls.push(publicUrl);
+//       fileIndex++;
+//     }
+//     return urls;
+//   };
+
+//   const addMutation = useMutation({
+//     mutationFn: async () => {
+//       if (!mediaFiles.length && !caption.trim()) throw new Error('Add at least one photo/video or a caption');
+//       setUploading(true);
+//       const mediaUrls = await uploadMedia();
+//       setUploading(false);
+//       setUploadProgress(null);
+//       const { error } = await (supabase as any).from('memories').insert({
+//         village_id: currentVillage!.id,
+//         author_id: user!.id,
+//         caption: caption.trim() || null,
+//         image_urls: mediaUrls,
+//         location_tag: locationTag.trim() || null,
+//       });
+//       if (error) throw error;
+//     },
+//     onSuccess: () => {
+//       setCaption('');
+//       setLocationTag('');
+//       setShowLocation(false);
+//       mediaPreviews.forEach(p => URL.revokeObjectURL(p.url));
+//       setMediaFiles([]);
+//       setMediaPreviews([]);
+//       qc.invalidateQueries({ queryKey: ['memories'] });
+//       toast.success('Memory shared! 📸');
+//     },
+//     onError: (e: Error) => {
+//       setUploading(false);
+//       setUploadProgress(null);
+//       if (e.message !== 'cancelled') toast.error(e.message);
+//     },
+//   });
+
+//   const deleteMutation = useMutation({
+//     mutationFn: async (id: string) => {
+//       const { error } = await (supabase as any).from('memories').delete().eq('id', id);
+//       if (error) throw error;
+//     },
+//     onSuccess: () => { qc.invalidateQueries({ queryKey: ['memories'] }); toast.success('Memory removed'); },
+//   });
+
+//   const isPending = addMutation.isPending || uploading;
+
+//   // Progress display
+//   const progressPercent = uploadProgress
+//     ? Math.round((uploadProgress.loaded / uploadProgress.total) * 100)
+//     : 0;
+
+//   return (
+//     <div className="p-4 lg:p-6 max-w-2xl mx-auto space-y-4">
+//       {/* Header */}
+//       <div className="flex items-center gap-3">
+//         <BookHeart size={24} className="text-primary" />
+//         <div>
+//           <h1 className="text-2xl font-bold text-foreground">Village Memories</h1>
+//           <p className="text-muted-foreground text-sm">Share moments & milestones / గ్రామ జ్ఞాపకాలు</p>
+//         </div>
+//       </div>
+
+//       {/* Add Memory Card */}
+//       <div className="vcp-card p-4">
+//         <div className="flex gap-3">
+//           <Avatar className="w-9 h-9 flex-shrink-0">
+//             <AvatarImage src={profile?.avatar_url ?? ''} />
+//             <AvatarFallback className="bg-primary text-primary-foreground text-sm font-bold">
+//               {profile?.full_name?.charAt(0)?.toUpperCase() ?? 'U'}
+//             </AvatarFallback>
+//           </Avatar>
+//           <div className="flex-1">
+//             <textarea
+//               placeholder="Share a village memory, celebration or special moment... 🎉"
+//               value={caption}
+//               onChange={e => setCaption(e.target.value)}
+//               className="w-full resize-none bg-muted/50 rounded-xl p-3 text-sm text-foreground placeholder:text-muted-foreground border-0 outline-none focus:ring-1 focus:ring-primary/50 min-h-[70px]"
+//             />
+
+//             {/* Media Previews */}
+//             {mediaPreviews.length > 0 && (
+//               <div className={cn("mt-2 gap-1.5", mediaPreviews.length === 1 ? "flex" : "grid grid-cols-3")}>
+//                 {mediaPreviews.map((item, i) => (
+//                   <div key={i} className="relative group rounded-lg overflow-hidden bg-black">
+//                     {item.type === 'video' ? (
+//                       <div className="w-full h-24 flex flex-col items-center justify-center bg-muted/60 gap-1">
+//                         <Video size={20} className="text-primary" />
+//                         <span className="text-xs text-muted-foreground">{mediaFiles[i]?.name?.slice(0, 14) ?? 'Video'}</span>
+//                         <span className="text-[10px] text-muted-foreground/70">
+//                           {mediaFiles[i] ? (mediaFiles[i].size / (1024 * 1024)).toFixed(1) + ' MB' : ''}
+//                         </span>
+//                       </div>
+//                     ) : (
+//                       <img src={item.url} alt="" className="w-full h-24 object-cover" />
+//                     )}
+//                     <button
+//                       onClick={() => removeMedia(i)}
+//                       className="absolute top-1 right-1 w-5 h-5 bg-black/70 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
+//                     >
+//                       <X size={10} className="text-white" />
+//                     </button>
+//                   </div>
+//                 ))}
+//               </div>
+//             )}
+
+//             {/* Upload Progress Bar */}
+//             {isPending && uploadProgress && (
+//               <div className="mt-3 space-y-1.5">
+//                 <div className="flex items-center justify-between text-xs text-muted-foreground">
+//                   <span className="flex items-center gap-1.5">
+//                     <Loader2 size={12} className="animate-spin text-primary" />
+//                     Uploading {uploadProgress.fileIndex + 1} of {uploadProgress.totalFiles}
+//                     {' · '}<span className="text-foreground font-medium truncate max-w-[120px]">{uploadProgress.fileName}</span>
+//                   </span>
+//                   <span className="font-semibold text-primary">{progressPercent}%</span>
+//                 </div>
+//                 <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
+//                   <div
+//                     className="h-full bg-primary rounded-full transition-all duration-300"
+//                     style={{ width: `${progressPercent}%` }}
+//                   />
+//                 </div>
+//                 <p className="text-[10px] text-muted-foreground">
+//                   {(uploadProgress.loaded / (1024 * 1024)).toFixed(1)} MB / {(uploadProgress.total / (1024 * 1024)).toFixed(1)} MB
+//                 </p>
+//               </div>
+//             )}
+
+//             {isPending && !uploadProgress && (
+//               <div className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
+//                 <Loader2 size={12} className="animate-spin text-primary" />
+//                 Preparing upload…
+//               </div>
+//             )}
+
+//             {showLocation && (
+//               <div className="mt-2 flex items-center gap-2 bg-muted/50 rounded-lg px-3 py-2">
+//                 <MapPin size={14} className="text-primary flex-shrink-0" />
+//                 <input
+//                   type="text"
+//                   placeholder="Add location..."
+//                   value={locationTag}
+//                   onChange={e => setLocationTag(e.target.value)}
+//                   className="flex-1 text-sm bg-transparent border-0 outline-none text-foreground placeholder:text-muted-foreground"
+//                 />
+//                 <button onClick={() => setShowLocation(false)}><X size={14} className="text-muted-foreground" /></button>
+//               </div>
+//             )}
+
+//             <div className="flex items-center justify-between mt-3">
+//               <div className="flex gap-1">
+//                 {!isPending && (
+//                   <>
+//                     <button
+//                       onClick={() => setShowLocation(!showLocation)}
+//                       className={cn("p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors", showLocation && "text-primary bg-primary/10")}
+//                       title="Add location"
+//                     >
+//                       <MapPin size={16} />
+//                     </button>
+//                     <button
+//                       onClick={() => fileInputRef.current?.click()}
+//                       disabled={mediaPreviews.length >= 6}
+//                       className={cn("p-1.5 rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors", mediaPreviews.length >= 6 && "opacity-40 cursor-not-allowed")}
+//                       title="Add photos or videos (max 6)"
+//                     >
+//                       <ImagePlus size={16} />
+//                     </button>
+//                   </>
+//                 )}
+//                 <input
+//                   ref={fileInputRef}
+//                   type="file"
+//                   accept="image/*,video/*"
+//                   multiple
+//                   className="hidden"
+//                   onChange={handleFileSelect}
+//                 />
+//               </div>
+//               <div className="flex gap-2">
+//                 {/* Cancel button during upload */}
+//                 {isPending && (
+//                   <Button
+//                     size="sm"
+//                     variant="outline"
+//                     className="text-xs border-destructive/30 text-destructive hover:bg-destructive/10"
+//                     onClick={handleCancel}
+//                   >
+//                     <XCircle size={13} className="mr-1" /> Cancel
+//                   </Button>
+//                 )}
+//                 <Button
+//                   size="sm"
+//                   className="btn-primary-gradient text-xs"
+//                   onClick={() => addMutation.mutate()}
+//                   disabled={isPending || (!caption.trim() && mediaFiles.length === 0)}
+//                 >
+//                   {isPending
+//                     ? <><Loader2 size={13} className="animate-spin mr-1" />Uploading…</>
+//                     : <><Camera size={13} className="mr-1" />Share Memory</>}
+//                 </Button>
+//               </div>
+//             </div>
+//           </div>
+//         </div>
+//       </div>
+
+//       {/* Lightbox */}
+//       {lightbox && (
+//         <MediaLightbox
+//           items={lightbox.items}
+//           initialIndex={lightbox.index}
+//           onClose={() => setLightbox(null)}
+//         />
+//       )}
+
+//       {/* Memories Grid */}
+//       {isLoading ? (
+//         Array.from({ length: 3 }).map((_, i) => <div key={i} className="vcp-card h-64 animate-pulse" />)
+//       ) : memories.length === 0 ? (
+//         <div className="vcp-card p-12 text-center">
+//           <Camera size={40} className="mx-auto mb-3 text-muted-foreground/40" />
+//           <p className="text-muted-foreground text-sm">No memories shared yet. Be the first!</p>
+//           <p className="text-muted-foreground/60 text-xs mt-1">ఇంకా జ్ఞాపకాలు పంచుకోలేదు</p>
+//         </div>
+//       ) : (
+//         <div className="space-y-4">
+//           {memories.map(memory => {
+//             const mediaItems = toMediaItems(memory.image_urls);
+//             return (
+//               <div key={memory.id} className="vcp-card p-4">
+//                 {/* Author */}
+//                 <div className="flex items-center justify-between mb-3">
+//                   <div className="flex items-center gap-2.5">
+//                     <Avatar className="w-9 h-9">
+//                       <AvatarImage src={memory.profiles?.avatar_url ?? ''} />
+//                       <AvatarFallback className="bg-primary/15 text-primary font-bold text-sm">
+//                         {memory.profiles?.full_name?.charAt(0)?.toUpperCase() ?? 'U'}
+//                       </AvatarFallback>
+//                     </Avatar>
+//                     <div>
+//                       <p className="font-semibold text-sm text-foreground">{memory.profiles?.full_name ?? 'Unknown'}</p>
+//                       <div className="flex items-center gap-2 text-xs text-muted-foreground">
+//                         <span>{formatDistanceToNow(new Date(memory.created_at), { addSuffix: true })}</span>
+//                         {memory.location_tag && (
+//                           <><span>·</span><MapPin size={11} /><span>{memory.location_tag}</span></>
+//                         )}
+//                       </div>
+//                     </div>
+//                   </div>
+//                   {(user?.id === memory.author_id || isAdmin) && (
+//                     <button
+//                       onClick={() => deleteMutation.mutate(memory.id)}
+//                       className="text-muted-foreground hover:text-destructive p-1 rounded transition-colors"
+//                       title="Delete memory"
+//                     >
+//                       <Trash2 size={14} />
+//                     </button>
+//                   )}
+//                 </div>
+
+//                 {memory.caption && (
+//                   <p className="text-sm text-foreground leading-relaxed mb-3">{memory.caption}</p>
+//                 )}
+
+//                 {/* Media Grid */}
+//                 {mediaItems.length > 0 && (
+//                   <div className={cn(
+//                     "rounded-xl overflow-hidden",
+//                     mediaItems.length === 1 && "aspect-video",
+//                     mediaItems.length === 2 && "grid grid-cols-2 gap-0.5",
+//                     mediaItems.length >= 3 && "grid grid-cols-3 gap-0.5",
+//                   )}>
+//                     {mediaItems.map((item, i) => (
+//                       <div
+//                         key={i}
+//                         className={cn(
+//                           "relative overflow-hidden cursor-pointer group",
+//                           mediaItems.length === 1 ? "h-full" : "h-40",
+//                           "bg-muted"
+//                         )}
+//                         onClick={() => setLightbox({ items: mediaItems, index: i })}
+//                       >
+//                         {item.type === 'video' ? (
+//                           <div className="w-full h-full flex items-center justify-center bg-black/80 relative">
+//                             <video
+//                               src={item.url}
+//                               className="w-full h-full object-cover opacity-60"
+//                               muted
+//                               preload="metadata"
+//                             />
+//                             <div className="absolute inset-0 flex items-center justify-center">
+//                               <div className="w-12 h-12 rounded-full bg-white/90 flex items-center justify-center shadow-lg group-hover:bg-white transition-colors">
+//                                 <Play size={20} className="text-black ml-0.5" />
+//                               </div>
+//                             </div>
+//                           </div>
+//                         ) : (
+//                           <img
+//                             src={item.url}
+//                             alt=""
+//                             className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
+//                             loading="lazy"
+//                           />
+//                         )}
+//                       </div>
+//                     ))}
+//                   </div>
+//                 )}
+//               </div>
+//             );
+//           })}
+//         </div>
+//       )}
+//     </div>
+//   );
+// };
+
+// export default MemoriesPage;
+// import React, { useState, useRef, useMemo } from "react";
+// import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+// import { formatDistanceToNow } from "date-fns";
+// import {
+//   Camera,
+//   Loader2,
+//   Trash2,
+//   Heart,
+//   MessageCircle,
+//   Star,
+//   Download
+// } from "lucide-react";
+
+// import { supabase } from "@/services/supabaseService";
+// import { useAuth } from "@/contexts/AuthContext";
+// import { useVillage } from "@/contexts/VillageContext";
+
+// import { Button } from "@/components/ui/button";
+// import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+// import { toast } from "sonner";
+
+// import { compressImages } from "@/lib/imageCompression";
+// import CommentsModal from "@/components/memories/CommentsModal";
+
+// interface Memory {
+//   id: string;
+//   caption: string | null;
+//   image_urls: string[];
+//   location_tag: string | null;
+//   created_at: string;
+//   author_id: string;
+//   is_featured: boolean;
+//   profiles: {
+//     full_name: string;
+//     avatar_url: string | null;
+//   } | null;
+// }
+
+// function isVideo(url: string) {
+//   return /\.(mp4|mov|webm|ogg|m4v)$/i.test(url);
+// }
+
+// export default function MemoriesPage() {
+//   const { user, profile, role } = useAuth();
+//   const { currentVillage } = useVillage();
+//   const qc = useQueryClient();
+
+//   const fileInputRef = useRef<HTMLInputElement>(null);
+
+//   const [caption, setCaption] = useState("");
+//   const [mediaFiles, setMediaFiles] = useState<File[]>([]);
+//   const [mediaPreviews, setMediaPreviews] = useState<string[]>([]);
+//   const [uploading, setUploading] = useState(false);
+//   const [commentMemoryId, setCommentMemoryId] = useState<string | null>(null);
+
+
+//   const isAdmin =
+//     role === "admin" || role === "super_admin" || role === "moderator";
+//   const isSuperAdmin = role === "super_admin";
+
+//   /*
+//   ==========================
+//   FETCH MEMORIES
+//   ==========================
+//   */
+
+//  const { data: memories = [], isLoading } = useQuery({
+//   queryKey: ["memories", currentVillage?.id],
+//   enabled: !!currentVillage?.id,
+//   queryFn: async () => {
+
+//     const { data, error } = await (supabase as any)
+//       .from("memories")
+//       .select(`
+//         id,
+//         caption,
+//         image_urls,
+//         location_tag,
+//         created_at,
+//         author_id,
+//         is_featured,
+//         profiles(full_name, avatar_url)
+//       `)
+//       .eq("village_id", currentVillage!.id)
+//       .eq("is_hidden", false)
+//       .order("created_at", { ascending: false });
+
+//     if (error) throw error;
+
+//     return data ?? [];
+
+//   }
+// });
+
+//   /*
+//   ==========================
+//   GROUP MEMORIES BY YEAR
+//   ==========================
+//   */
+
+//   const grouped = useMemo(() => {
+//     const groups: Record<string, Memory[]> = {};
+
+//     memories.forEach((m) => {
+//       const year = new Date(m.created_at).getFullYear().toString();
+
+//       if (!groups[year]) groups[year] = [];
+
+//       groups[year].push(m);
+//     });
+
+//     return groups;
+//   }, [memories]);
+
+//   /*
+//   ==========================
+//   UPLOAD MEDIA
+//   ==========================
+//   */
+
+//   const uploadMedia = async () => {
+//     const urls: string[] = [];
+
+//     const imageFiles = mediaFiles.filter((f) =>
+//       f.type.startsWith("image/")
+//     );
+
+//     const videoFiles = mediaFiles.filter((f) =>
+//       f.type.startsWith("video/")
+//     );
+
+//     const compressed = await compressImages(imageFiles, "memory");
+
+//     for (const file of compressed) {
+//       const path = `${user!.id}/memories/${Date.now()}-${Math.random()}.webp`;
+
+//       const { error } = await supabase.storage
+//         .from("memory-gallery")
+//         .upload(path, file);
+
+//       if (error) throw error;
+
+//       const { data } = supabase.storage
+//         .from("memory-gallery")
+//         .getPublicUrl(path);
+
+//       urls.push(data.publicUrl);
+//     }
+
+//     for (const file of videoFiles) {
+//       const ext = file.name.split(".").pop() ?? "mp4";
+
+//       const path = `${user!.id}/memories/${Date.now()}-${Math.random()}.${ext}`;
+
+//       const { error } = await supabase.storage
+//         .from("memory-gallery")
+//         .upload(path, file);
+
+//       if (error) throw error;
+
+//       const { data } = supabase.storage
+//         .from("memory-gallery")
+//         .getPublicUrl(path);
+
+//       urls.push(data.publicUrl);
+//     }
+
+//     return urls;
+//   };
+
+//   /*
+//   ==========================
+//   ADD MEMORY
+//   ==========================
+//   */
+
+//   const addMutation = useMutation({
+//     mutationFn: async () => {
+//       if (!caption.trim() && mediaFiles.length === 0)
+//         throw new Error("Add text or media");
+
+//       setUploading(true);
+
+//       const mediaUrls = await uploadMedia();
+
+//       const { error } = await supabase.from("memories").insert({
+//         village_id: currentVillage!.id,
+//         author_id: user!.id,
+//         caption,
+//         image_urls: mediaUrls
+//       });
+
+//       if (error) throw error;
+//     },
+
+//     onSuccess: () => {
+//       setCaption("");
+//       setMediaFiles([]);
+//       setMediaPreviews([]);
+//       setUploading(false);
+
+//       qc.invalidateQueries({ queryKey: ["memories"] });
+
+//       toast.success("Memory shared!");
+//     },
+
+//     onError: (e: any) => {
+//       setUploading(false);
+//       toast.error(e.message);
+//     }
+//   });
+
+//   /*
+//   ==========================
+//   DELETE MEMORY
+//   ==========================
+//   */
+
+//   const deleteMutation = useMutation({
+//     mutationFn: async (id: string) => {
+//       const { error } = await supabase
+//         .from("memories")
+//         .delete()
+//         .eq("id", id);
+
+//       if (error) throw error;
+//     },
+
+//     onSuccess: () => {
+//       qc.invalidateQueries({ queryKey: ["memories"] });
+//       toast.success("Memory deleted");
+//     }
+//   });
+
+//   /*
+//   ==========================
+//   LIKE MEMORY
+//   ==========================
+//   */
+
+//   const likeMutation = useMutation({
+//   mutationFn: async (memoryId: string) => {
+
+//     const { data: existing } = await (supabase as any)
+//       .from("memory_likes")
+//       .select("id")
+//       .eq("memory_id", memoryId)
+//       .eq("user_id", user!.id)
+//       .maybeSingle();
+
+//     if (existing) {
+//       const { error } = await (supabase as any)
+//         .from("memory_likes")
+//         .delete()
+//         .eq("id", existing.id);
+
+//       if (error) throw error;
+//     } else {
+//       const { error } = await (supabase as any)
+//         .from("memory_likes")
+//         .insert({
+//           memory_id: memoryId,
+//           user_id: user!.id
+//         });
+
+//       if (error) throw error;
+//     }
+//   },
+
+//   onSuccess: () => {
+//     qc.invalidateQueries({ queryKey: ["memories"] });
+//   }
+// });
+
+//   /*
+//   ==========================
+//   FEATURE MEMORY
+//   ==========================
+//   */
+
+//   const featureMutation = useMutation({
+//     mutationFn: async (memoryId: string) => {
+//       const { error } = await supabase
+//         .from("memories")
+//         .update({ is_featured: true } as any)
+//         .eq("id", memoryId);
+
+//       if (error) throw error;
+//     },
+
+//     onSuccess: () => {
+//       qc.invalidateQueries({ queryKey: ["memories"] });
+//       toast.success("Memory featured");
+//     }
+//   });
+
+//   /*
+//   ==========================
+//   FILE SELECT
+//   ==========================
+//   */
+
+//   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+//     const files = Array.from(e.target.files ?? []).slice(0, 6);
+
+//     const previews = files.map((f) => URL.createObjectURL(f));
+
+//     setMediaFiles(files);
+//     setMediaPreviews(previews);
+//   };
+
+//   /*
+//   ==========================
+//   UI
+//   ==========================
+//   */
+
+//   return (
+//     <div className="max-w-2xl mx-auto p-4 space-y-4">
+
+//       <h1 className="text-2xl font-bold">Village Memories</h1>
+
+//       {/* Upload Card */}
+
+//       <div className="border rounded-xl p-4">
+
+//         <div className="flex gap-3">
+
+//           <Avatar>
+//             <AvatarImage src={profile?.avatar_url ?? ""} />
+//             <AvatarFallback>
+//               {profile?.full_name?.charAt(0) ?? "U"}
+//             </AvatarFallback>
+//           </Avatar>
+
+//           <div className="flex-1">
+
+//             <textarea
+//               placeholder="Share a village memory..."
+//               value={caption}
+//               onChange={(e) => setCaption(e.target.value)}
+//               className="w-full border rounded-lg p-2"
+//             />
+
+//             {/* PREVIEWS */}
+
+//             {mediaPreviews.length > 0 && (
+//               <div className="grid grid-cols-3 gap-2 mt-2">
+//                 {mediaPreviews.map((p, i) => (
+//                   <img
+//                     key={p}
+//                     src={p}
+//                     alt="preview"
+//                     className="h-24 object-cover rounded"
+//                   />
+//                 ))}
+//               </div>
+//             )}
+
+//             <div className="flex justify-between mt-2">
+
+//               <button onClick={() => fileInputRef.current?.click()}>
+//                 <Camera />
+//               </button>
+
+//               <Button
+//                 onClick={() => addMutation.mutate()}
+//                 disabled={uploading}
+//               >
+//                 {uploading ? (
+//                   <Loader2 className="animate-spin" />
+//                 ) : (
+//                   "Share"
+//                 )}
+//               </Button>
+
+//             </div>
+
+//             <input
+//               ref={fileInputRef}
+//               type="file"
+//               multiple
+//               accept="image/*,video/*"
+//               hidden
+//               onChange={handleFileSelect}
+//             />
+
+//           </div>
+
+//         </div>
+
+//       </div>
+
+//       {/* MEMORIES */}
+
+//       {isLoading ? (
+//         <Loader2 className="animate-spin" />
+//       ) : (
+//         Object.entries(grouped).map(([year, mems]) => (
+//           <div key={year}>
+
+//             <h2 className="text-lg font-semibold mb-2">{year}</h2>
+
+//             <div className="space-y-4">
+
+//               {mems.map((memory) => (
+
+//                 <div key={memory.id} className="border rounded-xl p-4">
+
+//                   {/* AUTHOR */}
+
+//                   <div className="flex justify-between">
+
+//                     <div className="flex gap-2">
+
+//                       <Avatar>
+
+//                         <AvatarImage
+//                           src={memory.profiles?.avatar_url ?? ""}
+//                         />
+
+//                         <AvatarFallback>
+//                           {memory.profiles?.full_name?.charAt(0) ?? "U"}
+//                         </AvatarFallback>
+
+//                       </Avatar>
+
+//                       <div>
+
+//                         <p className="font-semibold text-sm">
+//                           {memory.profiles?.full_name ?? "User"}
+//                         </p>
+
+//                         <p className="text-xs text-muted-foreground">
+//                           {formatDistanceToNow(
+//                             new Date(memory.created_at),
+//                             { addSuffix: true }
+//                           )}
+//                         </p>
+
+//                       </div>
+
+//                     </div>
+
+//                     {(memory.author_id === user?.id || isAdmin) && (
+
+//                       <button
+//                         onClick={() =>
+//                           deleteMutation.mutate(memory.id)
+//                         }
+//                       >
+//                         <Trash2 size={16} />
+//                       </button>
+
+//                     )}
+
+//                   </div>
+
+//                   {/* CAPTION */}
+
+//                   {memory.caption && (
+//                     <p className="mt-2 text-sm">{memory.caption}</p>
+//                   )}
+
+//                   {/* MEDIA */}
+
+//                   <div className="grid grid-cols-3 gap-1 mt-2">
+
+//                     {memory.image_urls?.map((url) => (
+
+//                       <div key={url} className="relative">
+
+//                         {isVideo(url) ? (
+
+//                           <video
+//                             src={url}
+//                             controls
+//                             className="w-full h-32 object-cover"
+//                           >
+//                             <track kind="captions" />
+//                           </video>
+
+//                         ) : (
+
+//                           <img
+//                             src={url}
+//                             alt="memory"
+//                             className="w-full h-32 object-cover"
+//                           />
+
+//                         )}
+
+//                       </div>
+
+//                     ))}
+
+//                   </div>
+
+//                   {/* ACTIONS */}
+
+//                   <div className="flex gap-4 mt-3 text-sm">
+
+//                     <button
+//                       onClick={() => likeMutation.mutate(memory.id)}
+//                       className="flex items-center gap-1"
+//                     >
+//                       <Heart size={16} /> Like
+//                     </button>
+
+//                     <button
+//                       onClick={() => setCommentMemoryId(memory.id)}
+//                       className="flex items-center gap-1"
+//                     >
+//                       <MessageCircle size={16} /> Comment
+//                     </button>
+
+//                     {memory.image_urls?.length > 0 && (
+//                       <a
+//                         href={memory.image_urls[0]}
+//                         download
+//                         className="flex items-center gap-1"
+//                       >
+//                         <Download size={16} /> Download
+//                       </a>
+//                     )}
+
+//                     {(isAdmin || isSuperAdmin) && !memory.is_featured && (
+
+//                       <button
+//                         onClick={() =>
+//                           featureMutation.mutate(memory.id)
+//                         }
+//                         className="flex items-center gap-1"
+//                       >
+//                         <Star size={16} /> Feature
+//                       </button>
+
+//                     )}
+
+//                   </div>
+
+//                 </div>
+
+//               ))}
+
+//             </div>
+
+//           </div>
+//         ))
+//       )}
+
+//       {commentMemoryId && (
+//         <CommentsModal
+//           memoryId={commentMemoryId}
+//           isOpen={true}
+//           onClose={() => setCommentMemoryId(null)}
+//         />
+//       )}
+
+//     </div>
+//   );
+// }
+
+
+/**
+ * MemoriesPage.tsx — Village Connect
+ *
+ * ✅ All bugs fixed + new features:
+ *   - Comments visible immediately after posting (panel stays open, auto-scroll)
+ *   - Video compression (canvas + MediaRecorder, 720p, 1.5Mbps) before upload
+ *   - Delete: admin / super_admin / moderator / owner can delete
+ *   - Feature toggle (on ↔ off)
+ *   - Like toggle with live count + filled heart
+ *   - Upload progress bar (XHR) + cancel
+ *   - Video compression progress bar
+ *   - Full-screen lightbox: zoom, play, swipe, thumbnail strip, keyboard nav
+ *   - Search: name, caption, location
+ *   - Filter: All / Photos / Videos / Featured
+ *   - Filter by year
+ *   - Media type + count badges on each card
+ *   - Beautiful warm village aesthetic
+ */
+
+/**
+ * MemoriesPage.tsx — Village Connect
+ *
+ * ══════════════════════════════════════════════════════════════
+ * SUPABASE SQL — run ALL of these in your SQL Editor
+ * Your schema: user_roles(id, user_id, village_id, role, assigned_by, created_at)
+ *              profiles(id, user_id, village_id, full_name, ...)
+ * ══════════════════════════════════════════════════════════════
+ *
+ * STEP 1 — Allow admins to feature/unfeature any memory:
+ *
+ *   DROP POLICY IF EXISTS "admins_can_feature_memories" ON public.memories;
+ *   CREATE POLICY "admins_can_feature_memories"
+ *   ON public.memories
+ *   FOR UPDATE
+ *   USING (
+ *     author_id = auth.uid()
+ *     OR EXISTS (
+ *       SELECT 1 FROM public.user_roles
+ *       WHERE user_roles.user_id = auth.uid()
+ *       AND user_roles.role IN ('admin', 'super_admin', 'moderator')
+ *     )
+ *   )
+ *   WITH CHECK (true);
+ *
+ * STEP 2 — Allow authenticated users to read comments:
+ *
+ *   DROP POLICY IF EXISTS "read_comments" ON public.memory_comments;
+ *   CREATE POLICY "read_comments"
+ *   ON public.memory_comments
+ *   FOR SELECT
+ *   USING (auth.uid() IS NOT NULL);
+ *
+ * STEP 3 — Allow authenticated users to add comments:
+ *
+ *   DROP POLICY IF EXISTS "add_comments" ON public.memory_comments;
+ *   CREATE POLICY "add_comments"
+ *   ON public.memory_comments
+ *   FOR INSERT
+ *   WITH CHECK (auth.uid() = user_id);
+ *
+ * STEP 4 — Allow users to delete their own comments, admins delete any:
+ *
+ *   DROP POLICY IF EXISTS "delete_comments" ON public.memory_comments;
+ *   CREATE POLICY "delete_comments"
+ *   ON public.memory_comments
+ *   FOR DELETE
+ *   USING (
+ *     user_id = auth.uid()
+ *     OR EXISTS (
+ *       SELECT 1 FROM public.user_roles
+ *       WHERE user_roles.user_id = auth.uid()
+ *       AND user_roles.role IN ('admin', 'super_admin', 'moderator')
+ *     )
+ *   );
+ *
+ * ══════════════════════════════════════════════════════════════
+ */
+
+
+
+
+
+
+/**
+ * MemoriesPage.tsx — Village Connect
+ *
+ * ══════════════════════════════════════════════════════════════
+ * REQUIRED SQL — Run ALL in Supabase SQL Editor:
+ * ══════════════════════════════════════════════════════════════
+ *
+ * -- 1. Feature memories policy
+ * DROP POLICY IF EXISTS "admins_can_feature_memories" ON public.memories;
+ * CREATE POLICY "admins_can_feature_memories" ON public.memories FOR UPDATE
+ * USING (author_id = auth.uid() OR EXISTS (
+ *   SELECT 1 FROM public.user_roles WHERE user_roles.user_id = auth.uid()
+ *   AND user_roles.role IN ('admin','super_admin','moderator')
+ * )) WITH CHECK (true);
+ *
+ * -- 2. Comments policies
+ * DROP POLICY IF EXISTS "read_comments" ON public.memory_comments;
+ * CREATE POLICY "read_comments" ON public.memory_comments
+ * FOR SELECT USING (auth.uid() IS NOT NULL);
+ *
+ * DROP POLICY IF EXISTS "add_comments" ON public.memory_comments;
+ * CREATE POLICY "add_comments" ON public.memory_comments
+ * FOR INSERT WITH CHECK (auth.uid() = user_id);
+ *
+ * DROP POLICY IF EXISTS "delete_comments" ON public.memory_comments;
+ * CREATE POLICY "delete_comments" ON public.memory_comments FOR DELETE
+ * USING (user_id = auth.uid() OR EXISTS (
+ *   SELECT 1 FROM public.user_roles WHERE user_roles.user_id = auth.uid()
+ *   AND user_roles.role IN ('admin','super_admin','moderator')
+ * ));
+ *
+ * -- 3. OPTIONAL: Add reaction column to memory_likes (for emoji reactions)
+ * --    Without this column, all reactions show as ❤️ — everything still works.
+ * --    Add this when you want different emoji reactions to be stored:
+ * ALTER TABLE public.memory_likes
+ *   ADD COLUMN IF NOT EXISTS reaction TEXT NOT NULL DEFAULT '❤️';
+ *
+ * ══════════════════════════════════════════════════════════════
+ */
+
+
+
+/**
+ * MemoriesPage.tsx — Village Connect
+ *
+ * ══════════════════════════════════════════════════════════════
+ * REQUIRED SQL — Run in Supabase SQL Editor:
+ *
+ * -- 1. Feature memories (admins)
+ * DROP POLICY IF EXISTS "admins_can_feature_memories" ON public.memories;
+ * CREATE POLICY "admins_can_feature_memories" ON public.memories FOR UPDATE
+ * USING (author_id = auth.uid() OR EXISTS (
+ *   SELECT 1 FROM public.user_roles WHERE user_roles.user_id = auth.uid()
+ *   AND user_roles.role IN ('admin','super_admin','moderator')
+ * )) WITH CHECK (true);
+ *
+ * -- 2. Comments read/write
+ * DROP POLICY IF EXISTS "read_comments" ON public.memory_comments;
+ * CREATE POLICY "read_comments" ON public.memory_comments
+ * FOR SELECT USING (auth.uid() IS NOT NULL);
+ * DROP POLICY IF EXISTS "add_comments" ON public.memory_comments;
+ * CREATE POLICY "add_comments" ON public.memory_comments
+ * FOR INSERT WITH CHECK (auth.uid() = user_id);
+ * DROP POLICY IF EXISTS "delete_comments" ON public.memory_comments;
+ * CREATE POLICY "delete_comments" ON public.memory_comments FOR DELETE
+ * USING (user_id = auth.uid() OR EXISTS (
+ *   SELECT 1 FROM public.user_roles WHERE user_roles.user_id = auth.uid()
+ *   AND user_roles.role IN ('admin','super_admin','moderator')
+ * ));
+ *
+ * -- 3. Add reaction column (REQUIRED for emoji reactions to work)
+ * ALTER TABLE public.memory_likes
+ *   ADD COLUMN IF NOT EXISTS reaction TEXT NOT NULL DEFAULT '❤️';
+ *
+ * ══════════════════════════════════════════════════════════════
+ */
+
+
+/**
+ * MemoriesPage.tsx — Village Connect
+ *
+ * ══════════════════════════════════════════════════════════════
+ * REQUIRED SQL — Run ALL in Supabase SQL Editor:
+ *
+ * -- 1. Feature memories (admins)
+ * DROP POLICY IF EXISTS "admins_can_feature_memories" ON public.memories;
+ * CREATE POLICY "admins_can_feature_memories" ON public.memories FOR UPDATE
+ * USING (author_id = auth.uid() OR EXISTS (
+ *   SELECT 1 FROM public.user_roles WHERE user_roles.user_id = auth.uid()
+ *   AND user_roles.role IN ('admin','super_admin','moderator')
+ * )) WITH CHECK (true);
+ *
+ * -- 2. Comments
+ * DROP POLICY IF EXISTS "read_comments" ON public.memory_comments;
+ * CREATE POLICY "read_comments" ON public.memory_comments
+ * FOR SELECT USING (auth.uid() IS NOT NULL);
+ * DROP POLICY IF EXISTS "add_comments" ON public.memory_comments;
+ * CREATE POLICY "add_comments" ON public.memory_comments
+ * FOR INSERT WITH CHECK (auth.uid() = user_id);
+ * DROP POLICY IF EXISTS "delete_comments" ON public.memory_comments;
+ * CREATE POLICY "delete_comments" ON public.memory_comments FOR DELETE
+ * USING (user_id = auth.uid() OR EXISTS (
+ *   SELECT 1 FROM public.user_roles WHERE user_roles.user_id = auth.uid()
+ *   AND user_roles.role IN ('admin','super_admin','moderator')
+ * ));
+ *
+ * -- 3. ONE like per person (CRITICAL — prevents duplicate likes)
+ * ALTER TABLE public.memory_likes
+ *   DROP CONSTRAINT IF EXISTS memory_likes_memory_id_user_id_key;
+ * ALTER TABLE public.memory_likes
+ *   ADD CONSTRAINT memory_likes_memory_id_user_id_key
+ *   UNIQUE (memory_id, user_id);
+ *
+ * -- 4. Emoji reactions column
+ * ALTER TABLE public.memory_likes
+ *   ADD COLUMN IF NOT EXISTS reaction TEXT NOT NULL DEFAULT '❤️';
+ *
+ * ══════════════════════════════════════════════════════════════
+ */
+
+
+
+/**
+ * MemoriesPage.tsx — Village Connect
+ *
+ * ══════════════════════════════════════════════════════════════
+ * REQUIRED SQL — Run ALL in Supabase SQL Editor:
+ *
+ * -- 1. Feature memories (admins)
+ * DROP POLICY IF EXISTS "admins_can_feature_memories" ON public.memories;
+ * CREATE POLICY "admins_can_feature_memories" ON public.memories FOR UPDATE
+ * USING (author_id = auth.uid() OR EXISTS (
+ *   SELECT 1 FROM public.user_roles WHERE user_roles.user_id = auth.uid()
+ *   AND user_roles.role IN ('admin','super_admin','moderator')
+ * )) WITH CHECK (true);
+ *
+ * -- 2. Comments
+ * DROP POLICY IF EXISTS "read_comments" ON public.memory_comments;
+ * CREATE POLICY "read_comments" ON public.memory_comments
+ * FOR SELECT USING (auth.uid() IS NOT NULL);
+ * DROP POLICY IF EXISTS "add_comments" ON public.memory_comments;
+ * CREATE POLICY "add_comments" ON public.memory_comments
+ * FOR INSERT WITH CHECK (auth.uid() = user_id);
+ * DROP POLICY IF EXISTS "delete_comments" ON public.memory_comments;
+ * CREATE POLICY "delete_comments" ON public.memory_comments FOR DELETE
+ * USING (user_id = auth.uid() OR EXISTS (
+ *   SELECT 1 FROM public.user_roles WHERE user_roles.user_id = auth.uid()
+ *   AND user_roles.role IN ('admin','super_admin','moderator')
+ * ));
+ *
+ * -- 3. ONE like per person (CRITICAL — prevents duplicate likes)
+ * ALTER TABLE public.memory_likes
+ *   DROP CONSTRAINT IF EXISTS memory_likes_memory_id_user_id_key;
+ * ALTER TABLE public.memory_likes
+ *   ADD CONSTRAINT memory_likes_memory_id_user_id_key
+ *   UNIQUE (memory_id, user_id);
+ *
+ * -- 4. Emoji reactions column
+ * ALTER TABLE public.memory_likes
+ *   ADD COLUMN IF NOT EXISTS reaction TEXT NOT NULL DEFAULT '❤️';
+ *
+ * ══════════════════════════════════════════════════════════════
+ */
+
+import React, {
+  useState, useRef, useMemo, useCallback, useEffect,
+} from "react";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { formatDistanceToNow, format } from "date-fns";
+import {
+  Camera, Loader2, Trash2, Heart, MessageCircle, Star, MapPin,
+  ImagePlus, X, Play, Video as VideoIcon, Download, BookHeart,
+  XCircle, ZoomIn, ChevronLeft, ChevronRight, Search, SlidersHorizontal,
+  Image as ImageIcon, Send, Maximize2, Filter, Zap, ZapOff, SmilePlus,
+  CheckCircle2, WifiOff, Users, PlusCircle, ArrowUp, Plus, ArrowDown, RotateCcw, ArrowLeft, Volume2, VolumeX, SkipBack, SkipForward,
+} from "lucide-react";
+import { supabase } from "@/services/supabaseService";
+import { uploadFile } from "@/services/storageService";
+import { useAuth } from "@/contexts/AuthContext";
+import { useVillage } from "@/contexts/VillageContext";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { toast } from "sonner";
+import { compressImages } from "@/lib/imageCompression";
+import { useUploads } from "@/contexts/UploadContext";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TYPES
+// ─────────────────────────────────────────────────────────────────────────────
+
+interface Memory {
+  id: string;
+  caption: string | null;
+  image_urls: string[];
+  location_tag: string | null;
+  created_at: string;
+  author_id: string;
+  is_featured: boolean;
+  is_hidden?: boolean;
+  updated_at?: string;
+  deleted_at?: string | null;
+  deleted_by?: string | null;
+  profiles: { full_name: string; avatar_url: string | null } | null;
+  deleted_by_profile?: { full_name: string; avatar_url: string | null } | null;
+  like_count: number;
+  comment_count: number;
+  user_liked: boolean;
+  user_reaction: string;
+  liked_by: { user_id: string; full_name: string | null; avatar_url: string | null; reaction: string }[];
+}
+
+interface Comment {
+  id: string;
+  comment: string;
+  created_at: string;
+  user_id: string;
+  profiles: { full_name: string; avatar_url: string | null } | null;
+}
+
+interface UploadJob {
+  id: string;
+  file: File;
+  preview: string;
+  type: "image" | "video";
+  status: "queued" | "compressing" | "uploading" | "done" | "error" | "paused";
+  progress: number;
+  compressProgress: number;
+  publicUrl?: string;
+  error?: string;
+  originalSize: number;
+  compressedSize?: number;
+  retryCount: number;
+}
+
+interface LightboxItem { url: string; type: "image" | "video"; }
+type MediaFilter = "all" | "photos" | "videos" | "featured";
+interface DeleteConfirmState {
+  title: string;
+  description: string;
+  confirmLabel: string;
+  confirmClassName?: string;
+  onConfirm: () => void;
+}
+
+const REACTIONS = ["❤️", "😂", "😮", "😢", "🙏", "🔥"] as const;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// EMOJI DATA
+// ─────────────────────────────────────────────────────────────────────────────
+
+const EMOJI_GROUPS = [
+  { label: "😊", emojis: ["😀","😂","🥰","😍","🤩","😎","🥳","😊","🙏","❤️","🔥","✨","💯","👏","🎉","🎊","💪","🌟","⭐","🏆","😢","😮","🤔","😴","🤣","😇","🥲","😤","🤗","🫶"] },
+  { label: "🏘️", emojis: ["🏘️","🌾","🌻","🌳","🌿","🐄","🐓","🌅","🌄","🏞️","🌈","🌺","🍃","🌙","⛅","🌤️","🏡","🚜","🌽","🥭","🌴","🌵","🦋","🐦","🐝","🌸","🍀","🌱","🌊","⛰️"] },
+  { label: "🎉", emojis: ["🎂","🎁","🎈","🪔","🙌","💐","🥂","🍰","🎵","🎶","🎷","🥁","🎺","🎸","💃","🕺","🎭","🎪","🎠","🎡","🪅","🎊","🎋","🎍","🎐","🎑","🎃","🎄","🎆","🎇"] },
+  { label: "👨‍👩‍👧", emojis: ["👨‍👩‍👧‍👦","👨‍👩‍👦","👩‍👦","👴","👵","🧑‍🌾","👶","🧒","👧","🧑","👦","👩","👨","🤝","👋","🫂","💑","🫶","🤲","🙌","🫡","💁","🙋","🤷","💪","🦾","👐","🙏","✌️","🤞"] },
+];
+
+// ─────────────────────────────────────────────────────────────────────────────
+// HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+
+function isVideo(u: string) { return /\.(mp4|mov|webm|ogg|m4v)(\?|$)/i.test(u); }
+function fmtSize(b: number) { return b < 1048576 ? (b / 1024).toFixed(0) + " KB" : (b / 1048576).toFixed(1) + " MB"; }
+function uid() { return Math.random().toString(36).slice(2) + Date.now().toString(36); }
+function isMissingRpc(error: any, fnName: string) {
+  const message = error?.message ?? "";
+  return typeof message === "string" && message.includes(`Could not find the function public.${fnName}`);
+}
+function isMissingSoftDeleteColumns(error: any) {
+  const message = error?.message ?? "";
+  return typeof message === "string" && (
+    message.includes("deleted_at")
+    || message.includes("deleted_by")
+    || message.includes("is_hidden")
+  );
+}
+function toEdgeFunctionErrorMessage(error: Error) {
+  const message = error?.message ?? "Unknown error";
+  if (message.includes("Failed to send a request to the Edge Function")) {
+    return "Permanent delete is unavailable because the Supabase Edge Function `memory-delete` is not reachable. Deploy the function and add the Cloudinary server secrets.";
+  }
+  return message;
+}
+
+// async function triggerDownload(url: string, hint?: string) {
+//   const fname = (raw: string) => {
+//     const ext = raw.split("?")[0].split(".").pop()?.toLowerCase() ?? "file";
+//     return hint ?? `village-memory.${ext === "webm" ? "mp4" : ext}`;
+//   };
+//   try {
+//     // const m = url.match(/\/storage\/v1\/object\/public\/([^/]+)\/(.+)/);
+//     // if (m) {
+//     //   const { data, error } = await supabase.storage.from(m[1]).download(m[2].split("?")[0]);
+//     //   if (!error && data) {
+//     //     const ext = m[2].split(".").pop()?.toLowerCase() ?? "mp4";
+//     //     const mimes: Record<string, string> = { mp4:"video/mp4", webm:"video/webm", mov:"video/quicktime", jpg:"image/jpeg", jpeg:"image/jpeg", png:"image/png", webp:"image/webp", gif:"image/gif" };
+//     //     const blob = new Blob([data], { type: mimes[ext] ?? data.type });
+//     //     const bUrl = URL.createObjectURL(blob);
+//     //     const a = document.createElement("a");
+//     //     a.href = bUrl; a.download = fname(url);
+//     //     document.body.appendChild(a); a.click(); document.body.removeChild(a);
+//     //     setTimeout(() => URL.revokeObjectURL(bUrl), 30_000);
+//     //     return;
+//     //   }
+//     // }
+
+//     async function triggerDownload(url: string, hint?: string) {
+
+//       const filename = hint || url.split("/").pop() || "file";
+
+//       try {
+
+//         const link = document.createElement("a");
+
+//         link.href = url;
+//         link.download = filename;
+
+//         document.body.appendChild(link);
+
+//         link.click();
+
+//         document.body.removeChild(link);
+
+//       } catch (error) {
+
+//         toast.error("Download failed");
+
+//       }
+
+//     }
+//     const a = document.createElement("a"); a.href = url; a.download = fname(url);
+//     document.body.appendChild(a); a.click(); document.body.removeChild(a);
+//   } catch { toast.error("Download failed — try long-pressing to save"); }
+// }
+    async function triggerDownload(url, hint) {
+
+	    try {
+    const response = await fetch(url);
+
+    const blob = await response.blob();
+
+    const blobUrl = URL.createObjectURL(blob);
+
+    let ext = "file";
+
+    if (blob.type.includes("image")) ext = "jpg";
+    if (blob.type.includes("png")) ext = "png";
+    if (blob.type.includes("video")) ext = "mp4";
+
+    const filename = hint || `media-${Date.now()}.${ext}`;
+
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    URL.revokeObjectURL(blobUrl);
+
+  } catch {
+    toast.error("Download failed");
+  }
+
+}
+
+async function compressVideoSilent(
+  file: File, onProgress: (p: number) => void
+): Promise<{ file: File; wasCompressed: boolean }> {
+  return new Promise((resolve) => {
+    const ok = typeof MediaRecorder !== "undefined" &&
+      (MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ||
+       MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ||
+       MediaRecorder.isTypeSupported("video/webm"));
+    if (file.size < 10 * 1024 * 1024 || !ok) { resolve({ file, wasCompressed: false }); return; }
+    const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ? "video/webm;codecs=vp9,opus"
+      : MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ? "video/webm;codecs=vp8,opus" : "video/webm";
+    const objUrl = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.muted = true; video.playsInline = true;
+    video.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;";
+    document.body.appendChild(video);
+    video.src = objUrl;
+    video.onloadedmetadata = () => {
+      try {
+        const scale = Math.min(1280 / video.videoWidth, 720 / video.videoHeight, 1);
+        const W = Math.floor(video.videoWidth * scale), H = Math.floor(video.videoHeight * scale);
+        const canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H;
+        const ctx = canvas.getContext("2d", { alpha: false })!;
+        const cStream = canvas.captureStream(30);
+        let fStream: MediaStream = cStream;
+        try {
+          const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
+          const audioEl = document.createElement("audio");
+          audioEl.src = objUrl; audioEl.style.cssText = "position:fixed;left:-9999px;";
+          document.body.appendChild(audioEl);
+          const src = audioCtx.createMediaElementSource(audioEl);
+          const dest = audioCtx.createMediaStreamDestination();
+          src.connect(dest);
+          video.addEventListener("timeupdate", () => { audioEl.currentTime = video.currentTime; });
+          video.addEventListener("ended", () => { audioEl.pause(); try { document.body.removeChild(audioEl); } catch {} });
+          audioEl.play().catch(() => {});
+          const aTrack = dest.stream.getAudioTracks()[0];
+          if (aTrack) fStream = new MediaStream([...cStream.getVideoTracks(), aTrack]);
+        } catch {}
+        const recorder = new MediaRecorder(fStream, { mimeType: mime, videoBitsPerSecond: 4_000_000, audioBitsPerSecond: 128_000 });
+        const chunks: Blob[] = [];
+        recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+        recorder.onstop = () => {
+          try { document.body.removeChild(video); } catch {}
+          URL.revokeObjectURL(objUrl);
+          const blob = new Blob(chunks, { type: "video/webm" });
+          resolve(blob.size > 0 && blob.size < file.size
+            ? { file: new File([blob], file.name.replace(/\.[^.]+$/, ".webm"), { type: "video/webm" }), wasCompressed: true }
+            : { file, wasCompressed: false });
+        };
+        recorder.start(100);
+        video.play().catch(() => {});
+        const dur = video.duration || 60; let rafId: number;
+        const draw = () => {
+          if (video.ended || video.paused) { cancelAnimationFrame(rafId); if (recorder.state !== "inactive") recorder.stop(); return; }
+          ctx.drawImage(video, 0, 0, W, H);
+          onProgress(Math.min(98, Math.round((video.currentTime / dur) * 100)));
+          rafId = requestAnimationFrame(draw);
+        };
+        video.onended = () => { cancelAnimationFrame(rafId); onProgress(100); if (recorder.state !== "inactive") recorder.stop(); };
+        rafId = requestAnimationFrame(draw);
+        setTimeout(() => { cancelAnimationFrame(rafId); if (recorder.state !== "inactive") recorder.stop(); }, Math.min(dur * 1500 + 10_000, 180_000));
+      } catch { try { document.body.removeChild(video); } catch {}; URL.revokeObjectURL(objUrl); resolve({ file, wasCompressed: false }); }
+    };
+    video.onerror = () => { try { document.body.removeChild(video); } catch {}; URL.revokeObjectURL(objUrl); resolve({ file, wasCompressed: false }); };
+  });
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// EMOJI PICKER
+// ─────────────────────────────────────────────────────────────────────────────
+
+function EmojiPicker({ onSelect, onClose, position = "top" }: {
+  onSelect: (e: string) => void; onClose: () => void; position?: "top" | "bottom";
+}) {
+  const [tab, setTab] = useState(0);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const h = (e: MouseEvent | TouchEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) onClose(); };
+    setTimeout(() => { document.addEventListener("mousedown", h); document.addEventListener("touchstart", h, { passive: true }); }, 50);
+    return () => { document.removeEventListener("mousedown", h); document.removeEventListener("touchstart", h); };
+  }, [onClose]);
+  const pos = position === "top" ? "bottom-full left-1/2 -translate-x-1/2 mb-2" : "top-full left-1/2 -translate-x-1/2 mt-2";
+  return (
+    <>
+      <div className="fixed inset-0 z-40" onClick={onClose} />
+      <div ref={ref} className={`absolute ${pos} z-50 rounded-2xl shadow-2xl overflow-hidden bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700`}
+        style={{ width: "min(280px, 88vw)", animation: "ePop 0.14s cubic-bezier(0.34,1.56,0.64,1)" }}>
+        <style>{`@keyframes ePop{from{opacity:0;transform:translateX(-50%) scale(0.85)}to{opacity:1;transform:translateX(-50%) scale(1)}}.etab{padding:8px 0;font-size:13px;font-weight:700;cursor:pointer;border-bottom:2px solid transparent;flex:1}.etab.on{color:#f97316;border-color:#f97316;background:rgba(249,115,22,0.07)}.etab:not(.on){color:#9ca3af}.ebtn{width:33px;height:33px;display:flex;align-items:center;justify-content:center;font-size:18px;border-radius:8px;cursor:pointer;transition:transform .12s cubic-bezier(.34,1.56,.64,1)}.ebtn:hover{transform:scale(1.45);background:rgba(249,115,22,.1)}.ebtn:active{transform:scale(.9)}`}</style>
+        <div className="flex border-b border-gray-100 dark:border-gray-700">
+          {EMOJI_GROUPS.map((g, i) => <button key={i} onClick={() => setTab(i)} className={`etab ${tab === i ? "on" : ""}`}>{g.label}</button>)}
+        </div>
+        <div className="p-1.5 grid max-h-40 overflow-y-auto" style={{ gridTemplateColumns: "repeat(8,1fr)", gap: "2px" }}>
+          {EMOJI_GROUPS[tab].emojis.map((e, i) => <button key={i} className="ebtn" onClick={() => { onSelect(e); onClose(); }}>{e}</button>)}
+        </div>
+      </div>
+    </>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// REACTION BAR
+// Desktop: click = ❤️, hover shows bubble with smiley hint
+// Mobile:  tap = ❤️, long-press (400ms) = show bubble
+// Both: selecting emoji changes/toggles reaction; same emoji again = unlike
+// super_admin: Users icon shows who liked with their emoji
+// ─────────────────────────────────────────────────────────────────────────────
+
+function ReactionBar({ memory, currentUserId, isSuperAdmin, onReact }: {
+  memory: Memory; currentUserId?: string; isSuperAdmin: boolean;
+  onReact: (memoryId: string, emoji: string) => void;
+}) {
+  const [showBubble, setShowBubble] = useState(false);
+  const [showWho, setShowWho] = useState(false);
+  // ── Double-click / rapid-click prevention ──────────────────────────────────
+  // isPending tracks whether a like request is in-flight.
+  // Any click while pending is silently ignored — prevents count inflation.
+  const isPendingRef = useRef(false);
+  const [hovered, setHovered] = useState(false);
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const didLongPress = useRef(false);
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Long-press (mobile) / hover-delay (desktop)
+  const startHold = useCallback(() => {
+    didLongPress.current = false;
+    holdTimer.current = setTimeout(() => {
+      didLongPress.current = true;
+      setShowBubble(true);
+    }, 400);
+  }, []);
+  const cancelHold = useCallback(() => {
+    if (holdTimer.current) { clearTimeout(holdTimer.current); holdTimer.current = null; }
+  }, []);
+
+  // Desktop hover — show bubble after 300ms hover
+  const onMouseEnter = useCallback(() => {
+    setHovered(true);
+    hoverTimer.current = setTimeout(() => setShowBubble(true), 300);
+  }, []);
+  const onMouseLeave = useCallback(() => {
+    setHovered(false);
+    if (hoverTimer.current) { clearTimeout(hoverTimer.current); hoverTimer.current = null; }
+    // Don't close if mouse moved into bubble
+    setTimeout(() => {
+      if (!bubbleRef.current?.matches(":hover")) setShowBubble(false);
+    }, 150);
+  }, []);
+
+  const handleTap = useCallback((e: React.MouseEvent) => {
+    if (didLongPress.current) return;
+    if (showBubble) return; // bubble is open
+    if (isPendingRef.current) return; // request in-flight — ignore double click
+    isPendingRef.current = true;
+    onReact(memory.id, "❤️");
+    setTimeout(() => { isPendingRef.current = false; }, 1500); // re-enable after 1.5s
+  }, [memory.id, onReact, showBubble]);
+
+  const handleTouchEnd = useCallback((e: React.TouchEvent) => {
+    cancelHold();
+    if (!didLongPress.current) {
+      e.preventDefault();
+      if (isPendingRef.current) return; // ignore if in-flight
+      isPendingRef.current = true;
+      onReact(memory.id, "❤️");
+      setTimeout(() => { isPendingRef.current = false; }, 1500);
+    }
+    didLongPress.current = false;
+  }, [cancelHold, memory.id, onReact]);
+
+  // Close bubble on outside click
+  useEffect(() => {
+    if (!showBubble) return;
+    const h = (e: MouseEvent | TouchEvent) => {
+      const target = e.target as Node;
+      if (bubbleRef.current && !bubbleRef.current.contains(target)) setShowBubble(false);
+    };
+    setTimeout(() => {
+      document.addEventListener("mousedown", h);
+      document.addEventListener("touchstart", h, { passive: true });
+    }, 50);
+    return () => { document.removeEventListener("mousedown", h); document.removeEventListener("touchstart", h); };
+  }, [showBubble]);
+
+  useEffect(() => () => {
+    if (holdTimer.current) clearTimeout(holdTimer.current);
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+  }, []);
+
+  const userEmoji = memory.user_liked ? (memory.user_reaction || "❤️") : null;
+
+  return (
+    <div className="relative flex items-center gap-0.5">
+      <button
+        onMouseDown={startHold}
+        onMouseUp={cancelHold}
+        onMouseLeave={(e) => { cancelHold(); onMouseLeave(); }}
+        onMouseEnter={onMouseEnter}
+        onTouchStart={() => startHold()}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={cancelHold}
+        onClick={handleTap}
+        title="Like · hover or hold for more reactions"
+        className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-sm font-medium transition-all active:scale-90 select-none ${
+          memory.user_liked ? "bg-rose-50 dark:bg-rose-950/40" : "text-gray-400 dark:text-gray-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
+        }`}
+      >
+        <span className="text-base leading-none" style={{
+          filter: memory.user_liked ? "none" : "grayscale(1) opacity(0.45)",
+          transform: memory.user_liked ? "scale(1.15)" : "scale(1)",
+          display: "inline-block", transition: "transform 0.15s",
+        }}>
+          {userEmoji ?? "❤️"}
+        </span>
+        <span className={`text-xs font-bold tabular-nums ${memory.user_liked ? "text-rose-500" : ""}`}>{memory.like_count}</span>
+      </button>
+
+      {isSuperAdmin && memory.like_count > 0 && (
+        <button onClick={() => setShowWho((v) => !v)} title="See who liked"
+          className="p-1.5 rounded-xl text-gray-300 dark:text-gray-600 hover:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-950/30 transition-all">
+          <Users size={13} />
+        </button>
+      )}
+
+      {/* Reaction bubble — shown on hover (desktop) or long-press (mobile) */}
+      {showBubble && (
+        <div
+          ref={bubbleRef}
+          className="absolute bottom-full left-0 mb-2 z-50"
+          onMouseEnter={() => { if (hoverTimer.current) clearTimeout(hoverTimer.current); }}
+          onMouseLeave={() => setShowBubble(false)}
+        >
+          <div className="flex items-center gap-0.5 bg-white dark:bg-gray-800 rounded-full shadow-2xl border border-gray-100 dark:border-gray-700 px-2 py-1.5"
+            style={{ animation: "rPop 0.18s cubic-bezier(0.34,1.56,0.64,1)" }}>
+            <style>{`@keyframes rPop{from{opacity:0;transform:scale(.4) translateY(12px)}to{opacity:1;transform:scale(1) translateY(0)}}.rbtn{width:38px;height:38px;display:flex;align-items:center;justify-content:center;font-size:24px;border-radius:50%;cursor:pointer;transition:transform .15s cubic-bezier(.34,1.56,.64,1),background .1s}.rbtn:hover{transform:scale(1.55) translateY(-5px);background:rgba(249,115,22,.1)}.rbtn:active{transform:scale(.85)}`}</style>
+            {REACTIONS.map((r) => (
+              <button key={r} className={`rbtn ${memory.user_reaction === r && memory.user_liked ? "ring-2 ring-orange-400 rounded-full" : ""}`}
+                title={r} onClick={(e) => { e.stopPropagation(); if (!isPendingRef.current) { isPendingRef.current = true; onReact(memory.id, r); setTimeout(() => { isPendingRef.current = false; }, 1500); } setShowBubble(false); }}>
+                {r}
+              </button>
+            ))}
+          </div>
+          <div className="flex justify-start pl-4">
+            <div className="w-3 h-3 bg-white dark:bg-gray-800 border-r border-b border-gray-100 dark:border-gray-700 rotate-45 -mt-1.5" />
+          </div>
+          <div className="fixed inset-0 z-[-1]" onClick={() => setShowBubble(false)} />
+        </div>
+      )}
+
+      {/* Who liked — super_admin only */}
+      {isSuperAdmin && showWho && (
+        <div className="absolute bottom-full left-0 mb-1 z-50 bg-white dark:bg-gray-800 rounded-2xl shadow-2xl border border-gray-100 dark:border-gray-700 p-3 w-56">
+          <div className="flex items-center justify-between mb-2">
+            <p className="text-[11px] font-bold text-gray-500 dark:text-gray-400 uppercase tracking-wide">Liked by ({memory.like_count})</p>
+            <button onClick={() => setShowWho(false)} className="text-gray-300 hover:text-gray-500"><X size={12} /></button>
+          </div>
+          {memory.liked_by.length === 0
+            ? <p className="text-xs text-gray-400 py-2 text-center">No data yet</p>
+            : <div className="space-y-2 max-h-44 overflow-y-auto">
+                {memory.liked_by.map((u) => (
+                  <div key={u.user_id} className="flex items-center gap-2">
+                    <Avatar className="w-7 h-7 flex-shrink-0">
+                      <AvatarImage src={u.avatar_url ?? ""} />
+                      <AvatarFallback className="text-[9px] bg-orange-100 dark:bg-orange-900/30 text-orange-600">
+                        {u.full_name?.charAt(0)?.toUpperCase() ?? "U"}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="text-xs text-gray-700 dark:text-gray-300 truncate flex-1">{u.full_name ?? "Unknown"}</span>
+                    <span className="text-lg leading-none flex-shrink-0">{u.reaction}</span>
+                  </div>
+                ))}
+              </div>
+          }
+          <div className="fixed inset-0 z-[-1]" onClick={() => setShowWho(false)} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MEDIA LIGHTBOX
+// ─────────────────────────────────────────────────────────────────────────────
+
+function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false, onDeleteCurrent }: {
+  items: LightboxItem[]; initialIndex: number; onClose: () => void; canDeleteCurrent?: boolean; onDeleteCurrent?: (url: string) => void;
+}) {
+  const [index, setIndex] = useState(initialIndex);
+  const [downloading, setDownloading] = useState(false);
+  const [zoom, setZoom] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const pinchStartDistanceRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef(1);
+  const current = items[index];
+  const isImage = current?.type === "image";
+  const isVideoItem = current?.type === "video";
+
+  const clampZoom = useCallback((next: number) => Math.min(4, Math.max(1, next)), []);
+  const seekVideo = useCallback((seconds: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const max = Number.isFinite(video.duration) ? video.duration : Number.MAX_SAFE_INTEGER;
+    video.currentTime = Math.max(0, Math.min(max, video.currentTime + seconds));
+  }, []);
+  const cyclePlaybackRate = useCallback(() => {
+    const rates = [1, 1.25, 1.5, 2];
+    const idx = rates.indexOf(playbackRate);
+    const next = rates[(idx + 1) % rates.length];
+    setPlaybackRate(next);
+    if (videoRef.current) videoRef.current.playbackRate = next;
+  }, [playbackRate]);
+
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      if (e.key === "ArrowLeft") setIndex((i) => (i - 1 + items.length) % items.length);
+      if (e.key === "ArrowRight") setIndex((i) => (i + 1) % items.length);
+    };
+    document.addEventListener("keydown", h);
+    return () => document.removeEventListener("keydown", h);
+  }, [items.length, onClose]);
+
+  useEffect(() => {
+    if (items.length === 0) {
+      onClose();
+      return;
+    }
+    if (index >= items.length) {
+      setIndex(items.length - 1);
+    }
+  }, [index, items.length, onClose]);
+
+  useEffect(() => {
+    setZoom(1);
+    setPlaybackRate(1);
+    pinchStartDistanceRef.current = null;
+    pinchStartZoomRef.current = 1;
+  }, [index]);
+
+  useEffect(() => {
+    if (!videoRef.current) return;
+    videoRef.current.muted = muted;
+    videoRef.current.playbackRate = playbackRate;
+  }, [muted, playbackRate, index]);
+
+  return (
+    <div
+      className="fixed inset-0 z-[200] flex items-center justify-center"
+      style={{ background: "rgba(0,0,0,0.97)", backdropFilter: "blur(16px)" }}
+      onClick={onClose}
+    >
+      <button
+        onClick={onClose}
+        className="absolute left-3 z-20 inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 sm:left-4"
+        style={{ top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)" }}
+      >
+        <ArrowLeft size={14} />
+        Back
+      </button>
+      <button
+        onClick={onClose}
+        className="absolute right-4 z-20 flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white hover:bg-white/25"
+        style={{ top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)" }}
+      >
+        <X size={18} />
+      </button>
+
+      {items.length > 1 && (
+        <div
+          className="absolute left-1/2 z-20 -translate-x-1/2 rounded-full border border-white/10 bg-black/60 px-4 py-1.5 text-xs text-white/80"
+          style={{ top: "calc(env(safe-area-inset-top, 0px) + 0.75rem)" }}
+        >
+          {index + 1} / {items.length}
+        </div>
+      )}
+
+      {items.length > 1 && (
+        <>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setIndex((i) => (i - 1 + items.length) % items.length);
+            }}
+            className="absolute left-3 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white hover:bg-white/25"
+          >
+            <ChevronLeft size={22} />
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              setIndex((i) => (i + 1) % items.length);
+            }}
+            className="absolute right-3 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-white/10 text-white hover:bg-white/25"
+          >
+            <ChevronRight size={22} />
+          </button>
+        </>
+      )}
+
+      <div className="flex max-h-[85vh] w-full max-w-5xl items-center justify-center px-14 sm:px-16" onClick={(e) => e.stopPropagation()}>
+        {current?.type === "video" ? (
+          <video
+            key={current.url}
+            ref={videoRef}
+            src={current.url}
+            controls
+            playsInline
+            preload="metadata"
+            controlsList="nodownload"
+            className="max-h-[80vh] max-w-full rounded-2xl shadow-2xl"
+          />
+        ) : (
+          <img
+            key={current?.url}
+            src={current?.url}
+            alt=""
+            className="max-h-[80vh] max-w-full select-none rounded-2xl object-contain shadow-2xl"
+            style={{ transform: `scale(${zoom})`, transition: "transform 120ms ease-out" }}
+            draggable={false}
+            onDoubleClick={() => setZoom((z) => (z > 1 ? 1 : 2))}
+            onWheel={(e) => {
+              e.stopPropagation();
+              const delta = e.deltaY > 0 ? -0.1 : 0.1;
+              setZoom((z) => clampZoom(z + delta));
+            }}
+            onTouchStart={(e) => {
+              if (e.touches.length !== 2) return;
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              pinchStartDistanceRef.current = Math.hypot(dx, dy);
+              pinchStartZoomRef.current = zoom;
+            }}
+            onTouchMove={(e) => {
+              if (e.touches.length !== 2 || !pinchStartDistanceRef.current) return;
+              e.preventDefault();
+              const dx = e.touches[0].clientX - e.touches[1].clientX;
+              const dy = e.touches[0].clientY - e.touches[1].clientY;
+              const dist = Math.hypot(dx, dy);
+              const ratio = dist / pinchStartDistanceRef.current;
+              setZoom(clampZoom(pinchStartZoomRef.current * ratio));
+            }}
+            onTouchEnd={() => {
+              if (pinchStartDistanceRef.current !== null) {
+                pinchStartDistanceRef.current = null;
+                pinchStartZoomRef.current = zoom;
+              }
+            }}
+          />
+        )}
+      </div>
+
+      <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2" onClick={(e) => e.stopPropagation()}>
+        {items.length > 1 && (
+          <div className="flex gap-1.5">
+            {items.map((it, i) => (
+              <button key={i} onClick={() => setIndex(i)} className={`h-9 w-9 overflow-hidden rounded-lg border-2 transition-all ${i === index ? "scale-110 border-white" : "border-white/20 opacity-50"}`}>
+                {it.type === "video" ? (
+                  <div className="flex h-full w-full items-center justify-center bg-gray-700"><Play size={9} className="text-white" /></div>
+                ) : (
+                  <img src={it.url} alt="" className="h-full w-full object-cover" />
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {isVideoItem && (
+            <>
+              <button onClick={(e) => { e.stopPropagation(); seekVideo(-10); }} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/10 px-3 py-2 text-xs text-white hover:bg-white/20">
+                <SkipBack size={13} />
+                10s
+              </button>
+              <button onClick={(e) => { e.stopPropagation(); seekVideo(10); }} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/10 px-3 py-2 text-xs text-white hover:bg-white/20">
+                <SkipForward size={13} />
+                10s
+              </button>
+              <button onClick={(e) => { e.stopPropagation(); setMuted((m) => !m); }} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/10 px-3 py-2 text-xs text-white hover:bg-white/20">
+                {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                {muted ? "Unmute" : "Mute"}
+              </button>
+              <button onClick={(e) => { e.stopPropagation(); cyclePlaybackRate(); }} className="rounded-full border border-white/10 bg-white/10 px-3 py-2 text-xs text-white hover:bg-white/20">
+                {playbackRate}x
+              </button>
+            </>
+          )}
+
+          {canDeleteCurrent && current?.url && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!onDeleteCurrent) return;
+                onDeleteCurrent(current.url);
+              }}
+              className="flex items-center gap-1.5 rounded-full border border-red-300/20 bg-red-500/90 px-4 py-2 text-xs text-white hover:bg-red-500"
+            >
+              <Trash2 size={13} />
+              Delete
+            </button>
+          )}
+
+          <button
+            onClick={async (e) => {
+              e.stopPropagation();
+              if (downloading || !current?.url) return;
+              setDownloading(true);
+              await triggerDownload(current.url, current.type === "video" ? "village-memory.mp4" : undefined);
+              setDownloading(false);
+            }}
+            disabled={downloading}
+            className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/10 px-4 py-2 text-xs text-white hover:bg-white/20 disabled:opacity-60"
+          >
+            {downloading ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+            {downloading ? "Saving..." : "Download"}
+          </button>
+
+          <button
+            onClick={(e) => { e.stopPropagation(); onClose(); }}
+            className="flex items-center gap-1.5 rounded-full border border-white/10 bg-red-500/85 px-4 py-2 text-xs text-white hover:bg-red-500"
+          >
+            <X size={13} />
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CommentsPanel({ memoryId, currentUserId, isAdmin }: {
+  memoryId: string; currentUserId?: string; isAdmin: boolean;
+}) {
+  const { user } = useAuth();
+  const qc = useQueryClient();
+  const [text, setText] = useState("");
+  const [showEmoji, setShowEmoji] = useState(false);
+  const [debugError, setDebugError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const qKey = useMemo(() => ["memory-comments", memoryId], [memoryId]);
+
+  const { data: comments = [], isLoading, error } = useQuery({
+    queryKey: qKey, refetchOnMount: "always", staleTime: 0,
+    queryFn: async () => {
+      setDebugError(null);
+      const { data: raw, error: e1 } = await (supabase as any).from("memory_comments")
+        .select("id, comment, created_at, user_id").eq("memory_id", memoryId).order("created_at", { ascending: true });
+      if (e1) { setDebugError(`${e1.code}: ${e1.message}`); throw e1; }
+      if (!raw?.length) return [];
+      const uids = [...new Set(raw.map((c: any) => c.user_id as string))];
+      const { data: profs } = await (supabase as any).from("profiles").select("user_id, full_name, avatar_url").in("user_id", uids);
+      const map: Record<string, any> = {};
+      (profs ?? []).forEach((p: any) => { map[p.user_id] = p; });
+      return raw.map((c: any) => ({ ...c, profiles: map[c.user_id] ?? null })) as Comment[];
+    },
+  });
+
+  useEffect(() => { if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }, [comments.length]);
+
+  const addComment = useMutation({
+    mutationFn: async (txt: string) => {
+      const { data, error } = await (supabase as any).from("memory_comments")
+        .insert({ memory_id: memoryId, user_id: user!.id, comment: txt }).select("id, comment, created_at, user_id").single();
+      if (error) throw error; return data;
+    },
+    onMutate: async (txt: string) => {
+      await qc.cancelQueries({ queryKey: qKey });
+      const prev = qc.getQueryData<Comment[]>(qKey) ?? [];
+      qc.setQueryData<Comment[]>(qKey, [...prev, { id: `opt-${Date.now()}`, comment: txt, created_at: new Date().toISOString(), user_id: user!.id, profiles: null }]);
+      return { prev };
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: qKey }); qc.invalidateQueries({ queryKey: ["memories"] }); },
+    onError: (e: any, _, ctx) => { if (ctx?.prev) qc.setQueryData<Comment[]>(qKey, ctx.prev); toast.error("Comment failed: " + (e?.message ?? "Unknown")); },
+  });
+
+  const deleteComment = useMutation({
+    mutationFn: async (id: string) => { const { error } = await (supabase as any).from("memory_comments").delete().eq("id", id); if (error) throw error; },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: qKey }); qc.invalidateQueries({ queryKey: ["memories"] }); },
+  });
+
+  const handleSend = () => { const t = text.trim(); if (!t) return; setText(""); addComment.mutate(t); };
+  const insertEmoji = (e: string) => {
+    const el = inputRef.current;
+    if (!el) { setText((v) => v + e); return; }
+    const s = el.selectionStart ?? text.length, end = el.selectionEnd ?? text.length;
+    const next = text.slice(0, s) + e + text.slice(end); setText(next);
+    setTimeout(() => { el.focus(); el.setSelectionRange(s + e.length, s + e.length); }, 0);
+  };
+
+  return (
+    <div className="border-t border-orange-100 dark:border-gray-700 bg-gradient-to-b from-orange-50/40 dark:from-gray-800/30 to-transparent rounded-b-2xl">
+      {(error || debugError) && (
+        <div className="mx-4 mt-3 p-3 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-xl text-xs space-y-2">
+          <p className="font-bold text-red-700 dark:text-red-400">⚠️ Comments RLS blocked:</p>
+          <code className="block bg-red-100 dark:bg-red-900/30 rounded p-1.5 text-[10px] font-mono break-all">{debugError ?? (error as any)?.message}</code>
+          <pre className="bg-red-100 dark:bg-red-900/30 rounded p-1.5 text-[10px] font-mono text-red-600 dark:text-red-400 whitespace-pre-wrap">{`CREATE POLICY "read_comments" ON public.memory_comments FOR SELECT USING (auth.uid() IS NOT NULL);
+CREATE POLICY "add_comments" ON public.memory_comments FOR INSERT WITH CHECK (auth.uid() = user_id);`}</pre>
+        </div>
+      )}
+      <div ref={listRef} className="max-h-60 overflow-y-auto px-4 pt-3 pb-1 space-y-3" style={{ scrollBehavior: "smooth" }}>
+        {isLoading ? <div className="flex justify-center py-4"><Loader2 size={18} className="animate-spin text-orange-300" /></div>
+          : comments.length === 0 ? <p className="text-center text-xs text-gray-400 dark:text-gray-500 py-3">No comments yet 💬</p>
+          : comments.map((c) => {
+            const isOpt = c.id.startsWith("opt-"); const canDel = c.user_id === currentUserId || isAdmin;
+            return (
+              <div key={c.id} className={`flex gap-2 group ${isOpt ? "opacity-60" : ""}`}>
+                <Avatar className="w-7 h-7 flex-shrink-0 mt-0.5">
+                  <AvatarImage src={c.profiles?.avatar_url ?? ""} />
+                  <AvatarFallback className="bg-gradient-to-br from-teal-400 to-emerald-500 text-white text-[10px] font-bold">{c.profiles?.full_name?.charAt(0)?.toUpperCase() ?? "U"}</AvatarFallback>
+                </Avatar>
+                <div className="flex-1 min-w-0">
+                  <div className="inline-block bg-white dark:bg-gray-700 rounded-2xl rounded-tl-sm px-3 py-2 shadow-sm border border-gray-100 dark:border-gray-600 max-w-full">
+                    <p className="text-[11px] font-bold text-gray-600 dark:text-gray-300 mb-0.5 leading-none">{c.profiles?.full_name ?? (isOpt ? "You" : "Member")}</p>
+                    <p className="text-sm text-gray-800 dark:text-gray-200 leading-snug break-words">{c.comment}</p>
+                  </div>
+                  <div className="flex items-center gap-2 mt-0.5 ml-1">
+                    <span className="text-[10px] text-gray-400">{isOpt ? "Sending…" : (() => {
+                      if (!c.created_at) return "just now";
+                      const raw = typeof c.created_at === "string" ? c.created_at.trim() : "";
+                      if (!raw) return "just now";
+                      // Guard against malformed timestamps from legacy rows/schema drift.
+                      const d = new Date(/z$/i.test(raw) ? raw : `${raw}Z`);
+                      if (Number.isNaN(d.getTime())) return "just now";
+                      const diffSecs = Math.floor((Date.now() - d.getTime()) / 1000);
+                      if (diffSecs < 10) return "just now";
+                      if (diffSecs < 60) return `${diffSecs}s ago`;
+                      if (diffSecs < 120) return "1 min ago";
+                      if (diffSecs < 3600) return `${Math.floor(diffSecs / 60)} mins ago`;
+                      if (diffSecs < 7200) return "1 hr ago";
+                      return formatDistanceToNow(d, { addSuffix: true, includeSeconds: true });
+                    })()}</span>
+                    {canDel && !isOpt && <button onClick={() => deleteComment.mutate(c.id)} className="text-[10px] text-gray-300 hover:text-red-400 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity"><Trash2 size={10} /> Delete</button>}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+      </div>
+      <div className="relative flex items-center gap-2 px-4 py-3">
+        <Avatar className="w-7 h-7 flex-shrink-0">
+          <AvatarFallback className="bg-gradient-to-br from-orange-400 to-rose-500 text-white text-[10px] font-bold">{user?.email?.charAt(0)?.toUpperCase() ?? "U"}</AvatarFallback>
+        </Avatar>
+        <div className="flex-1 flex items-center bg-white dark:bg-gray-700 rounded-2xl border border-gray-200 dark:border-gray-600 px-3 py-1.5 gap-1.5 focus-within:ring-2 focus-within:ring-orange-200 transition-all shadow-sm">
+          <button onClick={() => setShowEmoji((v) => !v)} className="text-gray-400 hover:text-orange-400 flex-shrink-0"><SmilePlus size={16} /></button>
+          <input ref={inputRef} value={text} onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
+            placeholder="Write a comment…" className="flex-1 text-sm bg-transparent outline-none text-gray-700 dark:text-gray-200 placeholder:text-gray-400 min-w-0" />
+          <button onClick={handleSend} disabled={!text.trim()} className="w-6 h-6 rounded-full bg-orange-500 hover:bg-orange-600 disabled:opacity-40 flex items-center justify-center flex-shrink-0"><Send size={11} className="text-white" /></button>
+        </div>
+        {showEmoji && <EmojiPicker onSelect={insertEmoji} onClose={() => setShowEmoji(false)} position="top" />}
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// UPLOAD MANAGER — per-file progress, shows "queued" files added during upload
+// ─────────────────────────────────────────────────────────────────────────────
+
+function UploadManager({ jobs, onRemove, isOnline }: {
+  jobs: UploadJob[]; onRemove: (id: string) => void; isOnline: boolean;
+}) {
+  if (!jobs.length) return null;
+  return (
+    <div className="space-y-1.5">
+      {!isOnline && (
+        <div className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/30 rounded-xl px-3 py-2 border border-amber-100 dark:border-amber-800">
+          <WifiOff size={12} /> Offline — uploads will resume automatically when connected
+        </div>
+      )}
+      {jobs.map((job) => (
+        <div key={job.id} className="flex items-center gap-2.5 bg-gray-50 dark:bg-gray-800/60 rounded-xl p-2.5 border border-gray-100 dark:border-gray-700">
+          <div className="w-10 h-10 rounded-lg overflow-hidden flex-shrink-0 bg-gray-200 dark:bg-gray-700">
+            {job.type === "video" ? <div className="w-full h-full bg-gray-800 flex items-center justify-center"><VideoIcon size={14} className="text-orange-400" /></div>
+              : <img src={job.preview} alt="" className="w-full h-full object-cover" />}
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center justify-between mb-0.5">
+              <span className="text-xs font-medium text-gray-700 dark:text-gray-300 truncate max-w-[140px]">{job.file.name}</span>
+              <div className="flex items-center gap-1 flex-shrink-0 ml-1">
+                {job.status === "done" && <CheckCircle2 size={13} className="text-green-500" />}
+                {job.status === "error" && <span className="text-[10px] text-red-500">Failed</span>}
+                {job.status === "paused" && <WifiOff size={12} className="text-amber-500" />}
+                {(job.status === "uploading" || job.status === "compressing") && <span className="text-[10px] font-bold text-orange-500">{job.status === "compressing" ? `${job.compressProgress}%` : `${job.progress}%`}</span>}
+                {!["uploading","compressing"].includes(job.status) && <button onClick={() => onRemove(job.id)} className="text-gray-300 hover:text-gray-500 ml-0.5"><X size={13} /></button>}
+              </div>
+            </div>
+            {job.status === "queued" && <div className="text-[10px] text-gray-400 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-gray-300 dark:bg-gray-600 animate-pulse inline-block" /> Queued · {fmtSize(job.originalSize)}</div>}
+            {job.status === "compressing" && <div><div className="w-full h-1 bg-blue-100 dark:bg-blue-900/30 rounded-full overflow-hidden"><div className="h-full bg-blue-400 rounded-full transition-all" style={{ width: `${job.compressProgress}%` }} /></div><span className="text-[10px] text-blue-500 mt-0.5 block">Optimising…</span></div>}
+            {job.status === "uploading" && <div><div className="w-full h-1 bg-orange-100 dark:bg-orange-900/30 rounded-full overflow-hidden"><div className="h-full bg-gradient-to-r from-orange-400 to-rose-400 rounded-full transition-all" style={{ width: `${job.progress}%` }} /></div><span className="text-[10px] text-orange-500 mt-0.5 block">{fmtSize(job.originalSize)}</span></div>}
+            {job.status === "paused" && <span className="text-[10px] text-amber-500">Waiting for connection…</span>}
+            {job.status === "done" && <span className="text-[10px] text-green-500">Done{job.compressedSize && job.compressedSize < job.originalSize ? ` · saved ${(((job.originalSize - job.compressedSize) / job.originalSize) * 100).toFixed(0)}%` : ""}</span>}
+            {job.status === "error" && <span className="text-[10px] text-red-400">{job.error ?? "Upload failed"}</span>}
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// FLOATING UPLOAD PANEL — Telegram/WhatsApp style persistent bottom overlay
+// Shows all active uploads, survives tab switches, addable at any time
+// ─────────────────────────────────────────────────────────────────────────────
+
+function FloatingUploadPanel({ jobs, onRemove, onCancelJob }: {
+  jobs: UploadJob[];
+  onRemove: (id: string) => void;
+  onCancelJob: (id: string) => void;
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  const activeJobs = jobs.filter((j) => !["done"].includes(j.status) || j.status === "done");
+  if (!activeJobs.length) return null;
+
+  const uploadingCount = jobs.filter((j) => ["uploading","compressing","queued","paused"].includes(j.status)).length;
+  const doneCount = jobs.filter((j) => j.status === "done").length;
+  const errorCount = jobs.filter((j) => j.status === "error").length;
+
+  return (
+    <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-[150] w-full max-w-sm px-3 pointer-events-none">
+      <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl border border-gray-100 dark:border-gray-700 overflow-hidden pointer-events-auto"
+        style={{ animation: "slideUp 0.2s ease" }}>
+        <style>{`@keyframes slideUp{from{opacity:0;transform:translateX(-50%) translateY(12px)}to{opacity:1;transform:translateX(-50%) translateY(0)}}`}</style>
+
+        {/* Header */}
+        <div className="flex items-center justify-between px-4 py-2.5 border-b border-gray-100 dark:border-gray-700">
+          <div className="flex items-center gap-2.5 cursor-pointer flex-1" onClick={() => setCollapsed((v) => !v)}>
+            {uploadingCount > 0
+              ? <div className="w-5 h-5 rounded-full border-2 border-orange-500 border-t-transparent animate-spin flex-shrink-0" />
+              : <CheckCircle2 size={18} className="text-green-500 flex-shrink-0" />}
+            <div>
+              <p className="text-sm font-semibold text-gray-800 dark:text-gray-200 leading-tight">
+                {uploadingCount > 0
+                  ? `Uploading ${uploadingCount} file${uploadingCount > 1 ? "s" : ""}…`
+                  : `${doneCount} complete${errorCount > 0 ? `, ${errorCount} failed` : ""}`}
+              </p>
+              {uploadingCount === 0 && doneCount > 0 && <p className="text-[10px] text-gray-400">Tap to dismiss</p>}
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {uploadingCount === 0 && (
+              <button
+                onClick={() => jobs.forEach((j) => onRemove(j.id))}
+                className="text-[10px] font-medium text-gray-400 hover:text-gray-600 bg-gray-100 dark:bg-gray-700 hover:bg-gray-200 px-2 py-0.5 rounded-lg transition-colors"
+              >
+                Clear all
+              </button>
+            )}
+            <ChevronLeft size={14} className={`text-gray-400 transition-transform cursor-pointer ${collapsed ? "-rotate-90" : "rotate-90"}`}
+              onClick={() => setCollapsed((v) => !v)} />
+          </div>
+        </div>
+
+        {/* Job list */}
+        {!collapsed && (
+          <div className="max-h-52 overflow-y-auto divide-y divide-gray-50 dark:divide-gray-800">
+            {jobs.map((job) => (
+              <div key={job.id} className="flex items-center gap-3 px-4 py-2.5">
+                {/* Thumbnail */}
+                <div className="w-9 h-9 rounded-lg overflow-hidden flex-shrink-0 bg-gray-100 dark:bg-gray-800">
+                  {job.type === "video"
+                    ? <div className="w-full h-full flex items-center justify-center bg-gray-800"><Play size={12} className="text-orange-400" /></div>
+                    : <img src={job.preview} alt="" className="w-full h-full object-cover" />}
+                </div>
+
+                {/* Info */}
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center justify-between mb-0.5">
+                    <span className="text-[11px] font-medium text-gray-700 dark:text-gray-300 truncate max-w-[130px]">{job.file.name}</span>
+                    <span className="text-[10px] font-bold text-orange-500 ml-1 flex-shrink-0">
+                      {job.status === "compressing" ? `${job.compressProgress}% opt` :
+                       job.status === "uploading" ? `${job.progress}%` :
+                       job.status === "done" ? "✓" :
+                       job.status === "error" ? "✗" :
+                       job.status === "paused" ? "⏸" : "…"}
+                    </span>
+                  </div>
+                  {job.status === "uploading" && (
+                    <div className="w-full h-1 bg-gray-100 dark:bg-gray-700 rounded-full overflow-hidden">
+                      <div className="h-full bg-gradient-to-r from-orange-400 to-rose-400 rounded-full transition-all duration-300"
+                        style={{ width: `${job.progress}%` }} />
+                    </div>
+                  )}
+                  {job.status === "compressing" && (
+                    <div className="w-full h-1 bg-blue-100 dark:bg-blue-900/30 rounded-full overflow-hidden">
+                      <div className="h-full bg-blue-400 rounded-full transition-all" style={{ width: `${job.compressProgress}%` }} />
+                    </div>
+                  )}
+                  {job.status === "queued" && <div className="text-[10px] text-gray-400">Queued · {fmtSize(job.originalSize)}</div>}
+                  {job.status === "paused" && <div className="text-[10px] text-amber-500">Waiting for internet…</div>}
+                  {job.status === "done" && <div className="text-[10px] text-green-500">Uploaded{job.compressedSize && job.compressedSize < job.originalSize ? ` · saved ${(((job.originalSize - job.compressedSize) / job.originalSize) * 100).toFixed(0)}%` : ""}</div>}
+                  {job.status === "error" && <div className="text-[10px] text-red-400 truncate">{job.error ?? "Failed"}</div>}
+                </div>
+
+                {/* Action button */}
+                {(job.status === "uploading" || job.status === "compressing") && (
+                  <button onClick={() => onCancelJob(job.id)} className="flex-shrink-0 p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-400 hover:text-red-400 transition-colors">
+                    <X size={13} />
+                  </button>
+                )}
+                {(job.status === "done" || job.status === "error") && (
+                  <button onClick={() => onRemove(job.id)} className="flex-shrink-0 p-1 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-300 hover:text-gray-500 transition-colors">
+                    <X size={13} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MEDIA THUMB
+// ─────────────────────────────────────────────────────────────────────────────
+
+// function MediaThumb({ item, onClick, className = "" }: { item: LightboxItem; onClick: () => void; className?: string }) {
+//   return (
+//     <div className={`relative overflow-hidden cursor-pointer group bg-gray-100 dark:bg-gray-800 ${className}`} onClick={onClick}>
+//       {item.type === "video" ? (
+//         <><video
+//           src={item.url}
+//           className="w-full h-full object-cover opacity-80"
+//           preload="metadata"
+//           controls
+//           playsInline
+//         />
+//         {/* //<video src={item.url} className="w-full h-full object-cover opacity-80" muted preload="metadata" playsInline /> */}
+//         <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/35 transition-colors">
+//           <div className="w-10 h-10 rounded-full bg-white/90 shadow-lg flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={16} className="text-gray-800 ml-0.5" /></div>
+//         </div></>
+//       ) : (
+//         <><img src={item.url} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
+//         <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+//         <ZoomIn size={14} className="absolute bottom-1.5 right-1.5 text-white opacity-0 group-hover:opacity-90 drop-shadow transition-opacity" /></>
+//       )}
+//     </div>
+//   );
+// }
+function MediaThumb({ item, onClick, className = "" }: { item: LightboxItem; onClick: () => void; className?: string }) {
+  return (
+    <div className={`relative overflow-hidden cursor-pointer group bg-gray-100 dark:bg-gray-800 ${className}`} onClick={onClick}>
+      {item.type === "video" ? (
+        <><video
+          src={item.url}
+          className="w-full h-full object-cover opacity-80"
+          preload="metadata"
+          controls
+          playsInline
+        />
+        {/* //<video src={item.url} className="w-full h-full object-cover opacity-80" muted preload="metadata" playsInline /> */}
+        <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/35 transition-colors">
+          <div className="w-10 h-10 rounded-full bg-white/90 shadow-lg flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={16} className="text-gray-800 ml-0.5" /></div>
+        </div></>
+      ) : (
+        <><img src={item.url} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
+        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+        <ZoomIn size={14} className="absolute bottom-1.5 right-1.5 text-white opacity-0 group-hover:opacity-90 drop-shadow transition-opacity" /></>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MEMORY CARD
+// ─────────────────────────────────────────────────────────────────────────────
+
+function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsAdmin, onDelete, onDeleteMedia, onReact, onFeature, onOpenLightbox, gridCols = 1 }: {
+  memory: Memory; currentUserId?: string; isAdmin: boolean; isSuperAdmin: boolean; canDeleteAsAdmin: boolean;
+  gridCols?: 1 | 2 | 3;
+  onDelete: (id: string) => void; onDeleteMedia: (memoryId: string, mediaUrl: string) => void; onReact: (id: string, emoji: string) => void;
+  onFeature: (id: string, featured: boolean) => void;
+  onOpenLightbox: (items: LightboxItem[], index: number) => void;
+}) {
+  const [showComments, setShowComments] = useState(false);
+  const [downloading, setDownloading] = useState(false);
+  // In grid view (2 or 3 cols), show compact card with just media + minimal info
+  const isCompact = gridCols > 1;
+  const canDelete = memory.author_id === currentUserId || canDeleteAsAdmin || isSuperAdmin;
+  const canFeature = isAdmin || isSuperAdmin;
+  const canDeleteMedia = canDelete && ((memory.image_urls?.length ?? 0) > 1 || !!memory.caption?.trim());
+  const mediaItems: LightboxItem[] = (memory.image_urls ?? []).map((url) => ({ url, type: isVideo(url) ? "video" : "image" }));
+  const photoCount = mediaItems.filter((m) => m.type === "image").length;
+  const videoCount = mediaItems.filter((m) => m.type === "video").length;
+  const remainingMediaCount = mediaItems.length;
+
+  const handleDeleteMedia = (e: React.MouseEvent, url: string) => {
+    e.stopPropagation();
+    if (!canDeleteMedia) {
+      if ((memory.image_urls?.length ?? 0) <= 1 && !memory.caption?.trim()) {
+        toast.error("Add a caption before removing the last media item.");
+      }
+      return;
+    }
+    onDeleteMedia(memory.id, url);
+  };
+
+  const renderMediaDeleteButton = (url: string) => {
+    if (!canDelete) return null;
+    return (
+      <button
+        onClick={(e) => handleDeleteMedia(e, url)}
+        className={`absolute top-1.5 right-1.5 z-10 rounded-full p-1.5 transition-all ${
+          canDeleteMedia
+            ? "bg-black/65 text-white hover:bg-red-500"
+            : "bg-black/40 text-white/70 cursor-not-allowed"
+        }`}
+        title={canDeleteMedia ? "Remove this media" : "Cannot remove the last media without a caption"}
+      >
+        <X size={11} />
+      </button>
+    );
+  };
+
+  const renderGrid = () => {
+    if (!mediaItems.length) return null;
+    if (mediaItems.length === 1) {
+      const item = mediaItems[0];
+      return (
+        <div className="rounded-xl overflow-hidden cursor-pointer relative group aspect-video bg-black dark:bg-gray-900" onClick={() => onOpenLightbox(mediaItems, 0)}>
+          {renderMediaDeleteButton(item.url)}
+          {item.type === "video" ? (
+            <><video src={item.url} className="w-full h-full object-cover opacity-80" muted preload="metadata" playsInline />
+            <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/30 transition-colors">
+              <div className="w-14 h-14 rounded-full bg-white/90 shadow-2xl flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={24} className="text-gray-800 ml-0.5" /></div>
+            </div></>
+          ) : (
+            <><img src={item.url} alt="" className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500" loading="lazy" />
+            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors flex items-end justify-end p-2">
+              <div className="bg-black/40 text-white rounded-full p-1.5 opacity-0 group-hover:opacity-100 transition-opacity"><ZoomIn size={13} /></div>
+            </div></>
+          )}
+        </div>
+      );
+    }
+    if (mediaItems.length === 2) {
+      return (
+        <div className="grid grid-cols-2 gap-1 rounded-xl overflow-hidden h-60">
+          {mediaItems.map((item, i) => (
+            <div key={item.url} className="relative h-full">
+              {renderMediaDeleteButton(item.url)}
+              <MediaThumb item={item} className="h-full" onClick={() => onOpenLightbox(mediaItems, i)} />
+            </div>
+          ))}
+        </div>
+      );
+    }
+    if (mediaItems.length === 3) {
+      return (
+        <div className="grid grid-cols-12 grid-rows-2 gap-1 rounded-xl overflow-hidden h-72">
+          <div className="relative col-span-7 row-span-2 h-full">
+            {renderMediaDeleteButton(mediaItems[0].url)}
+            <MediaThumb item={mediaItems[0]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 0)} />
+          </div>
+          {mediaItems.slice(1).map((item, i) => (
+            <div key={item.url} className="relative col-span-5 h-full">
+              {renderMediaDeleteButton(item.url)}
+              <MediaThumb item={item} className="h-full" onClick={() => onOpenLightbox(mediaItems, i + 1)} />
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (mediaItems.length === 4) {
+      return (
+        <div className="grid grid-cols-12 grid-rows-6 gap-1 rounded-xl overflow-hidden h-80">
+          <div className="relative col-start-1 col-span-7 row-start-1 row-span-6 h-full">
+            {renderMediaDeleteButton(mediaItems[0].url)}
+            <MediaThumb item={mediaItems[0]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 0)} />
+          </div>
+          <div className="relative col-start-8 col-span-5 row-start-1 row-span-2 h-full">
+            {renderMediaDeleteButton(mediaItems[1].url)}
+            <MediaThumb item={mediaItems[1]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 1)} />
+          </div>
+          <div className="relative col-start-8 col-span-2 row-start-3 row-span-4 h-full">
+            {renderMediaDeleteButton(mediaItems[2].url)}
+            <MediaThumb item={mediaItems[2]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 2)} />
+          </div>
+          <div className="relative col-start-10 col-span-3 row-start-3 row-span-4 h-full">
+            {renderMediaDeleteButton(mediaItems[3].url)}
+            <MediaThumb item={mediaItems[3]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 3)} />
+          </div>
+        </div>
+      );
+    }
+
+    const visibleItems = mediaItems.slice(0, 5);
+    const hiddenCount = mediaItems.length - visibleItems.length;
+
+    return (
+      <div className="grid grid-cols-12 grid-rows-6 gap-1 rounded-xl overflow-hidden h-80">
+        <div className="relative col-start-1 col-span-7 row-start-1 row-span-6 h-full">
+          {renderMediaDeleteButton(visibleItems[0].url)}
+          <MediaThumb item={visibleItems[0]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 0)} />
+        </div>
+
+        <div className="relative col-start-8 col-span-5 row-start-1 row-span-2 h-full">
+          {renderMediaDeleteButton(visibleItems[1].url)}
+          <MediaThumb item={visibleItems[1]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 1)} />
+        </div>
+
+        <div className="relative col-start-8 col-span-2 row-start-3 row-span-2 h-full">
+          {renderMediaDeleteButton(visibleItems[2].url)}
+          <MediaThumb item={visibleItems[2]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 2)} />
+        </div>
+
+        <div className="relative col-start-10 col-span-3 row-start-3 row-span-2 h-full">
+          {renderMediaDeleteButton(visibleItems[3].url)}
+          <MediaThumb item={visibleItems[3]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 3)} />
+        </div>
+
+        <div className="relative col-start-8 col-span-5 row-start-5 row-span-2 h-full">
+          {renderMediaDeleteButton(visibleItems[4].url)}
+          <MediaThumb item={visibleItems[4]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 4)} />
+          {hiddenCount > 0 && (
+            <div
+              className="absolute inset-0 z-[5] flex cursor-pointer flex-col items-center justify-center bg-black/55 backdrop-blur-[1px]"
+              onClick={() => onOpenLightbox(mediaItems, 4)}
+            >
+              <span className="text-2xl font-extrabold text-white">+{hiddenCount}</span>
+              <span className="mt-1 text-[10px] font-semibold uppercase tracking-widest text-white/70">Open all</span>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // Compact tile for grid view — media thumbnail with rich overlay info
+  if (isCompact && mediaItems.length > 0) {
+    const first = mediaItems[0];
+    return (
+      <div
+        className="relative rounded-xl overflow-hidden cursor-pointer group bg-gray-100 dark:bg-gray-800"
+        style={{ aspectRatio: "1", border: memory.is_featured ? "2px solid #fbbf24" : "none" }}
+        onClick={() => onOpenLightbox(mediaItems, 0)}
+      >
+        {renderMediaDeleteButton(first.url)}
+        {first.type === "video"
+          ? <><video src={first.url} className="w-full h-full object-cover" muted preload="metadata" playsInline />
+              <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/30 transition-colors">
+                <div className="w-8 h-8 rounded-full bg-white/90 flex items-center justify-center"><Play size={14} className="text-gray-800 ml-0.5" /></div>
+              </div></>
+          : <><img src={first.url} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
+              {mediaItems.length > 1 && <div className="absolute top-1.5 right-1.5 bg-black/60 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">+{mediaItems.length - 1}</div>}</>}
+
+        {/* Persistent bottom info bar — visible always when gridCols===3 is too small for text */}
+        {gridCols === 2 && (memory.caption || memory.location_tag) && (
+          <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent px-2 pt-4 pb-1.5">
+            {memory.caption && <p className="text-white text-[10px] leading-tight truncate font-medium">{memory.caption}</p>}
+            {memory.location_tag && <p className="text-white/70 text-[9px] flex items-center gap-0.5 truncate mt-0.5"><MapPin size={7} />{memory.location_tag}</p>}
+          </div>
+        )}
+
+        {/* Hover overlay — shows full info: caption, location, likes, comments */}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-black/0 flex flex-col justify-end p-2 opacity-0 group-hover:opacity-100 transition-all duration-200">
+          {memory.caption && (
+            <p className="text-white text-[10px] leading-snug line-clamp-2 font-medium mb-1">{memory.caption}</p>
+          )}
+          {memory.location_tag && (
+            <p className="text-white/75 text-[9px] flex items-center gap-0.5 mb-1 truncate">
+              <MapPin size={7} />{memory.location_tag}
+            </p>
+          )}
+          <div className="flex items-center gap-2 text-white text-[10px]">
+            <span className="flex items-center gap-0.5">
+              <span className="text-sm leading-none">{memory.user_liked ? (memory.user_reaction || "❤️") : "🤍"}</span>
+              <span className="font-bold">{memory.like_count}</span>
+            </span>
+            {memory.comment_count > 0 && (
+              <span className="flex items-center gap-0.5">
+                <MessageCircle size={9} />
+                <span className="font-bold">{memory.comment_count}</span>
+              </span>
+            )}
+            <span className="ml-auto text-white/60 text-[8px]">
+              {memory.profiles?.full_name?.split(" ")[0] ?? ""}
+            </span>
+          </div>
+        </div>
+        {memory.is_featured && <div className="absolute top-1.5 left-1.5 bg-amber-400 rounded-full p-0.5"><Star size={9} className="text-white fill-white" /></div>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm overflow-hidden transition-shadow hover:shadow-md dark:shadow-black/20"
+      style={{ border: memory.is_featured ? "1.5px solid #fbbf24" : "1px solid #f3f4f6" }}>
+      <style>{`.dark .mc-b{border-color:#374151!important}`}</style>
+      {memory.is_featured && <div className="bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 px-4 py-1.5 flex items-center gap-1.5"><Star size={11} className="text-white fill-white" /><span className="text-[11px] font-extrabold text-white tracking-widest uppercase">Featured Memory</span></div>}
+      <div className="p-3 sm:p-4">
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2.5">
+            <Avatar className="w-9 h-9 sm:w-10 sm:h-10 ring-2 ring-orange-100 dark:ring-orange-900/40">
+              <AvatarImage src={memory.profiles?.avatar_url ?? ""} />
+              <AvatarFallback className="bg-gradient-to-br from-orange-400 to-rose-500 text-white font-bold text-sm">{memory.profiles?.full_name?.charAt(0)?.toUpperCase() ?? "U"}</AvatarFallback>
+            </Avatar>
+            <div>
+              <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 leading-tight">{memory.profiles?.full_name ?? "Village Member"}</p>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500 mt-0.5">
+                <span>{formatDistanceToNow(new Date(memory.created_at), { addSuffix: true })}</span>
+                {memory.location_tag && <><span>·</span><MapPin size={9} /><span className="text-orange-500 font-medium">{memory.location_tag}</span></>}
+                {photoCount > 0 && <span className="flex items-center gap-0.5 bg-gray-100 dark:bg-gray-700 rounded-full px-1.5 py-0.5"><ImageIcon size={8} className="text-gray-500" /> {photoCount}</span>}
+                {videoCount > 0 && <span className="flex items-center gap-0.5 bg-blue-50 dark:bg-blue-950/40 text-blue-500 rounded-full px-1.5 py-0.5"><VideoIcon size={8} /> {videoCount}</span>}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-0.5">
+            {canFeature && <button onClick={() => onFeature(memory.id, !memory.is_featured)} className={`p-1.5 rounded-xl transition-all ${memory.is_featured ? "text-amber-500 bg-amber-50 dark:bg-amber-950/40" : "text-gray-300 dark:text-gray-600 hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30"}`}><Star size={14} className={memory.is_featured ? "fill-amber-500" : ""} /></button>}
+            {canDelete && <button onClick={() => onDelete(memory.id)} className="p-1.5 rounded-xl text-gray-300 dark:text-gray-600 hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-all"><Trash2 size={14} /></button>}
+          </div>
+        </div>
+        {memory.caption && <p className="text-sm text-gray-800 dark:text-gray-200 leading-relaxed mb-3 whitespace-pre-wrap">{memory.caption}</p>}
+        {mediaItems.length > 0 && <div className="mb-3">{renderGrid()}</div>}
+        {remainingMediaCount > 5 && (
+          <div className="mb-3 -mt-1 flex items-center justify-between rounded-xl bg-gray-50 px-3 py-2 text-[11px] text-gray-500 dark:bg-gray-700/40 dark:text-gray-400">
+            <span>{remainingMediaCount} media items in this post</span>
+            <button onClick={() => onOpenLightbox(mediaItems, 0)} className="font-semibold text-orange-500 hover:text-orange-600">Open all</button>
+          </div>
+        )}
+        <div className="flex items-center gap-0.5 pt-2 border-t border-gray-50 dark:border-gray-700/50 flex-wrap">
+          <ReactionBar memory={memory} currentUserId={currentUserId} isSuperAdmin={isSuperAdmin} onReact={onReact} />
+          <button onClick={() => setShowComments((v) => !v)} className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-sm font-medium transition-all ${showComments ? "text-blue-600 bg-blue-50 dark:bg-blue-950/40" : "text-gray-400 dark:text-gray-500 hover:text-blue-500 hover:bg-blue-50 dark:hover:bg-blue-950/30"}`}>
+            <MessageCircle size={15} /><span className="text-xs font-bold">{memory.comment_count}</span>
+          </button>
+          {mediaItems.length > 0 && <button onClick={() => onOpenLightbox(mediaItems, 0)} className="p-1.5 rounded-xl text-gray-300 dark:text-gray-600 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-all"><Maximize2 size={14} /></button>}
+          {mediaItems.length > 0 && <button onClick={async (e) => { e.stopPropagation(); if (downloading) return; setDownloading(true); await triggerDownload(mediaItems[0].url, mediaItems[0].type === "video" ? "village-memory.mp4" : undefined); setDownloading(false); }} disabled={downloading} className="p-1.5 rounded-xl text-gray-300 dark:text-gray-600 hover:text-gray-600 dark:hover:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition-all disabled:opacity-50">{downloading ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />}</button>}
+          <span className="ml-auto text-[10px] text-gray-300 dark:text-gray-600 font-medium pr-1">{format(new Date(memory.created_at), "dd MMM yyyy")}</span>
+        </div>
+      </div>
+      {showComments && <CommentsPanel memoryId={memory.id} currentUserId={currentUserId} isAdmin={isAdmin} />}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CREATE POST PANEL — collapsible, appears at top when scrolled down
+// ─────────────────────────────────────────────────────────────────────────────
+
+function DeletedMemoryCard({
+  memory,
+  onRestore,
+  onPermanentDelete,
+}: {
+  memory: Memory;
+  onRestore: (id: string) => void;
+  onPermanentDelete: (id: string) => void;
+}) {
+  const mediaItems: LightboxItem[] = (memory.image_urls ?? []).map((url) => ({ url, type: isVideo(url) ? "video" : "image" }));
+  const firstMedia = mediaItems[0];
+  const deletedByName = memory.deleted_by_profile?.full_name ?? "Unknown user";
+  const deletedAtLabel = memory.deleted_at
+    ? formatDistanceToNow(new Date(memory.deleted_at), { addSuffix: true })
+    : "recently";
+
+  return (
+    <div className="overflow-hidden rounded-2xl border border-red-100 bg-white shadow-sm dark:border-red-950/40 dark:bg-gray-800">
+      <div className="flex items-center justify-between gap-3 border-b border-red-100 bg-red-50/80 px-4 py-2.5 dark:border-red-950/40 dark:bg-red-950/20">
+        <div>
+          <p className="text-sm font-bold text-red-700 dark:text-red-300">Deleted Memory</p>
+          <p className="text-[11px] text-red-500 dark:text-red-400">
+            Deleted by {deletedByName} {deletedAtLabel}
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => onRestore(memory.id)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-emerald-600"
+          >
+            <RotateCcw size={12} />
+            Restore
+          </button>
+          <button
+            onClick={() => onPermanentDelete(memory.id)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-red-500 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-red-600"
+          >
+            <Trash2 size={12} />
+            Delete Permanently
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-3 p-4">
+        <div className="flex items-center gap-2.5">
+          <Avatar className="w-10 h-10 ring-2 ring-orange-100 dark:ring-orange-900/40">
+            <AvatarImage src={memory.profiles?.avatar_url ?? ""} />
+            <AvatarFallback className="bg-gradient-to-br from-orange-400 to-rose-500 text-white font-bold text-sm">
+              {memory.profiles?.full_name?.charAt(0)?.toUpperCase() ?? "U"}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100">
+              {memory.profiles?.full_name ?? "Village Member"}
+            </p>
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500">
+              <span>{format(new Date(memory.created_at), "dd MMM yyyy")}</span>
+              {memory.location_tag && <><span>·</span><span className="text-orange-500">{memory.location_tag}</span></>}
+            </div>
+          </div>
+        </div>
+
+        {memory.caption && (
+          <p className="whitespace-pre-wrap text-sm leading-relaxed text-gray-700 dark:text-gray-200">
+            {memory.caption}
+          </p>
+        )}
+
+        {firstMedia && (
+          <div className="overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-900">
+            {firstMedia.type === "video" ? (
+              <video src={firstMedia.url} className="h-52 w-full object-cover" muted preload="metadata" playsInline />
+            ) : (
+              <img src={firstMedia.url} alt="" className="h-52 w-full object-cover" loading="lazy" />
+            )}
+          </div>
+        )}
+
+        {mediaItems.length > 1 && (
+          <p className="text-xs text-gray-400 dark:text-gray-500">Contains {mediaItems.length} files</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function CreatePostPanel({ profile, user, compressEnabled, setCompressEnabled, uploadJobs, setUploadJobs, isOnline, onSubmit, isSubmitting, fileInputRef }: {
+  profile: any; user: any; compressEnabled: boolean; setCompressEnabled: (v: boolean) => void;
+  uploadJobs: UploadJob[]; setUploadJobs: React.Dispatch<React.SetStateAction<UploadJob[]>>;
+  isOnline: boolean; onSubmit: (caption: string, locationTag: string) => void;
+  isSubmitting: boolean; fileInputRef: React.RefObject<HTMLInputElement>;
+}) {
+  const [caption, setCaption] = useState("");
+  const [locationTag, setLocationTag] = useState("");
+  const [showLocation, setShowLocation] = useState(false);
+  const [showEmojiCaption, setShowEmojiCaption] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const captionRef = useRef<HTMLTextAreaElement>(null);
+
+  const doneCount = uploadJobs.filter((j) => j.status === "done").length;
+
+  const insertCaptionEmoji = (emoji: string) => {
+    const el = captionRef.current;
+    if (!el) { setCaption((v) => v + emoji); return; }
+    const s = el.selectionStart ?? caption.length, end = el.selectionEnd ?? caption.length;
+    setCaption(caption.slice(0, s) + emoji + caption.slice(end));
+    setTimeout(() => { el.focus(); el.setSelectionRange(s + emoji.length, s + emoji.length); }, 0);
+  };
+
+  const removeJob = (id: string) => {
+    setUploadJobs((prev) => { const j = prev.find((x) => x.id === id); if (j) URL.revokeObjectURL(j.preview); return prev.filter((x) => x.id !== id); });
+  };
+
+  const handleShare = async () => {
+    await onSubmit(caption, locationTag);
+    // Clear caption on success will be handled by parent
+    setCaption("");
+    setLocationTag("");
+    setShowLocation(false);
+  };
+
+  if (!isExpanded) {
+    // Collapsed: show a "Create Memory" button + mini upload count badge
+    return (
+      <button
+        onClick={() => setIsExpanded(true)}
+        className="w-full flex items-center gap-3 bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-orange-100 dark:border-gray-700 px-4 py-3 hover:shadow-md transition-all group"
+      >
+        <Avatar className="w-9 h-9 ring-2 ring-orange-100 dark:ring-orange-900/40 flex-shrink-0">
+          <AvatarImage src={profile?.avatar_url ?? ""} />
+          <AvatarFallback className="bg-gradient-to-br from-orange-400 to-rose-500 text-white font-bold text-sm">
+            {profile?.full_name?.charAt(0)?.toUpperCase() ?? "U"}
+          </AvatarFallback>
+        </Avatar>
+        <span className="flex-1 text-sm text-gray-400 dark:text-gray-500 text-left">Share a village memory… 🎉</span>
+        <div className="flex items-center gap-2">
+          {uploadJobs.length > 0 && (
+            <span className="text-[10px] font-bold bg-orange-100 dark:bg-orange-900/30 text-orange-600 dark:text-orange-400 px-2 py-0.5 rounded-full">
+              {doneCount}/{uploadJobs.length}
+            </span>
+          )}
+          <div className="w-8 h-8 rounded-xl bg-gradient-to-br from-orange-500 to-rose-500 flex items-center justify-center shadow-sm group-hover:scale-105 transition-transform">
+            <Plus size={16} className="text-white" />
+          </div>
+        </div>
+      </button>
+    );
+  }
+
+  return (
+    <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-orange-100 dark:border-gray-700 p-3 sm:p-4">
+      {/* Header with collapse */}
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2">
+          <Avatar className="w-8 h-8 ring-2 ring-orange-100 dark:ring-orange-900/40">
+            <AvatarImage src={profile?.avatar_url ?? ""} />
+            <AvatarFallback className="bg-gradient-to-br from-orange-400 to-rose-500 text-white font-bold text-xs">
+              {profile?.full_name?.charAt(0)?.toUpperCase() ?? "U"}
+            </AvatarFallback>
+          </Avatar>
+          <span className="text-sm font-semibold text-gray-700 dark:text-gray-300">New Memory</span>
+        </div>
+        <button onClick={() => setIsExpanded(false)} className="p-1.5 rounded-xl text-gray-400 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700 transition-all">
+          <ArrowDown size={16} />
+        </button>
+      </div>
+
+      <div className="space-y-2.5">
+        <div className="relative">
+          <textarea ref={captionRef} placeholder="Share a village memory… 🎉" value={caption} onChange={(e) => setCaption(e.target.value)}
+            disabled={isSubmitting} rows={2}
+            className="w-full resize-none rounded-xl bg-orange-50/50 dark:bg-gray-700/50 border border-orange-100 dark:border-gray-600 px-3 py-2.5 pr-9 text-sm text-gray-800 dark:text-gray-200 placeholder:text-gray-400 outline-none focus:ring-2 focus:ring-orange-200 dark:focus:ring-orange-800 transition-all disabled:opacity-60" />
+          <button onClick={() => setShowEmojiCaption((v) => !v)} className="absolute top-2.5 right-2.5 text-gray-300 dark:text-gray-500 hover:text-orange-400"><SmilePlus size={15} /></button>
+          {showEmojiCaption && <EmojiPicker onSelect={(e) => { insertCaptionEmoji(e); setShowEmojiCaption(false); }} onClose={() => setShowEmojiCaption(false)} position="bottom" />}
+        </div>
+
+        {showLocation && (
+          <div className="flex items-center gap-2 bg-orange-50 dark:bg-orange-950/30 rounded-xl px-3 py-2 border border-orange-100 dark:border-orange-800/40">
+            <MapPin size={13} className="text-orange-400 flex-shrink-0" />
+            <input type="text" placeholder="Add location tag…" value={locationTag} onChange={(e) => setLocationTag(e.target.value)}
+              className="flex-1 text-sm bg-transparent outline-none text-gray-700 dark:text-gray-200 placeholder:text-gray-400" />
+            <button onClick={() => { setShowLocation(false); setLocationTag(""); }}><X size={13} className="text-gray-400 hover:text-gray-600" /></button>
+          </div>
+        )}
+
+        {/* Compress toggle */}
+        <div className="flex items-center gap-2.5 py-0.5">
+          <button type="button" role="switch" aria-checked={compressEnabled} onClick={() => setCompressEnabled(!compressEnabled)}
+            className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors focus:outline-none flex-shrink-0 ${compressEnabled ? "bg-orange-500" : "bg-gray-200 dark:bg-gray-600"}`}>
+            <span className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${compressEnabled ? "translate-x-4" : "translate-x-0.5"}`} />
+          </button>
+          <div className="flex items-center gap-1.5 min-w-0">
+            {compressEnabled ? <Zap size={11} className="text-orange-500 flex-shrink-0" /> : <ZapOff size={11} className="text-gray-400 flex-shrink-0" />}
+            <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
+              {compressEnabled ? "Smart compress ON · images+videos optimised" : "No compression · upload originals"}
+            </span>
+          </div>
+        </div>
+
+        {/* Upload queue */}
+        <UploadManager jobs={uploadJobs} onRemove={removeJob} isOnline={isOnline} />
+
+        {/* Action row */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex gap-0.5 items-center">
+            <button onClick={() => setShowLocation(!showLocation)}
+              className={`p-2 rounded-xl transition-colors ${showLocation ? "text-orange-500 bg-orange-50 dark:bg-orange-950/30" : "text-gray-400 dark:text-gray-500 hover:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-950/30"}`}>
+              <MapPin size={15} />
+            </button>
+            <button onClick={() => fileInputRef.current?.click()} title="Add photos/videos"
+              className="p-2 rounded-xl text-gray-400 dark:text-gray-500 hover:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-950/30 transition-colors">
+              <ImagePlus size={15} />
+            </button>
+            {uploadJobs.length > 0 && (
+              <span className="text-xs text-gray-400 dark:text-gray-500 ml-1">
+                {uploadJobs.length} file{uploadJobs.length > 1 ? "s" : ""}
+                {doneCount > 0 && <span className="text-green-500"> · {doneCount} ✓</span>}
+              </span>
+            )}
+          </div>
+          <div className="flex gap-2">
+            {isSubmitting && (
+              <button onClick={() => {}} className="flex items-center gap-1.5 text-xs text-red-500 border border-red-200 dark:border-red-800 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl px-3 py-1.5">
+                <Loader2 size={12} className="animate-spin" /> Uploading…
+              </button>
+            )}
+            <button onClick={handleShare}
+              disabled={isSubmitting || (!caption.trim() && uploadJobs.filter((j) => j.status !== "done").length === 0 && doneCount === 0)}
+              className="flex items-center gap-1.5 text-xs font-bold bg-gradient-to-r from-orange-500 to-rose-500 hover:from-orange-600 hover:to-rose-600 text-white px-3.5 py-1.5 rounded-xl disabled:opacity-40 disabled:cursor-not-allowed shadow-sm active:scale-95 transition-all">
+              {isSubmitting ? <><Loader2 size={12} className="animate-spin" /> Uploading…</> : <><Camera size={12} /> Share</>}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// MAIN PAGE
+// ─────────────────────────────────────────────────────────────────────────────
+
+export default function MemoriesPage() {
+  const { user, profile, role } = useAuth();
+  const { currentVillage } = useVillage();
+  const qc = useQueryClient();
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const [compressEnabled, setCompressEnabled] = useState(true);
+  // Global upload jobs queue — persists across re-renders, survives tab switches
+  // const [uploadJobs, setUploadJobs] = useState<UploadJob[]>([]);
+  const { uploadJobs, setUploadJobs } = useUploads();
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+  // Keep refs so async callbacks always have latest values
+  const uploadJobsRef = useRef<UploadJob[]>([]);
+  const memoryIdRef = useRef<string | null>(null);
+  const compressRef = useRef(true);
+  const userRef = useRef(user);
+  const isOnlineRef = useRef(navigator.onLine);
+
+  uploadJobsRef.current = uploadJobs;
+  compressRef.current = compressEnabled;
+  userRef.current = user;
+  isOnlineRef.current = isOnline;
+
+  const [lightbox, setLightbox] = useState<{ items: LightboxItem[]; index: number; canDeleteCurrent?: boolean; onDeleteCurrent?: (url: string) => void } | null>(null);
+  // Grid size: 1 = single column (large), 2 = 2 cols, 3 = 3 cols (small thumbnails)
+  const [gridCols, setGridCols] = useState<1 | 2 | 3>(1);
+  const pinchStartDist = useRef<number | null>(null);
+  const pinchStartCols = useRef<1 | 2 | 3>(1);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [mediaFilter, setMediaFilter] = useState<MediaFilter>("all");
+  const [yearFilter, setYearFilter] = useState("all");
+  const [showFilters, setShowFilters] = useState(false);
+  const [superAdminView, setSuperAdminView] = useState<"feed" | "deleted">("feed");
+  const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState | null>(null);
+
+  const isAdmin = role === "admin" || role === "super_admin" || role === "moderator";
+  const isSuperAdmin = role === "super_admin";
+  const canDeleteAsAdmin = role === "admin" || role === "super_admin";
+
+  // ── Online/offline — pause uploads but don't cancel ───────────────────────
+  useEffect(() => {
+    const goOnline = () => {
+      isOnlineRef.current = true;
+      setIsOnline(true);
+      setUploadJobs((prev) => prev.map((j) => j.status === "paused" ? { ...j, status: "queued" as const } : j));
+      toast.success("🌐 Back online — uploads resuming");
+    };
+    const goOffline = () => {
+      isOnlineRef.current = false;
+      setIsOnline(false);
+      setUploadJobs((prev) => prev.map((j) =>
+        ["uploading","compressing","queued"].includes(j.status) ? { ...j, status: "paused" as const, progress: 0 } : j
+      ));
+    };
+    window.addEventListener("online", goOnline);
+    window.addEventListener("offline", goOffline);
+    return () => { window.removeEventListener("online", goOnline); window.removeEventListener("offline", goOffline); };
+  }, []);
+
+  // allJobsRef — current-always copy of uploadJobs (for bg watcher closures)
+  const allJobsRef = useRef<UploadJob[]>([]);
+  useEffect(() => { allJobsRef.current = uploadJobs; }, [uploadJobs]);
+
+  // xhrMap — stores active XHR objects so we can abort them on cancel
+  const xhrMap = useRef<Map<string, XMLHttpRequest>>(new Map());
+
+  // Cleanup: revoke all preview object URLs on unmount to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      uploadJobsRef.current.forEach((j) => {
+        try { URL.revokeObjectURL(j.preview); } catch {}
+      });
+      xhrMap.current.forEach((xhr) => { try { xhr.abort(); } catch {} });
+    };
+  }, []);
+
+  // Tab visibility — XHR uploads continue even in hidden tabs.
+  // When tab becomes visible again, refresh the feed.
+  useEffect(() => {
+    const onVis = () => { if (!document.hidden) qc.invalidateQueries({ queryKey: ["memories"] }); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [qc]);
+
+  // ── Fetch memories ─────────────────────────────────────────────────────────
+  const { data: memories = [], isLoading } = useQuery({
+    queryKey: ["memories", currentVillage?.id],
+    enabled: !!currentVillage?.id,
+    queryFn: async () => {
+      const fullBaseSelect = `id, caption, image_urls, location_tag, created_at, updated_at, author_id,
+        is_featured, is_hidden, deleted_at, deleted_by,
+        profiles:profiles!memories_author_id_fkey(full_name, avatar_url),
+        deleted_by_profile:profiles!memories_deleted_by_fkey(full_name, avatar_url)`;
+      const legacyBaseSelect = `id, caption, image_urls, location_tag, created_at, updated_at, author_id,
+        is_featured,
+        profiles:profiles!memories_author_id_fkey(full_name, avatar_url)`;
+
+      const runQuery = async (baseSelect: string, includeReaction: boolean) => {
+        const likesSelect = includeReaction ? "memory_likes(user_id, reaction)" : "memory_likes(user_id)";
+        return await (supabase as any)
+          .from("memories")
+          .select(`${baseSelect}, ${likesSelect}, memory_comments(id)`)
+          .eq("village_id", currentVillage!.id)
+          .order("created_at", { ascending: false });
+      };
+
+      let hasReactionCol = true;
+      let supportsSoftDelete = true;
+      let result = await runQuery(fullBaseSelect, true);
+
+      if (result.error?.message?.includes("reaction")) {
+        hasReactionCol = false;
+        result = await runQuery(fullBaseSelect, false);
+      }
+
+      if (result.error) {
+        supportsSoftDelete = false;
+        hasReactionCol = true;
+        result = await runQuery(legacyBaseSelect, true);
+
+        if (result.error?.message?.includes("reaction")) {
+          hasReactionCol = false;
+          result = await runQuery(legacyBaseSelect, false);
+        }
+      }
+
+      if (result.error) throw result.error;
+      return await buildMemoryList(result.data ?? [], user?.id, isSuperAdmin, hasReactionCol, supportsSoftDelete);
+    },
+  });
+
+  async function buildMemoryList(
+    data: any[],
+    userId: string | undefined,
+    superAdmin: boolean,
+    hasReactionCol: boolean,
+    supportsSoftDelete: boolean,
+  ): Promise<Memory[]> {
+    const list: Memory[] = data.map((m) => {
+      const likes: any[] = m.memory_likes ?? [];
+      const ul = likes.find((l) => l.user_id === userId);
+      return {
+        ...m,
+        is_hidden: supportsSoftDelete ? !!m.is_hidden : false,
+        deleted_at: supportsSoftDelete ? (m.deleted_at ?? null) : null,
+        deleted_by: supportsSoftDelete ? (m.deleted_by ?? null) : null,
+        deleted_by_profile: supportsSoftDelete ? (m.deleted_by_profile ?? null) : null,
+        like_count: likes.length,
+        comment_count: m.memory_comments?.length ?? 0,
+        user_liked: !!ul,
+        user_reaction: ul ? (hasReactionCol ? (ul.reaction ?? "❤️") : "❤️") : "❤️",
+        liked_by: [],
+      };
+    });
+
+    if (superAdmin && list.length > 0) {
+      const allUids = [...new Set(data.flatMap((m) => (m.memory_likes ?? []).map((l: any) => l.user_id as string)))];
+      if (allUids.length > 0) {
+        const { data: profs } = await (supabase as any).from("profiles").select("user_id, full_name, avatar_url").in("user_id", allUids);
+        const pm: Record<string, any> = {};
+        (profs ?? []).forEach((p: any) => { pm[p.user_id] = p; });
+        list.forEach((m, idx) => {
+          m.liked_by = (data[idx].memory_likes ?? []).map((l: any) => ({
+            user_id: l.user_id,
+            full_name: pm[l.user_id]?.full_name ?? null,
+            avatar_url: pm[l.user_id]?.avatar_url ?? null,
+            reaction: hasReactionCol ? (l.reaction ?? "❤️") : "❤️",
+          }));
+        });
+      }
+    }
+    return list;
+  }
+
+  // ── Derived ────────────────────────────────────────────────────────────────
+  const activeMemories = useMemo(
+    () => memories.filter((memory) => !memory.deleted_at && !memory.is_hidden),
+    [memories],
+  );
+
+  const deletedMemories = useMemo(
+    () => memories.filter((memory) => !!memory.deleted_at),
+    [memories],
+  );
+
+  const availableYears = useMemo(() => {
+    const s = new Set(activeMemories.map((m) => new Date(m.created_at).getFullYear().toString()));
+    return Array.from(s).sort((a, b) => Number(b) - Number(a));
+  }, [activeMemories]);
+
+  const filteredMemories = useMemo(() => {
+    let list = activeMemories;
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      list = list.filter((m) => m.profiles?.full_name?.toLowerCase().includes(q) || m.caption?.toLowerCase().includes(q) || m.location_tag?.toLowerCase().includes(q));
+    }
+    if (mediaFilter === "photos") list = list.filter((m) => (m.image_urls ?? []).some((u) => !isVideo(u)));
+    else if (mediaFilter === "videos") list = list.filter((m) => (m.image_urls ?? []).some((u) => isVideo(u)));
+    else if (mediaFilter === "featured") list = list.filter((m) => m.is_featured);
+    if (yearFilter !== "all") list = list.filter((m) => new Date(m.created_at).getFullYear().toString() === yearFilter);
+    return list;
+  }, [activeMemories, searchQuery, mediaFilter, yearFilter]);
+
+  const grouped = useMemo(() => {
+    const g: Record<string, Memory[]> = {};
+    filteredMemories.forEach((m) => { const y = new Date(m.created_at).getFullYear().toString(); if (!g[y]) g[y] = []; g[y].push(m); });
+    return Object.entries(g).sort(([a], [b]) => Number(b) - Number(a));
+  }, [filteredMemories]);
+
+  const totalPhotos = useMemo(() => activeMemories.flatMap((m) => m.image_urls ?? []).filter((u) => !isVideo(u)).length, [activeMemories]);
+  const totalVideos = useMemo(() => activeMemories.flatMap((m) => m.image_urls ?? []).filter((u) => isVideo(u)).length, [activeMemories]);
+  const activeFiltersCount = [searchQuery.trim() !== "", mediaFilter !== "all", yearFilter !== "all"].filter(Boolean).length;
+
+  // ── File select — ALWAYS additive ─────────────────────────────────────────
+  const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (!files.length) return;
+    const valid = files.filter((f) => f.type.startsWith("video/") ? f.size <= 500 * 1024 * 1024 : f.size <= 20 * 1024 * 1024);
+    if (valid.length < files.length) toast.error("Some files exceed size limits (images 20MB, videos 500MB)");
+    const newJobs: UploadJob[] = valid.map((f) => ({
+      id: uid(), file: f, preview: URL.createObjectURL(f),
+      type: f.type.startsWith("video/") ? "video" : "image",
+      status: "queued", progress: 0, compressProgress: 0, originalSize: f.size, retryCount: 0,
+    }));
+    setUploadJobs((prev) => [...prev, ...newJobs]);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+  }, []);
+
+  const updateJob = useCallback((id: string, patch: Partial<UploadJob>) => {
+    setUploadJobs((prev) => prev.map((j) => j.id === id ? { ...j, ...patch } : j));
+  }, []);
+
+  const removeJob = useCallback((id: string) => {
+    setUploadJobs((prev) => { const j = prev.find((x) => x.id === id); if (j) URL.revokeObjectURL(j.preview); return prev.filter((x) => x.id !== id); });
+  }, []);
+
+  const cancelJob = useCallback((id: string) => {
+
+  // Find job
+  const job = uploadJobsRef.current.find((j) => j.id === id);
+
+  if (!job) return;
+
+  // Revoke preview URL (memory cleanup)
+  try {
+    URL.revokeObjectURL(job.preview);
+  } catch {}
+
+  // Mark as cancelled
+  updateJob(id, {
+    status: "error",
+    error: "Cancelled by user"
+  });
+
+}, [updateJob]);
+
+  // ── Upload file — XHR with PUT (Supabase storage requires PUT), survives tab switches ──
+  // const uploadFile = useCallback(async (job: UploadJob): Promise<string> => {
+  //   if (!isOnlineRef.current) { updateJob(job.id, { status: "paused" }); throw new Error("offline"); }
+  //   return new Promise((resolve, reject) => {
+  //     const bucket = "memory-gallery";
+  //     const isVid = job.type === "video";
+  //     const ext = job.file.name.split(".").pop() ?? (isVid ? "mp4" : "webp");
+  //     const path = `${userRef.current!.id}/memories/${isVid ? "vid-" : ""}${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  //     // Use PUT for Supabase storage (POST also works but PUT is the correct method)
+  //     const url = `${import.meta.env.VITE_SUPABASE_URL}/storage/v1/object/${bucket}/${path}`;
+  //     const xhr = new XMLHttpRequest();
+
+  //     // Store XHR reference so cancelJob() can abort it
+  //     xhrMap.current.set(job.id, xhr);
+
+  //     xhr.upload.addEventListener("progress", (ev) => {
+  //       if (ev.lengthComputable) updateJob(job.id, { progress: Math.round((ev.loaded / ev.total) * 100) });
+  //     });
+  //     xhr.addEventListener("load", () => {
+  //       xhrMap.current.delete(job.id);
+  //       if (xhr.status >= 200 && xhr.status < 300) {
+  //         resolve(supabase.storage.from(bucket).getPublicUrl(path).data.publicUrl);
+  //       } else {
+  //         reject(new Error(`Upload failed: ${xhr.status} ${xhr.statusText}`));
+  //       }
+  //     });
+  //     xhr.addEventListener("error", () => {
+  //       xhrMap.current.delete(job.id);
+  //       updateJob(job.id, { status: "paused" });
+  //       reject(new Error("network error"));
+  //     });
+  //     xhr.addEventListener("abort", () => {
+  //       xhrMap.current.delete(job.id);
+  //       reject(new Error("Cancelled by user"));
+  //     });
+  //     // PUT is the correct method for Supabase storage uploads
+  //     xhr.open("PUT", url);
+  //     supabase.auth.getSession().then(({ data: { session } }) => {
+  //       xhr.setRequestHeader("Authorization", `Bearer ${session?.access_token ?? ""}`);
+  //       xhr.setRequestHeader("x-upsert", "true"); // upsert=true with PUT allows re-upload same path
+  //       xhr.setRequestHeader("Content-Type", job.file.type || "application/octet-stream");
+  //       xhr.send(job.file);
+  //     });
+  //   });
+  // }, [updateJob]);
+
+  // ── Process one job (compress → upload) ──────────────────────────────────
+  // The queue watcher pre-marks jobs as "compressing" before calling this.
+  // processJob picks up from there and transitions to uploading → done.
+  const processJob = useCallback(async (job: UploadJob): Promise<string> => {
+
+  // 🛑 PREVENT DUPLICATE EXECUTION
+    if (job.status === "uploading" || job.status === "done") {
+      return;
+    }
+    let fileToUpload = job.file;
+    const compress = compressRef.current;
+
+    // Helper: check if job was cancelled while we were working
+    const isCancelled = () => {
+      const current = allJobsRef.current.find((j) => j.id === job.id);
+      return !current || current.status === "error";
+    };
+
+    if (job.type === "image" && compress) {
+      updateJob(job.id, { status: "compressing", compressProgress: 0 });
+      try {
+        const [cf] = await compressImages([job.file], "memory");
+        if (isCancelled()) throw new Error("Cancelled by user");
+        fileToUpload = cf;
+        updateJob(job.id, { compressProgress: 100, compressedSize: cf.size });
+      } catch (err: any) {
+        if (err?.message === "Cancelled by user") throw err;
+        // compression failed — use original
+        updateJob(job.id, { compressProgress: 100 });
+      }
+     }else if (job.type === "video") {
+
+      fileToUpload = job.file;
+
+    }
+    //else if (job.type === "video" && compress && job.file.size >= 10 * 1024 * 1024) {
+    //   updateJob(job.id, { status: "compressing", compressProgress: 0 });
+    //   const { file: cf, wasCompressed } = await compressVideoSilent(job.file, (p) => {
+    //     if (!isCancelled()) updateJob(job.id, { compressProgress: p });
+    //   });
+    //   if (isCancelled()) throw new Error("Cancelled by user");
+    //   if (wasCompressed) {
+    //     fileToUpload = cf;
+    //     updateJob(job.id, { compressProgress: 100, compressedSize: cf.size });
+    //     const saved = (((job.file.size - cf.size) / job.file.size) * 100).toFixed(0);
+    //     toast.success(`Video optimised: ${fmtSize(job.file.size)} → ${fmtSize(cf.size)} (${saved}% saved)`, { duration: 3000 });
+    //   } else {
+    //     updateJob(job.id, { compressProgress: 100 });
+    //   }
+    // }
+    
+
+    if (isCancelled()) throw new Error("Cancelled by user");
+    updateJob(job.id, { status: "uploading", progress: 0 });
+    // const publicUrl = await uploadFile({ ...job, file: fileToUpload });
+    const publicUrl = await uploadFile(fileToUpload, (progress) => {
+      updateJob(job.id, { progress })
+    });
+
+    // 🛑 STOP IF CANCELLED AFTER UPLOAD
+    if (isCancelled()) throw new Error("Cancelled by user");
+    
+    updateJob(job.id, { status: "done", publicUrl, progress: 100 });
+    console.log("MEDIA URL", publicUrl);
+    return publicUrl;
+  }, [updateJob, uploadFile]);
+
+  // ── Continuous upload queue processor ─────────────────────────────────────
+  // Defined AFTER uploadFile and processJob so all dependencies are initialized.
+  // Watches for newly queued jobs and starts them immediately.
+  // This means files added DURING an upload are picked up automatically.
+  // Uses a ref-based flag to prevent concurrent invocations.
+  const processingRef = useRef(false);
+  const processQueue = useCallback(async () => {
+
+  if (processingRef.current) return;
+
+  processingRef.current = true;
+
+  try {
+
+    while (true) {
+
+      if (!isOnlineRef.current) break;
+
+      const nextJob = allJobsRef.current.find((j) => j.status === "queued");
+
+      if (!nextJob) break;
+
+      try {
+        await processJob(nextJob);
+      } catch (err: any) {
+        if (err?.message !== "Cancelled by user") {
+          updateJob(nextJob.id, {
+            status: "error",
+            error: err?.message ?? "Upload failed"
+          });
+        }
+      }
+
+    }
+
+  } finally {
+    processingRef.current = false;
+  }
+
+}, [processJob, updateJob]);
+
+  // Trigger the queue processor whenever a job becomes queued
+  useEffect(() => {
+
+    if (!isOnline) return;
+
+    const hasQueued = uploadJobs.some((j) => j.status === "queued");
+
+    if (hasQueued) {
+      processQueue();
+    }
+
+  }, [uploadJobs.length, isOnline]);
+
+  // ── Submit — waits for all active/queued uploads then creates the memory ─────
+  // The continuous queue processor handles actual uploads.
+  // handleSubmit just waits for them all to finish, then writes the DB row.
+  const handleSubmit = useCallback(async (caption: string, locationTag: string) => {
+
+    const currentJobs = uploadJobsRef.current;
+    const hasJobs = currentJobs.length > 0;
+    let createdMemoryId: string | null = null;
+
+    if (!hasJobs && !caption.trim()) {
+    toast.error("Add a caption or some media");
+    return;
+    }
+
+    if (!isOnlineRef.current) {
+    toast.error("No internet connection");
+    return;
+    }
+
+    setIsSubmitting(true);
+
+    try {
+
+    await processQueue();
+
+    await new Promise<void>((resolve) => {
+
+      const checkUploads = () => {
+
+        const jobs = allJobsRef.current;
+
+        const stillUploading = jobs.some((j) =>
+          ["queued", "compressing", "uploading"].includes(j.status)
+        );
+
+        if (!stillUploading) {
+          resolve();
+        } else {
+          setTimeout(checkUploads, 300);
+        }
+
+      };
+
+      checkUploads();
+
+    });
+
+    const finalJobs = allJobsRef.current;
+    const failedJobs = finalJobs.filter((j) => j.status === "error");
+    const doneJobs = finalJobs.filter((j) => j.status === "done");
+    const mediaUrls = doneJobs.map((j) => j.publicUrl).filter(Boolean) as string[];
+
+    if (hasJobs && mediaUrls.length === 0) {
+      throw new Error(failedJobs[0]?.error ?? "Media upload failed");
+    }
+
+    if (failedJobs.length > 0) {
+      toast.error(`${failedJobs.length} file${failedJobs.length > 1 ? "s" : ""} failed to upload`);
+    }
+
+    const { data: insertedMemory, error } = await supabase
+      .from("memories")
+      .insert({
+        village_id: currentVillage!.id,
+        author_id: user!.id,
+        caption: caption || null,
+        image_urls: mediaUrls,
+        location_tag: locationTag || null
+      })
+      .select("id, caption, image_urls, location_tag, created_at, updated_at, author_id, is_featured, is_hidden, deleted_at, deleted_by")
+      .single();
+
+    if (error) throw error;
+
+    qc.setQueryData<Memory[]>(["memories", currentVillage?.id], (old) => {
+      const nextMemory: Memory = {
+        id: insertedMemory.id,
+        caption: insertedMemory.caption,
+        image_urls: insertedMemory.image_urls ?? [],
+        location_tag: insertedMemory.location_tag,
+        created_at: insertedMemory.created_at,
+        updated_at: insertedMemory.updated_at,
+        author_id: insertedMemory.author_id,
+        is_featured: insertedMemory.is_featured ?? false,
+        is_hidden: insertedMemory.is_hidden ?? false,
+        deleted_at: insertedMemory.deleted_at ?? null,
+        deleted_by: insertedMemory.deleted_by ?? null,
+        deleted_by_profile: null,
+        profiles: {
+          full_name: profile?.full_name ?? "Village Member",
+          avatar_url: profile?.avatar_url ?? null,
+        },
+        like_count: 0,
+        comment_count: 0,
+        user_liked: false,
+        user_reaction: "❤",
+        liked_by: [],
+      };
+
+      const filteredOld = (old ?? []).filter((memory) => memory.id !== nextMemory.id);
+      return [nextMemory, ...filteredOld];
+    });
+
+    setUploadJobs((prev) => {
+
+      prev.forEach((job) => {
+        try {
+          URL.revokeObjectURL(job.preview);
+        } catch {}
+      });
+
+      return [];
+
+    });
+
+    qc.invalidateQueries({
+      queryKey: ["memories", currentVillage?.id]
+    });
+
+    toast.success("Memory shared!");
+    return;
+    /*
+
+
+    // STEP 1 — CREATE MEMORY FIRST
+    const { data: memory, error } = await supabase
+      .from("memories")
+      .insert({
+        village_id: currentVillage!.id,
+        author_id: user!.id,
+        caption: caption || null,
+        image_urls: [],
+        location_tag: locationTag || null
+      })
+      .select()
+      .single();
+
+    if (error) throw error;
+
+    // Save memory id for uploads
+    memoryIdRef.current = memory.id;
+    createdMemoryId = memory.id;
+
+    // STEP 2 — START PROCESSING THE UPLOAD QUEUE
+    await processQueue();
+
+    // STEP 3 — WAIT UNTIL ALL JOBS FINISH
+    await new Promise<void>((resolve) => {
+
+      const checkUploads = () => {
+
+        const jobs = allJobsRef.current;
+
+        const stillUploading = jobs.some((j) =>
+          ["queued", "compressing", "uploading"].includes(j.status)
+        );
+
+        if (!stillUploading) {
+          resolve();
+        } else {
+          setTimeout(checkUploads, 300);
+        }
+
+      };
+
+      checkUploads();
+
+    });
+
+    // STEP 4 — CLEAN PREVIEW URLS
+    const finalJobs = allJobsRef.current;
+    const failedJobs = finalJobs.filter((j) => j.status === "error");
+    const doneJobs = finalJobs.filter((j) => j.status === "done");
+
+    if (hasJobs && doneJobs.length === 0) {
+      if (createdMemoryId) {
+        await (supabase as any).from("memories").delete().eq("id", createdMemoryId);
+      }
+      throw new Error(failedJobs[0]?.error ?? "Media upload failed");
+    }
+
+    if (failedJobs.length > 0) {
+      toast.error(`${failedJobs.length} file${failedJobs.length > 1 ? "s" : ""} failed to upload`);
+    }
+
+    setUploadJobs((prev) => {
+
+      prev.forEach((job) => {
+        try {
+          URL.revokeObjectURL(job.preview);
+        } catch {}
+      });
+
+      return [];
+
+    });
+
+    // STEP 5 — REFRESH MEMORIES FEED
+    qc.invalidateQueries({
+      queryKey: ["memories", currentVillage?.id]
+    });
+
+    toast.success("Memory shared! 📸");
+
+
+    */
+    } catch (e: any) {
+    if (createdMemoryId && hasJobs) {
+      const jobs = allJobsRef.current;
+      const doneJobs = jobs.filter((j) => j.status === "done");
+      if (doneJobs.length === 0) {
+        await (supabase as any).from("memories").delete().eq("id", createdMemoryId);
+      }
+    }
+
+    toast.error(e?.message ?? "Failed to share memory");
+
+
+    } finally {
+
+    memoryIdRef.current = null;
+    setIsSubmitting(false);
+
+
+    }
+
+    }, [user, currentVillage, qc]);
+
+
+  // ── Mutations ──────────────────────────────────────────────────────────────
+
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await (supabase as any).rpc("soft_delete_memory", {
+        p_memory_id: id,
+      });
+      if (!error) return { mode: "soft" as const };
+
+      if (isMissingRpc(error, "soft_delete_memory")) {
+        const { error: updateError } = await (supabase as any)
+          .from("memories")
+          .update({
+            deleted_at: new Date().toISOString(),
+            deleted_by: user!.id,
+            is_hidden: true,
+            is_featured: false,
+          })
+          .eq("id", id);
+
+        if (!updateError) return { mode: "soft-fallback" as const };
+
+        if (isMissingSoftDeleteColumns(updateError)) {
+          const { error: deleteError } = await (supabase as any)
+            .from("memories")
+            .delete()
+            .eq("id", id);
+          if (deleteError) throw deleteError;
+          return { mode: "hard" as const };
+        }
+
+        throw updateError;
+      }
+
+      throw error;
+    },
+    onSuccess: (result) => {
+      qc.invalidateQueries({queryKey: ["memories", currentVillage?.id]});
+      if (result.mode === "hard") {
+        toast.success("Deleted from database. Run the memories soft-delete migration to enable deleted section.");
+        return;
+      }
+      if (result.mode === "soft-fallback") {
+        toast.success("Moved to deleted memories");
+        return;
+      }
+      toast.success(isSuperAdmin ? "Moved to deleted memories" : "Memory removed from the feed");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await (supabase as any).rpc("restore_memory", {
+        p_memory_id: id,
+      });
+      if (!error) return;
+
+      if (isMissingRpc(error, "restore_memory")) {
+        const { error: updateError } = await (supabase as any)
+          .from("memories")
+          .update({
+            deleted_at: null,
+            deleted_by: null,
+            is_hidden: false,
+          })
+          .eq("id", id);
+
+        if (!updateError) return;
+
+        if (isMissingSoftDeleteColumns(updateError)) {
+          throw new Error("Restore is not available until the memories soft-delete migration is deployed.");
+        }
+
+        throw updateError;
+      }
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
+      toast.success("Memory restored");
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
+  const deleteMediaMutation = useMutation({
+    mutationFn: async ({ memoryId, mediaUrl }: { memoryId: string; mediaUrl: string }) => {
+      const target = memories.find((memory) => memory.id === memoryId);
+      if (!target) throw new Error("Memory not found");
+
+      const nextUrls = (target.image_urls ?? []).filter((url) => url !== mediaUrl);
+      if (nextUrls.length === 0 && !target.caption?.trim()) {
+        throw new Error("Cannot remove the last media item from a memory without a caption.");
+      }
+
+      const { error } = await (supabase as any)
+        .from("memories")
+        .update({ image_urls: nextUrls })
+        .eq("id", memoryId);
+
+      if (error) throw error;
+      return { memoryId, mediaUrl, nextUrls };
+    },
+    onMutate: async ({ memoryId, mediaUrl }) => {
+      await qc.cancelQueries({ queryKey: ["memories", currentVillage?.id] });
+      const prev = qc.getQueryData<Memory[]>(["memories", currentVillage?.id]);
+      qc.setQueryData<Memory[]>(["memories", currentVillage?.id], (old) =>
+        (old ?? []).map((memory) =>
+          memory.id === memoryId
+            ? { ...memory, image_urls: (memory.image_urls ?? []).filter((url) => url !== mediaUrl) }
+            : memory
+        )
+      );
+      setLightbox((prevLightbox) => {
+        if (!prevLightbox) return prevLightbox;
+        const nextItems = prevLightbox.items.filter((item) => item.url !== mediaUrl);
+        if (nextItems.length === 0) return null;
+        return {
+          ...prevLightbox,
+          items: nextItems,
+          index: Math.min(prevLightbox.index, nextItems.length - 1),
+        };
+      });
+      return { prev };
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
+      toast.success("Media removed from post");
+    },
+    onError: (e: Error, _vars, ctx) => {
+      if (ctx?.prev) qc.setQueryData(["memories", currentVillage?.id], ctx.prev);
+      toast.error(e.message);
+    },
+  });
+
+  const permanentDeleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await supabase.functions.invoke("memory-delete", {
+        body: { memoryId: id },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
+      toast.success("Memory deleted from Cloudinary and database");
+    },
+    onError: (e: Error) => toast.error(toEdgeFunctionErrorMessage(e), { duration: 8000 }),
+  });
+
+  const requestPostDelete = useCallback((memoryId: string) => {
+    setDeleteConfirm({
+      title: "Delete this post?",
+      description: "This will  delete from  memories.",
+      confirmLabel: "Delete Post",
+      confirmClassName: "bg-red-600 hover:bg-red-700",
+      onConfirm: () => deleteMutation.mutate(memoryId),
+    });
+  }, [deleteMutation]);
+
+  const requestMediaDelete = useCallback((memoryId: string, mediaUrl: string) => {
+    setDeleteConfirm({
+      title: "Delete this media?",
+      description: "Only this image/video will be removed from the post.",
+      confirmLabel: "Delete Media",
+      confirmClassName: "bg-red-600 hover:bg-red-700",
+      onConfirm: () => deleteMediaMutation.mutate({ memoryId, mediaUrl }),
+    });
+  }, [deleteMediaMutation]);
+
+  const requestPermanentDelete = useCallback((memoryId: string) => {
+    setDeleteConfirm({
+      title: "Delete permanently?",
+      description: "This cannot be undone.",
+      confirmLabel: "Delete Permanently",
+      confirmClassName: "bg-red-600 hover:bg-red-700",
+      onConfirm: () => permanentDeleteMutation.mutate(memoryId),
+    });
+  }, [permanentDeleteMutation]);
+
+  const reactMutation = useMutation({
+    mutationFn: async ({ memoryId, emoji }: { memoryId: string; emoji: string }) => {
+      // ── SAFE TOGGLE UPSERT ─────────────────────────────────────────────────
+      // Step 1: read current state once with .maybeSingle()
+      const { data: existing, error: fetchErr } = await (supabase as any)
+        .from("memory_likes")
+        .select("id, reaction")
+        .eq("memory_id", memoryId)
+        .eq("user_id", user!.id)
+        .maybeSingle();
+      if (fetchErr && fetchErr.code !== "PGRST116") throw fetchErr;
+
+      if (existing) {
+        // Already reacted — toggle off if same emoji, otherwise update
+        if ((existing.reaction ?? "❤️") === emoji) {
+          // UNLIKE: remove the row
+          const { error } = await (supabase as any)
+            .from("memory_likes").delete().eq("id", existing.id);
+          if (error) throw error;
+        } else {
+          // CHANGE REACTION: update in place
+          const { error } = await (supabase as any)
+            .from("memory_likes").update({ reaction: emoji }).eq("id", existing.id);
+          if (error) {
+            // reaction column may not exist yet — just delete + re-insert without it
+            if (error.message?.includes("reaction") || error.code === "PGRST204") {
+              await (supabase as any).from("memory_likes").delete().eq("id", existing.id);
+              await (supabase as any).from("memory_likes")
+                .insert({ memory_id: memoryId, user_id: user!.id });
+            } else throw error;
+          }
+        }
+      } else {
+        // No existing row — UPSERT to handle any remaining race conditions
+        // onConflict with the unique constraint guarantees at-most-one row
+        const { error } = await (supabase as any)
+          .from("memory_likes")
+          .upsert(
+            { memory_id: memoryId, user_id: user!.id, reaction: emoji },
+            { onConflict: "memory_id,user_id", ignoreDuplicates: false }
+          );
+        if (error) {
+          if (error.message?.includes("reaction") || error.code === "PGRST204") {
+            // reaction column missing — insert without it (will ignore duplicate)
+            const { error: e2 } = await (supabase as any)
+              .from("memory_likes")
+              .insert({ memory_id: memoryId, user_id: user!.id });
+            if (e2 && e2.code !== "23505") throw e2;
+          } else throw error;
+        }
+      }
+    },
+    // Optimistic update: immediately reflect the new like state in UI
+    onMutate: async ({ memoryId, emoji }) => {
+      await qc.cancelQueries({ queryKey: ["memories", currentVillage?.id] });
+      const prev = qc.getQueryData<Memory[]>(["memories", currentVillage?.id]);
+      qc.setQueryData<Memory[]>(["memories", currentVillage?.id], (old) =>
+        (old ?? []).map((m) => {
+          if (m.id !== memoryId) return m;
+          const alreadyLiked = m.user_liked;
+          const sameEmoji = (m.user_reaction ?? "❤️") === emoji;
+          if (alreadyLiked && sameEmoji) {
+            // Toggle off
+            return { ...m, user_liked: false, like_count: Math.max(0, m.like_count - 1) };
+          } else if (alreadyLiked) {
+            // Change emoji
+            return { ...m, user_reaction: emoji };
+          } else {
+            // New like
+            return { ...m, user_liked: true, user_reaction: emoji, like_count: m.like_count + 1 };
+          }
+        })
+      );
+      return { prev };
+    },
+    onError: (e: Error, _, ctx) => {
+      if (ctx?.prev) qc.setQueryData(["memories", currentVillage?.id], ctx.prev);
+      toast.error(e.message);
+    },
+    onSettled: () => qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] }),
+  });
+
+  const featureMutation = useMutation({
+    mutationFn: async ({ id, featured }: { id: string; featured: boolean }) => {
+      const { data: roleRow } = await (supabase as any).from("user_roles").select("role")
+        .eq("user_id", user!.id).in("role", ["admin","super_admin","moderator"]).maybeSingle();
+      const mem = memories.find((m) => m.id === id);
+      if (!roleRow && mem?.author_id !== user?.id) throw new Error("Permission denied — need admin role");
+      const { data, error } = await (supabase as any).from("memories").update({ is_featured: featured }).eq("id", id).select("id");
+      if (error) throw new Error(`Supabase error: ${error.message}. Run STEP 1 SQL from file header.`);
+      if (!data?.length) throw new Error("RLS blocked update. Run STEP 1 SQL from file header.");
+    },
+    onSuccess: (_, { featured }) => { qc.invalidateQueries({ queryKey: ["memories"] }); toast.success(featured ? "⭐ Featured!" : "Feature removed"); },
+    onError: (e: Error) => toast.error(e.message, { duration: 8000 }),
+  });
+
+  // ── Render ─────────────────────────────────────────────────────────────────
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-amber-50 via-orange-50/70 to-rose-50/50 dark:from-gray-950 dark:via-gray-900 dark:to-gray-950">
+      <div className="h-1 bg-gradient-to-r from-orange-400 via-rose-400 to-amber-400" />
+
+      <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-4">
+
+        {/* HEADER */}
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-orange-400 to-rose-500 flex items-center justify-center shadow-lg shadow-orange-200/60 dark:shadow-orange-900/30 flex-shrink-0">
+              <BookHeart size={20} className="text-white" />
+            </div>
+            <div>
+              <h1 className="text-xl sm:text-2xl font-extrabold text-gray-900 dark:text-gray-50 leading-tight" style={{ fontFamily: "'Georgia', serif", letterSpacing: "-0.02em" }}>
+                Village Memories
+              </h1>
+              <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">Share moments · గ్రామ జ్ఞాపకాలు</p>
+            </div>
+          </div>
+          <div className="flex flex-col items-end gap-1.5 flex-shrink-0 mt-1">
+            <div className="flex gap-1.5">
+              <div className="flex items-center gap-1 bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl px-2 py-1.5 shadow-sm">
+                <ImageIcon size={10} className="text-orange-400" />
+                <span className="text-xs font-bold text-gray-600 dark:text-gray-300">{totalPhotos}</span>
+              </div>
+              <div className="flex items-center gap-1 bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl px-2 py-1.5 shadow-sm">
+                <VideoIcon size={10} className="text-blue-400" />
+                <span className="text-xs font-bold text-gray-600 dark:text-gray-300">{totalVideos}</span>
+              </div>
+              {!isOnline && (
+                <div className="flex items-center gap-1 bg-amber-50 dark:bg-amber-950/40 border border-amber-100 dark:border-amber-800 rounded-xl px-2 py-1.5">
+                  <WifiOff size={10} className="text-amber-500" />
+                </div>
+              )}
+            </div>
+            {isSuperAdmin && (
+              <div className="flex items-center gap-1 rounded-2xl border border-red-100 bg-white p-1 shadow-sm dark:border-red-950/40 dark:bg-gray-800">
+                <button
+                  onClick={() => setSuperAdminView("feed")}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${superAdminView === "feed" ? "bg-orange-500 text-white" : "text-gray-500 hover:text-orange-500"}`}
+                >
+                  Live Feed
+                </button>
+                <button
+                  onClick={() => setSuperAdminView("deleted")}
+                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${superAdminView === "deleted" ? "bg-red-500 text-white" : "text-gray-500 hover:text-red-500"}`}
+                >
+                  Deleted
+                  <span className="ml-1 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">{deletedMemories.length}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* CREATE POST — collapsible */}
+        <CreatePostPanel
+          profile={profile}
+          user={user}
+          compressEnabled={compressEnabled}
+          setCompressEnabled={setCompressEnabled}
+          uploadJobs={uploadJobs}
+          setUploadJobs={setUploadJobs}
+          isOnline={isOnline}
+          onSubmit={handleSubmit}
+          isSubmitting={isSubmitting}
+          fileInputRef={fileInputRef}
+        />
+        <input ref={fileInputRef} type="file" accept="image/*,video/*" multiple hidden onChange={handleFileSelect} />
+
+        {(!isSuperAdmin || superAdminView === "feed") && (
+        <>
+        {/* SEARCH & FILTERS */}
+        <div className="space-y-2">
+          <div className="flex gap-2">
+            <div className="flex-1 relative">
+              <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input type="text" placeholder="Search name, caption, location…" value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl pl-9 pr-8 py-2.5 text-sm text-gray-700 dark:text-gray-200 placeholder:text-gray-400 outline-none focus:ring-2 focus:ring-orange-200 dark:focus:ring-orange-800 shadow-sm" />
+              {searchQuery && <button onClick={() => setSearchQuery("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"><X size={13} /></button>}
+            </div>
+            <button onClick={() => setShowFilters(!showFilters)}
+              className={`flex items-center gap-1.5 px-3 py-2.5 rounded-xl border text-sm font-medium transition-all shadow-sm ${activeFiltersCount > 0 || showFilters ? "bg-orange-500 text-white border-orange-500" : "bg-white dark:bg-gray-800 text-gray-500 dark:text-gray-400 border-gray-200 dark:border-gray-700 hover:border-orange-200 hover:text-orange-500"}`}>
+              <SlidersHorizontal size={14} />
+              {activeFiltersCount > 0 && <span className="w-4 h-4 rounded-full bg-white text-orange-600 text-[10px] font-bold flex items-center justify-center">{activeFiltersCount}</span>}
+            </button>
+          </div>
+
+          {showFilters && (
+            <div className="bg-white dark:bg-gray-800 rounded-2xl border border-gray-100 dark:border-gray-700 shadow-sm p-3.5 space-y-3">
+              <div>
+                <p className="text-[11px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2">Content Type</p>
+                <div className="flex flex-wrap gap-1.5">
+                  {([{ v:"all",l:"All",e:"🏘️" },{ v:"photos",l:"Photos",e:"📷" },{ v:"videos",l:"Videos",e:"🎥" },{ v:"featured",l:"Featured",e:"⭐" }] as const).map(({ v, l, e }) => (
+                    <button key={v} onClick={() => setMediaFilter(v)}
+                      className={`flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${mediaFilter === v ? "bg-orange-500 text-white" : "bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-orange-50 dark:hover:bg-orange-950/30 hover:text-orange-600"}`}>
+                      {e} {l}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {availableYears.length > 1 && (
+                <div>
+                  <p className="text-[11px] font-bold text-gray-400 dark:text-gray-500 uppercase tracking-widest mb-2">Year</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    <button onClick={() => setYearFilter("all")} className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${yearFilter === "all" ? "bg-orange-500 text-white" : "bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-orange-50 hover:text-orange-600"}`}>All Years</button>
+                    {availableYears.map((y) => <button key={y} onClick={() => setYearFilter(y)} className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all ${yearFilter === y ? "bg-orange-500 text-white" : "bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 hover:bg-orange-50 hover:text-orange-600"}`}>{y}</button>)}
+                  </div>
+                </div>
+              )}
+              {activeFiltersCount > 0 && <button onClick={() => { setSearchQuery(""); setMediaFilter("all"); setYearFilter("all"); }} className="text-xs text-red-400 hover:text-red-500 flex items-center gap-1"><X size={11} /> Clear filters</button>}
+            </div>
+          )}
+
+          {(searchQuery || mediaFilter !== "all" || yearFilter !== "all") && (
+            <div className="flex items-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 px-1">
+              <Filter size={11} /> Showing <strong>{filteredMemories.length}</strong> of <strong>{activeMemories.length}</strong>
+            </div>
+          )}
+        </div>
+
+        {/* FEED — with pinch zoom + grid size controls */}
+        {/* Grid size controls */}
+        <div className="flex items-center justify-between px-1">
+          <span className="text-xs text-gray-400 dark:text-gray-500">
+            {filteredMemories.length} {filteredMemories.length === 1 ? "memory" : "memories"}
+          </span>
+          <div className="flex items-center gap-1 bg-white dark:bg-gray-800 rounded-xl border border-gray-100 dark:border-gray-700 p-0.5 shadow-sm">
+            {([1,2,3] as const).map((n) => (
+              <button key={n} onClick={() => setGridCols(n)}
+                className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${gridCols === n ? "bg-orange-500 text-white shadow-sm" : "text-gray-400 dark:text-gray-500 hover:text-gray-600"}`}>
+                {n === 1 ? "▬" : n === 2 ? "▥" : "⊞"}
+              </button>
+            ))}
+          </div>
+        </div>
+        {/* FEED */}
+        {isLoading ? (
+          <div className="space-y-4">{[1,2,3].map((i) => <div key={i} className="bg-white dark:bg-gray-800 rounded-2xl h-64 animate-pulse border border-gray-100 dark:border-gray-700" style={{ animationDelay: `${i * 0.12}s` }} />)}</div>
+        ) : filteredMemories.length === 0 ? (
+          <div className="bg-white dark:bg-gray-800 rounded-2xl p-10 text-center border border-gray-100 dark:border-gray-700">
+            <div className="w-14 h-14 rounded-full bg-orange-50 dark:bg-orange-950/30 flex items-center justify-center mx-auto mb-3">
+              {activeFiltersCount > 0 ? <Search size={24} className="text-orange-300" /> : <Camera size={24} className="text-orange-300" />}
+            </div>
+            <p className="text-gray-500 dark:text-gray-400 text-sm font-semibold">{activeFiltersCount > 0 ? "No memories match" : "No memories yet"}</p>
+            <p className="text-gray-400 dark:text-gray-500 text-xs mt-1">{activeFiltersCount > 0 ? "Try different filters" : "Be the first! · ఇంకా జ్ఞాపకాలు లేవు"}</p>
+          </div>
+        ) : (
+          <div className="space-y-5"
+            onTouchStart={(e) => {
+              if (e.touches.length === 2) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                pinchStartDist.current = Math.sqrt(dx*dx + dy*dy);
+                pinchStartCols.current = gridCols;
+              }
+            }}
+            onTouchMove={(e) => {
+              if (e.touches.length === 2 && pinchStartDist.current) {
+                const dx = e.touches[0].clientX - e.touches[1].clientX;
+                const dy = e.touches[0].clientY - e.touches[1].clientY;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                const ratio = dist / pinchStartDist.current;
+                if (ratio > 1.3 && pinchStartCols.current > 1) {
+                  setGridCols((v) => Math.max(1, v - 1) as 1|2|3);
+                  pinchStartDist.current = null;
+                } else if (ratio < 0.7 && pinchStartCols.current < 3) {
+                  setGridCols((v) => Math.min(3, v + 1) as 1|2|3);
+                  pinchStartDist.current = null;
+                }
+              }
+            }}
+            onTouchEnd={() => { pinchStartDist.current = null; }}
+          >
+            {grouped.map(([year, mems]) => (
+              <div key={year}>
+                <div className="flex items-center gap-3 mb-3">
+                  <div className="h-px flex-1 bg-gradient-to-r from-transparent via-orange-200 dark:via-orange-800/40 to-transparent" />
+                  <div className="flex items-center gap-1.5 bg-white dark:bg-gray-800 border border-orange-100 dark:border-gray-700 rounded-full px-3 py-1 shadow-sm">
+                    <span className="text-xs font-extrabold text-orange-500 tracking-widest">{year}</span>
+                    <span className="text-[10px] text-gray-400 dark:text-gray-500">· {mems.length}</span>
+                  </div>
+                  <div className="h-px flex-1 bg-gradient-to-r from-transparent via-orange-200 dark:via-orange-800/40 to-transparent" />
+                </div>
+                <div className={gridCols === 1 ? "space-y-4" : `grid gap-2 ${gridCols === 2 ? "grid-cols-2" : "grid-cols-3"}`}>
+                  {mems.map((memory) => (
+                    <MemoryCard key={memory.id} memory={memory} currentUserId={user?.id} isAdmin={isAdmin} isSuperAdmin={isSuperAdmin} canDeleteAsAdmin={canDeleteAsAdmin}
+                      gridCols={gridCols}
+                      onDelete={requestPostDelete}
+                      onDeleteMedia={requestMediaDelete}
+                      onReact={(id, emoji) => reactMutation.mutate({ memoryId: id, emoji })}
+                      onFeature={(id, featured) => featureMutation.mutate({ id, featured })}
+                      onOpenLightbox={(items, idx) => setLightbox({
+                        items,
+                        index: idx,
+                        canDeleteCurrent: (memory.author_id === user?.id || canDeleteAsAdmin || isSuperAdmin) && ((memory.image_urls?.length ?? 0) > 1 || !!memory.caption?.trim()),
+                        onDeleteCurrent: (mediaUrl) => requestMediaDelete(memory.id, mediaUrl),
+                      })} />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        </>
+        )}
+
+        {isSuperAdmin && superAdminView === "deleted" && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between rounded-2xl border border-red-100 bg-white/90 px-4 py-3 shadow-sm dark:border-red-950/40 dark:bg-gray-800">
+              <div>
+                <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Deleted Memories</p>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  Only super admins can view this separate deleted section. Restore or permanently remove items from here.
+                </p>
+              </div>
+              <div className="rounded-full bg-red-50 px-3 py-1 text-xs font-bold text-red-600 dark:bg-red-950/30 dark:text-red-300">
+                {deletedMemories.length}
+              </div>
+            </div>
+
+            {deletedMemories.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-red-100 bg-white p-6 text-center dark:border-red-950/40 dark:bg-gray-800">
+                <p className="text-sm font-semibold text-gray-600 dark:text-gray-300">No deleted memories right now</p>
+                <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">When someone deletes a memory, it will appear here for super admin review.</p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {deletedMemories.map((memory) => (
+                  <DeletedMemoryCard
+                    key={memory.id}
+                    memory={memory}
+                    onRestore={(id) => {
+                      if (restoreMutation.isPending) return;
+                      restoreMutation.mutate(id);
+                    }}
+                    onPermanentDelete={(id) => {
+                      requestPermanentDelete(id);
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Create New Memory — scroll to top where CreatePostPanel is */}
+      {!isLoading && filteredMemories.length > 0 && (
+        <div className="flex justify-center pt-2 pb-4">
+          <button
+            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+            className="flex items-center gap-2 bg-gradient-to-r from-orange-500 to-rose-500 hover:from-orange-600 hover:to-rose-600 text-white text-sm font-bold px-5 py-2.5 rounded-2xl shadow-lg shadow-orange-200/50 active:scale-95 transition-all"
+          >
+            <PlusCircle size={16} /> ＋ Create New Memory
+          </button>
+        </div>
+      )}
+
+      <AlertDialog open={!!deleteConfirm} onOpenChange={(open) => { if (!open) setDeleteConfirm(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{deleteConfirm?.title ?? "Confirm delete"}</AlertDialogTitle>
+            <AlertDialogDescription>{deleteConfirm?.description ?? "This action cannot be undone."}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel onClick={() => setDeleteConfirm(null)}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className={deleteConfirm?.confirmClassName}
+              onClick={() => {
+                if (!deleteConfirm) return;
+                deleteConfirm.onConfirm();
+                setDeleteConfirm(null);
+              }}
+            >
+              {deleteConfirm?.confirmLabel ?? "Delete"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {lightbox && <MediaLightbox items={lightbox.items} initialIndex={lightbox.index} onClose={() => setLightbox(null)} canDeleteCurrent={lightbox.canDeleteCurrent} onDeleteCurrent={lightbox.onDeleteCurrent} />}
+
+      {/* Floating upload panel — persists across navigation, shows all active uploads */}
+      {uploadJobs.length > 0 && (
+        <FloatingUploadPanel jobs={uploadJobs} onRemove={removeJob} onCancelJob={cancelJob} />
+      )}
+
+      {/* Floating scroll-to-top button */}
+      <button
+        onClick={() => { window.scrollTo({ top: 0, behavior: "smooth" }); setTimeout(() => { const el = document.querySelector("textarea"); el?.focus(); }, 500); }}
+        title="Back to top"
+        className="fixed bottom-6 right-4 sm:right-6 z-[140] w-12 h-12 rounded-full bg-gradient-to-br from-orange-500 to-rose-500 hover:from-orange-600 hover:to-rose-600 text-white shadow-xl shadow-orange-300/40 flex items-center justify-center active:scale-90 transition-all"
+      >
+        <ArrowDown size={20} className="rotate-180" />
+      </button>
+    </div>
+  );
+}
+
