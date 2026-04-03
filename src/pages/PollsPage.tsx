@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow, isPast } from 'date-fns';
 import {
-  BarChart2, Plus, Trash2, CheckCircle, Clock, Users, X, Loader2, VoteIcon
+  BarChart2, Plus, Trash2, CheckCircle, Clock, Users, X, Loader2, VoteIcon, TrendingUp
 } from 'lucide-react';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
@@ -10,11 +10,12 @@ import { useVillage } from '@/contexts/VillageContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { useSearchParams } from 'react-router-dom';
+import { broadcastVillageNotification, buildNotificationPath } from '@/lib/notifications';
 
 interface Poll {
   id: string;
@@ -33,6 +34,29 @@ interface PollVote {
   option_index: number;
 }
 
+// Animated bar for poll results
+const AnimatedBar: React.FC<{ pct: number; isMyChoice: boolean; isWinner: boolean }> = ({ pct, isMyChoice, isWinner }) => {
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const timer = setTimeout(() => setWidth(pct), 80);
+    return () => clearTimeout(timer);
+  }, [pct]);
+
+  return (
+    <div
+      className={cn(
+        "absolute inset-y-0 left-0 rounded-2xl transition-all duration-700 ease-out",
+        isMyChoice
+          ? "bg-primary/20"
+          : isWinner
+          ? "bg-emerald-500/12"
+          : "bg-muted/70"
+      )}
+      style={{ width: `${width}%` }}
+    />
+  );
+};
+
 const PollsPage: React.FC = () => {
   const { user, profile, role } = useAuth();
   const { currentVillage } = useVillage();
@@ -44,6 +68,7 @@ const PollsPage: React.FC = () => {
   const [question, setQuestion] = useState('');
   const [options, setOptions] = useState(['', '']);
   const [endsAt, setEndsAt] = useState('');
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const { data: polls = [], isLoading } = useQuery({
     queryKey: ['polls', currentVillage?.id],
@@ -104,15 +129,24 @@ const PollsPage: React.FC = () => {
       const validOptions = options.filter(o => o.trim());
       if (!question.trim()) throw new Error('Question is required');
       if (validOptions.length < 2) throw new Error('At least 2 options required');
-      const { error } = await (supabase as any).from('polls').insert({
+      const { data, error } = await (supabase as any).from('polls').insert({
         village_id: currentVillage!.id,
         created_by: user!.id,
         question: question.trim(),
         options: validOptions.map(text => ({ text: text.trim() })),
         is_active: true,
         ends_at: endsAt ? new Date(endsAt).toISOString() : null,
-      });
+      }).select('id, question').single();
       if (error) throw error;
+      await broadcastVillageNotification({
+        villageId: currentVillage!.id,
+        title: 'New poll is live',
+        message: `${profile?.full_name ?? 'An admin'} created a poll: "${data.question}"`,
+        type: 'general',
+        actionUrl: buildNotificationPath('/polls', 'poll', data.id),
+        referenceId: data.id,
+        excludeUserId: user!.id,
+      });
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['polls'] });
@@ -192,21 +226,56 @@ const PollsPage: React.FC = () => {
   const getMyVote = (pollId: string) => myVotes.find(v => v.poll_id === pollId);
   const getPollClosed = (poll: Poll) => !poll.is_active || (poll.ends_at ? isPast(new Date(poll.ends_at)) : false);
 
+  React.useEffect(() => {
+    const targetPollId = searchParams.get('poll');
+    if (!targetPollId || !polls.some((poll) => poll.id === targetPollId)) return;
+
+    window.requestAnimationFrame(() => {
+      document.getElementById(`poll-${targetPollId}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    });
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('poll');
+    setSearchParams(nextParams, { replace: true });
+  }, [polls, searchParams, setSearchParams]);
+
   return (
     <div className="p-4 lg:p-6 max-w-2xl mx-auto space-y-4">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <VoteIcon size={24} className="text-primary" />
+      <div className="overflow-hidden rounded-[28px] border border-primary/15 bg-[linear-gradient(135deg,rgba(19,78,45,0.96),rgba(22,101,52,0.88)_52%,rgba(180,123,26,0.80))] p-5 text-white shadow-[0_18px_50px_rgba(20,63,41,0.18)]">
+        <div className="flex items-start justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-foreground">Polls & Voting</h1>
-            <p className="text-muted-foreground text-sm">Village decisions & community opinions / గ్రామ అభిప్రాయాలు</p>
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.18em] text-white/85 mb-3">
+              <TrendingUp size={12} />
+              Community Voice
+            </div>
+            <h1 className="text-2xl font-bold tracking-tight">Polls & Voting</h1>
+            <p className="text-sm text-white/70 mt-1">Village decisions & community opinions</p>
           </div>
+          {isAdmin && (
+            <Button size="sm" className="bg-white/15 border border-white/25 text-white hover:bg-white/25 rounded-full px-4" onClick={() => setShowCreate(true)}>
+              <Plus size={14} className="mr-1.5" />Create Poll
+            </Button>
+          )}
         </div>
-        {isAdmin && (
-          <Button size="sm" className="btn-primary-gradient" onClick={() => setShowCreate(true)}>
-            <Plus size={14} className="mr-1.5" />Create Poll
-          </Button>
+        {polls.length > 0 && (
+          <div className="mt-4 grid grid-cols-3 gap-2">
+            <div className="rounded-2xl border border-white/14 bg-white/10 px-3 py-2.5 text-center">
+              <p className="text-xl font-bold text-white">{polls.length}</p>
+              <p className="text-[11px] text-white/60 uppercase tracking-wide mt-0.5">Total</p>
+            </div>
+            <div className="rounded-2xl border border-white/14 bg-white/10 px-3 py-2.5 text-center">
+              <p className="text-xl font-bold text-white">{polls.filter(p => !getPollClosed(p)).length}</p>
+              <p className="text-[11px] text-white/60 uppercase tracking-wide mt-0.5">Active</p>
+            </div>
+            <div className="rounded-2xl border border-white/14 bg-white/10 px-3 py-2.5 text-center">
+              <p className="text-xl font-bold text-white">{allVotes.length}</p>
+              <p className="text-[11px] text-white/60 uppercase tracking-wide mt-0.5">Votes</p>
+            </div>
+          </div>
         )}
       </div>
 
@@ -243,20 +312,12 @@ const PollsPage: React.FC = () => {
                 </div>
               ))}
               {options.length < 6 && (
-                <button
-                  onClick={() => setOptions(prev => [...prev, ''])}
-                  className="text-sm text-primary hover:underline"
-                >+ Add option</button>
+                <button onClick={() => setOptions(prev => [...prev, ''])} className="text-sm text-primary hover:underline">+ Add option</button>
               )}
             </div>
             <div>
               <Label className="text-sm font-medium">End Date/Time <span className="text-muted-foreground text-xs font-normal">(optional)</span></Label>
-              <Input
-                type="datetime-local"
-                value={endsAt}
-                onChange={e => setEndsAt(e.target.value)}
-                className="mt-1.5"
-              />
+              <Input type="datetime-local" value={endsAt} onChange={e => setEndsAt(e.target.value)} className="mt-1.5" />
             </div>
           </div>
           <DialogFooter>
@@ -271,7 +332,7 @@ const PollsPage: React.FC = () => {
 
       {/* Polls List */}
       {isLoading ? (
-        Array.from({ length: 3 }).map((_, i) => <div key={i} className="vcp-card h-32 animate-pulse" />)
+        Array.from({ length: 3 }).map((_, i) => <div key={i} className="vcp-card h-40 animate-pulse" />)
       ) : polls.length === 0 ? (
         <div className="vcp-card p-12 text-center">
           <BarChart2 size={40} className="mx-auto mb-3 text-muted-foreground/40" />
@@ -285,47 +346,68 @@ const PollsPage: React.FC = () => {
           const totalVotes = pollVotes.length;
           const isClosed = getPollClosed(poll);
           const hasVoted = !!myVote;
+          const showResults = hasVoted || isClosed;
+          // find the winning option index
+          const voteCounts = (poll.options as { text: string }[]).map((_, i) => pollVotes.filter(v => v.option_index === i).length);
+          const maxVotes = Math.max(...voteCounts, 0);
 
           return (
-            <div key={poll.id} className={cn("vcp-card p-5", isClosed && "opacity-80")}>
+            <div
+              key={poll.id}
+              id={`poll-${poll.id}`}
+              className={cn(
+                "overflow-hidden rounded-[28px] border border-border/70 bg-card/95 shadow-[0_16px_40px_rgba(20,63,41,0.08)] scroll-mt-24 transition-all",
+                isClosed && "opacity-80",
+                searchParams.get('poll') === poll.id && "ring-2 ring-primary/40 shadow-lg"
+              )}
+            >
               {/* Poll Header */}
-              <div className="flex items-start justify-between mb-3">
-                <div className="flex items-center gap-2.5 flex-1">
-                  <Avatar className="w-8 h-8">
-                    <AvatarImage src={poll.profiles?.avatar_url ?? ''} />
-                    <AvatarFallback className="bg-primary/15 text-primary font-bold text-xs">
-                      {poll.profiles?.full_name?.charAt(0) ?? 'A'}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div>
-                    <p className="text-xs text-muted-foreground">
-                      {poll.profiles?.full_name} · {formatDistanceToNow(new Date(poll.created_at), { addSuffix: true })}
-                    </p>
+              <div className={cn(
+                "px-5 py-4 border-b border-border/60",
+                isClosed
+                  ? "bg-muted/30"
+                  : "bg-[radial-gradient(circle_at_top_right,_rgba(34,197,94,0.06),_transparent_50%)]"
+              )}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                    <Avatar className="w-9 h-9 ring-2 ring-white/70 shadow-sm flex-shrink-0">
+                      <AvatarImage src={poll.profiles?.avatar_url ?? ''} />
+                      <AvatarFallback className="bg-primary/15 text-primary font-bold text-xs">
+                        {poll.profiles?.full_name?.charAt(0) ?? 'A'}
+                      </AvatarFallback>
+                    </Avatar>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-foreground truncate">{poll.profiles?.full_name}</p>
+                      <p className="text-xs text-muted-foreground">{formatDistanceToNow(new Date(poll.created_at), { addSuffix: true })}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <span className={cn(
+                      "inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium",
+                      isClosed
+                        ? "bg-muted/60 text-muted-foreground"
+                        : "bg-emerald-50 text-emerald-700 border border-emerald-200/70"
+                    )}>
+                      <span className={cn("h-1.5 w-1.5 rounded-full", isClosed ? "bg-muted-foreground" : "bg-emerald-500 animate-pulse")} />
+                      {isClosed ? 'Closed' : 'Active'}
+                    </span>
+                    {isAdmin && (
+                      <button onClick={() => deleteMutation.mutate(poll.id)} className="text-muted-foreground hover:text-destructive p-1.5 rounded-full hover:bg-destructive/10 transition-colors">
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  {isClosed
-                    ? <Badge variant="secondary" className="text-xs">Closed</Badge>
-                    : <Badge className="text-xs bg-success/15 text-success border-success/30">Active</Badge>
-                  }
-                  {isAdmin && (
-                    <button onClick={() => deleteMutation.mutate(poll.id)} className="text-muted-foreground hover:text-destructive p-1 rounded">
-                      <Trash2 size={14} />
-                    </button>
-                  )}
-                </div>
+                <h3 className="mt-3 font-semibold text-foreground text-base leading-snug">{poll.question}</h3>
               </div>
 
-              {/* Question */}
-              <h3 className="font-semibold text-foreground mb-3">{poll.question}</h3>
-
-              {/* Options */}
-              <div className="space-y-2">
+              {/* Options with animated bar graphs */}
+              <div className="p-5 space-y-3">
                 {(poll.options as { text: string }[]).map((opt, i) => {
-                  const votes = pollVotes.filter(v => v.option_index === i).length;
+                  const votes = voteCounts[i];
                   const pct = totalVotes > 0 ? Math.round((votes / totalVotes) * 100) : 0;
                   const isMyChoice = myVote?.option_index === i;
-                  const showResults = hasVoted || isClosed;
+                  const isWinner = showResults && votes === maxVotes && votes > 0;
 
                   return (
                     <button
@@ -333,36 +415,64 @@ const PollsPage: React.FC = () => {
                       onClick={() => !isClosed && voteMutation.mutate({ pollId: poll.id, optionIndex: i })}
                       disabled={isClosed || voteMutation.isPending}
                       className={cn(
-                        "w-full text-left rounded-xl overflow-hidden relative transition-all",
-                        !isClosed
-                          ? "hover:border-primary cursor-pointer border border-border"
-                          : "cursor-default border border-transparent",
-                        isMyChoice && "ring-2 ring-primary ring-offset-1",
+                        "w-full text-left rounded-2xl overflow-hidden relative transition-all group",
+                        !isClosed ? "hover:shadow-sm cursor-pointer" : "cursor-default",
+                        isMyChoice
+                          ? "ring-2 ring-primary shadow-[0_0_0_3px_rgba(34,197,94,0.12)]"
+                          : !isClosed ? "hover:ring-1 hover:ring-primary/40" : "",
                       )}
                     >
+                      {/* Background + animated fill */}
+                      <div className={cn(
+                        "absolute inset-0 rounded-2xl",
+                        isMyChoice ? "bg-primary/8" : "bg-muted/40 group-hover:bg-muted/60"
+                      )} />
                       {showResults && (
-                        <div
-                          className={cn("absolute inset-0 rounded-xl transition-all", isMyChoice ? "bg-primary/15" : "bg-muted/50")}
-                          style={{ width: `${pct}%` }}
+                        <AnimatedBar
+                          pct={pct}
+                          isMyChoice={isMyChoice}
+                          isWinner={isWinner}
                         />
                       )}
-                      <div className="relative flex items-center justify-between px-4 py-2.5">
-                        <div className="flex items-center gap-2">
-                          {isMyChoice && <CheckCircle size={14} className="text-primary flex-shrink-0" />}
-                          <span className="text-sm font-medium text-foreground">{opt.text}</span>
+
+                      {/* Content */}
+                      <div className="relative flex items-center justify-between px-4 py-3">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {isMyChoice ? (
+                            <CheckCircle size={16} className="text-primary flex-shrink-0" />
+                          ) : showResults ? (
+                            <span className={cn(
+                              "h-4 w-4 rounded-full border-2 flex-shrink-0 transition-colors",
+                              "border-muted-foreground/30"
+                            )} />
+                          ) : (
+                            <span className="h-4 w-4 rounded-full border-2 border-border flex-shrink-0" />
+                          )}
+                          <span className={cn(
+                            "text-sm font-medium truncate",
+                            isMyChoice ? "text-primary" : "text-foreground"
+                          )}>{opt.text}</span>
+                          {isWinner && <span className="text-xs">🏆</span>}
                         </div>
                         {showResults && (
-                          <span className="text-xs text-muted-foreground font-medium">{pct}% · {votes}</span>
+                          <div className="flex items-center gap-2 flex-shrink-0 ml-3">
+                            <span className={cn(
+                              "text-sm font-bold",
+                              isMyChoice ? "text-primary" : "text-foreground"
+                            )}>{pct}%</span>
+                            <span className="text-xs text-muted-foreground">{votes}</span>
+                          </div>
                         )}
                       </div>
+
+                      {/* Super admin voter list */}
                       {isSuperAdmin && showResults && votes > 0 && (
-                        <div className="relative px-4 py-2 border-t border-border/50 bg-muted/20">
-                          <p className="text-xs font-medium text-muted-foreground mb-2">Voters:</p>
+                        <div className="relative px-4 pb-3 -mt-1">
                           <div className="flex flex-wrap gap-1.5">
                             {voteDetails
                               .filter(v => v.poll_id === poll.id && v.option_index === i)
                               .map((voter: any) => (
-                                <span key={voter.user_id} className="text-xs bg-primary/10 text-primary px-2 py-1 rounded">
+                                <span key={voter.user_id} className="text-[11px] bg-primary/10 text-primary px-2 py-0.5 rounded-full">
                                   {voter.profiles?.full_name || 'Unknown'}
                                 </span>
                               ))}
@@ -375,16 +485,21 @@ const PollsPage: React.FC = () => {
               </div>
 
               {/* Footer */}
-              <div className="mt-3 flex items-center gap-3 text-xs text-muted-foreground">
-                <span className="flex items-center gap-1"><Users size={12} />{totalVotes} vote{totalVotes !== 1 ? 's' : ''}</span>
+              <div className="px-5 pb-4 -mt-1 flex items-center gap-3 text-xs text-muted-foreground">
+                <span className="flex items-center gap-1.5 rounded-full bg-muted/50 px-2.5 py-1.5">
+                  <Users size={11} />
+                  {totalVotes} vote{totalVotes !== 1 ? 's' : ''}
+                </span>
                 {poll.ends_at && (
-                  <span className="flex items-center gap-1">
-                    <Clock size={12} />
+                  <span className="flex items-center gap-1.5 rounded-full bg-muted/50 px-2.5 py-1.5">
+                    <Clock size={11} />
                     {isClosed ? 'Ended' : `Ends ${formatDistanceToNow(new Date(poll.ends_at), { addSuffix: true })}`}
                   </span>
                 )}
                 {!isClosed && (
-                  <span className="ml-auto text-primary font-medium">{hasVoted ? 'Tap to change vote' : 'Tap to vote'}</span>
+                  <span className="ml-auto text-primary font-semibold">
+                    {hasVoted ? '✓ Vote cast — tap to change' : 'Tap to vote'}
+                  </span>
                 )}
               </div>
             </div>

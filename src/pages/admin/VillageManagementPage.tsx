@@ -15,6 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
 
 // Fix Leaflet default icon in Vite
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -120,12 +121,14 @@ const VillageManagementPage: React.FC = () => {
     }));
   };
 
-  const handleGeolocate = () => {
-    if (!navigator.geolocation) { toast.error('Geolocation not supported'); return; }
-    navigator.geolocation.getCurrentPosition(
-      pos => handleMapPick(pos.coords.latitude, pos.coords.longitude),
-      () => toast.error('Could not get your location'),
-    );
+  const handleGeolocate = async () => {
+    try {
+      const location = await getCurrentLocation();
+      handleMapPick(location.latitude, location.longitude);
+      toast.success('Location detected');
+    } catch (error) {
+      toast.error(getLocationErrorMessage(error));
+    }
   };
 
   const saveMutation = useMutation({

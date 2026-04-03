@@ -231,10 +231,14 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         </header>
 
         {/* Page Content */}
-        <main className={cn(
+        <main
+          id="app-scroll-container"
+          className={cn(
           "flex-1 min-h-0",
           isMapPage ? "overflow-hidden flex flex-col" : "overflow-y-auto"
-        )} style={{ position: 'relative', zIndex: 1 }}>
+        )}
+          style={{ position: 'relative', zIndex: 1 }}
+        >
           {children}
         </main>
       </div>

@@ -8,6 +8,7 @@ import { useVillage } from '@/contexts/VillageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { MapPin, Building2, AlertTriangle, Loader2, Eye, EyeOff, Move, Trash2, Save, X, Info, Navigation } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
 import { toast } from 'sonner';
 
 // Fix Leaflet default icon broken in Vite/Webpack
@@ -110,30 +111,19 @@ const MapPage: React.FC = () => {
   const [nearMeLoading, setNearMeLoading] = useState(false);
   const [flyTrigger, setFlyTrigger] = useState(0);
 
-  const handleNearMe = () => {
-    if (!navigator.geolocation) {
-      toast.error('Geolocation is not supported by your browser');
-      return;
-    }
+  const handleNearMe = async () => {
     setNearMeLoading(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setUserLat(pos.coords.latitude);
-        setUserLng(pos.coords.longitude);
-        setFlyTrigger(t => t + 1);
-        setNearMeLoading(false);
-        toast.success('Showing your current location');
-      },
-      (err) => {
-        setNearMeLoading(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          toast.error('Location permission denied. Please allow location access.');
-        } else {
-          toast.error('Unable to retrieve your location');
-        }
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+    try {
+      const location = await getCurrentLocation({ timeout: 10000 });
+      setUserLat(location.latitude);
+      setUserLng(location.longitude);
+      setFlyTrigger(t => t + 1);
+      toast.success('Showing your current location');
+    } catch (error) {
+      toast.error(getLocationErrorMessage(error));
+    } finally {
+      setNearMeLoading(false);
+    }
   };
 
   const lat = Number(currentVillage?.latitude) || DEFAULT_LAT;

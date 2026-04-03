@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, RotateCcw, Play } from 'lucide-react';
 
 export interface MediaItem {
@@ -18,6 +18,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
+  const viewerRef = useRef<HTMLDivElement>(null);
 
   const current = items[idx];
 
@@ -40,11 +41,18 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
 
   useEffect(() => { reset(); setIdx(initialIndex); }, [initialIndex]);
 
-  // Wheel zoom
-  const onWheel = (e: React.WheelEvent) => {
-    e.preventDefault();
-    setZoom(z => Math.min(Math.max(z - e.deltaY * 0.001, 1), 4));
-  };
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || current?.type !== 'image') return;
+
+    const handleWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      setZoom(z => Math.min(Math.max(z - event.deltaY * 0.001, 1), 4));
+    };
+
+    viewer.addEventListener('wheel', handleWheel, { passive: false });
+    return () => viewer.removeEventListener('wheel', handleWheel);
+  }, [current?.type]);
 
   // Drag pan
   const onMouseDown = (e: React.MouseEvent) => {
@@ -58,10 +66,15 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
   return (
     <div
       className="fixed inset-0 z-[9999] bg-black/95 flex flex-col"
+      onClick={onClose}
       style={{ touchAction: 'none' }}
     >
       {/* Top bar */}
-      <div className="flex items-center justify-between px-4 py-3 flex-shrink-0 bg-black/60">
+      <div
+        className="flex items-center justify-between px-4 py-3 flex-shrink-0 bg-black/60 backdrop-blur-sm"
+        style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+        onClick={(e) => e.stopPropagation()}
+      >
         <span className="text-white/60 text-sm">{idx + 1} / {items.length}</span>
         <div className="flex items-center gap-2">
           {current?.type === 'image' && (
@@ -97,12 +110,13 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
 
       {/* Main viewer */}
       <div
-        className="flex-1 relative flex items-center justify-center overflow-hidden"
-        onWheel={current?.type === 'image' ? onWheel : undefined}
+        ref={viewerRef}
+        className="flex-1 relative flex items-center justify-center overflow-hidden px-3 py-4 sm:px-6"
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
         onMouseLeave={onMouseUp}
+        onClick={(e) => e.stopPropagation()}
         style={{ cursor: zoom > 1 ? (isPanning ? 'grabbing' : 'grab') : 'default' }}
       >
         {current?.type === 'image' ? (
@@ -112,7 +126,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
             draggable={false}
             style={{
               maxWidth: '100%',
-              maxHeight: '100%',
+              maxHeight: 'calc(100vh - 11rem)',
               objectFit: 'contain',
               transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
               transition: isPanning ? 'none' : 'transform 0.15s ease',
@@ -150,7 +164,11 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
 
       {/* Thumbnail strip */}
       {items.length > 1 && (
-        <div className="flex-shrink-0 flex gap-1.5 px-4 py-3 overflow-x-auto bg-black/60 justify-center">
+        <div
+          className="flex-shrink-0 flex gap-1.5 px-4 py-3 overflow-x-auto bg-black/60 justify-center"
+          style={{ paddingBottom: 'max(0.75rem, env(safe-area-inset-bottom))' }}
+          onClick={(e) => e.stopPropagation()}
+        >
           {items.map((item, i) => (
             <button
               key={i}
@@ -173,8 +191,12 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
 
       {/* Large floating close button — always visible, safe zone below header */}
       <button
-        onClick={onClose}
+        onClick={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
         className="fixed top-16 right-4 sm:top-4 sm:right-4 z-[10000] w-11 h-11 rounded-full bg-black/80 border border-white/20 hover:bg-white/20 flex items-center justify-center text-white shadow-xl transition-all"
+        style={{ top: 'max(1rem, calc(env(safe-area-inset-top) + 0.5rem))' }}
         title="Close (Esc)"
       >
         <X size={22} />

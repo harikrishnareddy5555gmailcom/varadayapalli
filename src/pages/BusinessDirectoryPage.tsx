@@ -9,7 +9,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
 import {
   Building2, Plus, X, Phone, MapPin, Tag, Search, Loader2,
-  CheckCircle, Navigation, ExternalLink, Map, Trash2, ImagePlus,
+  CheckCircle, Navigation, ExternalLink, Map, Trash2,
   Pencil, Camera, Link2
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -17,15 +17,16 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel,
   AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { compressImages } from '@/lib/imageCompression';
+import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
 import MediaLightbox, { MediaItem } from '@/components/MediaLightbox';
 
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -49,6 +50,48 @@ function RecenterMap({ lat, lng }: { lat: number; lng: number }) {
 
 const DEFAULT_LAT = 17.385;
 const DEFAULT_LNG = 78.4867;
+const DEFAULT_COUNTRY_CODE = '91';
+
+const moveItemToFront = <T,>(items: T[], index: number) => {
+  if (index <= 0 || index >= items.length) return items;
+  const next = [...items];
+  const [selected] = next.splice(index, 1);
+  next.unshift(selected);
+  return next;
+};
+
+const normalizeDialablePhone = (value?: string | null) => {
+  if (!value) return null;
+
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  const hasPlusPrefix = trimmed.startsWith('+');
+  const digitsOnly = trimmed.replace(/\D/g, '');
+
+  if (!digitsOnly) return null;
+  if (hasPlusPrefix) return `+${digitsOnly}`;
+  if (trimmed.startsWith('00')) return `+${digitsOnly.slice(2)}`;
+
+  return digitsOnly;
+};
+
+const getWhatsAppPhone = (value?: string | null) => {
+  const dialable = normalizeDialablePhone(value);
+  if (!dialable) return null;
+
+  if (dialable.startsWith('+')) {
+    return dialable.slice(1);
+  }
+
+  // Default local 10-digit numbers to India. Any number already saved
+  // with a country code continues to work for other countries.
+  if (dialable.length === 10) {
+    return `${DEFAULT_COUNTRY_CODE}${dialable}`;
+  }
+
+  return dialable;
+};
 
 // ---- Business Form (shared by create & edit) ----
 interface BizFormData {
@@ -59,11 +102,10 @@ interface BizFormData {
 const emptyForm: BizFormData = { name: '', ownerName: '', category: '', description: '', phone: '', address: '', bizLat: '', bizLng: '' };
 
 const BusinessDirectoryPage: React.FC = () => {
-  const { user, role, profile } = useAuth();
+  const { user, role } = useAuth();
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
   const isAdmin = role === 'admin' || role === 'super_admin';
-  const isModerator = role === 'moderator';
   // Only admin/super_admin can delete businesses (not moderator)
   const canDeleteBusiness = role === 'admin' || role === 'super_admin';
 
@@ -74,6 +116,7 @@ const BusinessDirectoryPage: React.FC = () => {
   const [filterCat, setFilterCat] = useState('all');
   const [deleteBusinessId, setDeleteBusinessId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; index: number } | null>(null);
+  const [selectedBusiness, setSelectedBusiness] = useState<any | null>(null);
   const [mapKey, setMapKey] = useState(0);
 
   // Image upload state
@@ -81,6 +124,7 @@ const BusinessDirectoryPage: React.FC = () => {
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
   const [uploadingImages, setUploadingImages] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const formCardRef = useRef<HTMLDivElement>(null);
 
   const setField = (k: keyof BizFormData) => (v: string) => setForm(f => ({ ...f, [k]: v }));
 
@@ -122,8 +166,12 @@ const BusinessDirectoryPage: React.FC = () => {
     setImageFiles([]); setImagePreviews([]);
     setShowForm(false);
     setMapKey(k => k + 1);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
+
+  useEffect(() => {
+    if (!showForm && !editingBiz) return;
+    formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [showForm, editingBiz]);
 
   const handleImageSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []).slice(0, 5 - imageFiles.length);
@@ -139,6 +187,19 @@ const BusinessDirectoryPage: React.FC = () => {
     URL.revokeObjectURL(imagePreviews[i]);
     setImageFiles(f => f.filter((_, idx) => idx !== i));
     setImagePreviews(p => p.filter((_, idx) => idx !== i));
+  };
+
+  const makeExistingImagePrimary = (index: number) => {
+    if (!editingBiz?.image_urls?.length) return;
+    setEditingBiz({
+      ...editingBiz,
+      image_urls: moveItemToFront(editingBiz.image_urls, index),
+    });
+  };
+
+  const makePreviewImagePrimary = (index: number) => {
+    setImageFiles(prev => moveItemToFront(prev, index));
+    setImagePreviews(prev => moveItemToFront(prev, index));
   };
 
   const uploadImages = async (): Promise<string[]> => {
@@ -184,7 +245,6 @@ const BusinessDirectoryPage: React.FC = () => {
     mutationFn: async () => {
       if (!editingBiz || !form.name.trim()) throw new Error('Business name is required');
       const newImageUrls = await uploadImages();
-      const existingUrls: string[] = editingBiz?.image_urls ?? [];
       const { error } = await supabase.from('businesses').update({
         name: form.name,
         category: form.category || 'Other',
@@ -228,6 +288,24 @@ const BusinessDirectoryPage: React.FC = () => {
     onError: (e: Error) => toast.error(e.message),
   });
 
+  const updateBusinessImages = useMutation({
+    mutationFn: async ({ id, image_urls }: { id: string; image_urls: string[] }) => {
+      const { error } = await supabase.from('businesses').update({
+        image_urls,
+        updated_at: new Date().toISOString(),
+      } as any).eq('id', id);
+      if (error) throw error;
+      return image_urls;
+    },
+    onSuccess: (image_urls, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['businesses'] });
+      setSelectedBusiness((prev: any) => prev?.id === variables.id ? { ...prev, image_urls } : prev);
+      setEditingBiz((prev: any) => prev?.id === variables.id ? { ...prev, image_urls } : prev);
+      toast.success('Business images updated');
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
+
   const filtered = (businesses as any[]).filter((b: any) => {
     const matchSearch = !search || b.name?.toLowerCase().includes(search.toLowerCase()) ||
       b.description?.toLowerCase().includes(search.toLowerCase());
@@ -235,21 +313,56 @@ const BusinessDirectoryPage: React.FC = () => {
     return matchSearch && matchCat;
   });
 
-  const handleGeolocate = () => {
-    if (!navigator.geolocation) { toast.error('Geolocation not supported'); return; }
-    navigator.geolocation.getCurrentPosition(
-      pos => { setField('bizLat')(pos.coords.latitude.toFixed(6)); setField('bizLng')(pos.coords.longitude.toFixed(6)); },
-      () => toast.error('Could not get your location'),
-    );
+  const handleGeolocate = async () => {
+    try {
+      const location = await getCurrentLocation();
+      setField('bizLat')(location.latitude.toFixed(6));
+      setField('bizLng')(location.longitude.toFixed(6));
+      toast.success('Location detected');
+    } catch (error) {
+      toast.error(getLocationErrorMessage(error));
+    }
   };
 
   const canEdit = (b: any) => isAdmin || b.owner_id === user?.id;
+  const canManageBusiness = (b: any) => isAdmin || b.owner_id === user?.id;
 
   const isMutating = createMutation.isPending || editMutation.isPending || uploadingImages;
+  const isUpdatingBusinessImages = updateBusinessImages.isPending;
+
+  useEffect(() => {
+    if (!selectedBusiness) return;
+    const nextSelected = (businesses as any[]).find((business: any) => business.id === selectedBusiness.id);
+    if (!nextSelected) {
+      setSelectedBusiness(null);
+      return;
+    }
+    if (nextSelected !== selectedBusiness) {
+      setSelectedBusiness(nextSelected);
+    }
+  }, [businesses, selectedBusiness]);
+
+  const openBusinessDetails = (business: any) => {
+    setSelectedBusiness(business);
+  };
+
+  const saveBusinessImages = (business: any, imageUrls: string[]) => {
+    updateBusinessImages.mutate({ id: business.id, image_urls: imageUrls });
+  };
+
+  const deleteExistingBusinessImage = (business: any, index: number) => {
+    const nextUrls = (business.image_urls ?? []).filter((_: string, idx: number) => idx !== index);
+    saveBusinessImages(business, nextUrls);
+  };
+
+  const setBusinessDisplayImage = (business: any, index: number) => {
+    const nextUrls = moveItemToFront(business.image_urls ?? [], index);
+    saveBusinessImages(business, nextUrls);
+  };
 
   // ---- Shared form UI ----
   const renderForm = (isEdit: boolean) => (
-    <div className={cn("vcp-card p-5 mb-5 animate-fade-in-up", isEdit && "border-2 border-primary/30")}>
+    <div ref={formCardRef} className={cn("vcp-card p-5 mb-5 animate-fade-in-up", isEdit && "border-2 border-primary/30")}>
       <div className="flex items-center justify-between mb-4">
         <h3 className="font-semibold text-foreground">{isEdit ? 'Edit Business' : 'Add Your Business'}</h3>
         <Button size="sm" variant="ghost" onClick={resetForm}><X size={14} /></Button>
@@ -277,8 +390,9 @@ const BusinessDirectoryPage: React.FC = () => {
           <Label className="text-sm">Phone</Label>
           <div className="relative mt-1">
             <Phone size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input value={form.phone} onChange={e => setField('phone')(e.target.value)} placeholder="Contact number" className="pl-8" />
+            <Input value={form.phone} onChange={e => setField('phone')(e.target.value)} placeholder="9876543210 or +1 555 123 4567" className="pl-8" />
           </div>
+          <p className="mt-1 text-xs text-muted-foreground">Local 10-digit numbers default to India (+91). Add your country code for other countries.</p>
         </div>
         <div className="sm:col-span-2">
           <Label className="text-sm">Address</Label>
@@ -295,13 +409,17 @@ const BusinessDirectoryPage: React.FC = () => {
 
       {/* Photos upload */}
       <div className="mb-4">
-        <Label className="text-sm mb-2 block">Business Photos</Label>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <Label className="text-sm block">Business Photos</Label>
+          <span className="text-[11px] text-muted-foreground">First photo is used as the display picture</span>
+        </div>
         <div className="flex flex-wrap gap-2">
           {/* Existing photos (edit mode) */}
           {isEdit && (editingBiz?.image_urls ?? []).map((url: string, i: number) => (
-              <div key={url} className="relative group w-20 h-20 rounded-xl overflow-hidden border border-border">
+              <div key={url} className={cn("relative group w-20 h-20 rounded-xl overflow-hidden border", i === 0 ? "border-primary ring-2 ring-primary/20" : "border-border")}>
                 <img
                   src={url}
+                  alt={i === 0 ? 'Business display picture' : 'Business photo'}
                   className="w-full h-full object-cover"
                   onClick={() =>
                     setLightbox({
@@ -311,15 +429,37 @@ const BusinessDirectoryPage: React.FC = () => {
                   }
                 />
 
-                <button
-                  onClick={() => {
-                    const updated = (editingBiz.image_urls ?? []).filter((_: string, idx: number) => idx !== i);
-                    setEditingBiz({ ...editingBiz, image_urls: updated });
-                  }}
-                  className="absolute top-1 right-1 w-5 h-5 bg-black/70 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100"
-                >
-                  <X size={10} className="text-white" />
-                </button>
+                {i === 0 && (
+                  <div className="absolute left-1 right-6 top-1 rounded bg-primary/90 px-1.5 py-0.5 text-center text-[10px] font-medium text-primary-foreground">
+                    Display
+                  </div>
+                )}
+
+                {canManageBusiness(editingBiz) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const updated = (editingBiz.image_urls ?? []).filter((_: string, idx: number) => idx !== i);
+                      setEditingBiz({ ...editingBiz, image_urls: updated });
+                    }}
+                    className="absolute top-1 right-1 w-5 h-5 bg-black/70 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100"
+                  >
+                    <X size={10} className="text-white" />
+                  </button>
+                )}
+
+                {canManageBusiness(editingBiz) && (
+                  <button
+                    type="button"
+                    onClick={() => makeExistingImagePrimary(i)}
+                    className={cn(
+                      "absolute inset-x-1 bottom-1 rounded px-1 py-0.5 text-[10px] text-white transition-opacity",
+                      i === 0 ? "bg-primary/90 opacity-100" : "bg-black/70 opacity-0 group-hover:opacity-100"
+                    )}
+                  >
+                    {i === 0 ? 'Display image' : 'Make display'}
+                  </button>
+                )}
               </div>
             ))}
           {/* {isEdit && (editingBiz?.image_urls ?? []).map((url: string, i: number) => (
@@ -330,19 +470,36 @@ const BusinessDirectoryPage: React.FC = () => {
           ))} */}
           {/* New previews */}
           {imagePreviews.map((src, i) => (
-            <div key={i} className="relative group w-20 h-20 rounded-xl overflow-hidden border border-border">
-              <img src={src} alt="" className="w-full h-full object-cover" />
+            <div key={i} className={cn("relative group w-20 h-20 rounded-xl overflow-hidden border", i === 0 ? "border-primary ring-2 ring-primary/20" : "border-border")}>
+              <img src={src} alt={i === 0 ? 'Selected display picture preview' : 'Selected business photo preview'} className="w-full h-full object-cover" />
+              {i === 0 && (
+                <div className="absolute left-1 right-6 top-1 rounded bg-primary/90 px-1.5 py-0.5 text-center text-[10px] font-medium text-primary-foreground">
+                  Display
+                </div>
+              )}
               <button
+                type="button"
                 onClick={() => removeImage(i)}
                 className="absolute top-1 right-1 w-5 h-5 bg-black/70 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"
               >
                 <X size={10} className="text-white" />
+              </button>
+              <button
+                type="button"
+                onClick={() => makePreviewImagePrimary(i)}
+                className={cn(
+                  "absolute inset-x-1 bottom-1 rounded px-1 py-0.5 text-[10px] text-white transition-opacity",
+                  i === 0 ? "bg-primary/90 opacity-100" : "bg-black/70 opacity-0 group-hover:opacity-100"
+                )}
+              >
+                {i === 0 ? 'Display image' : 'Make display'}
               </button>
             </div>
           ))}
           {/* Add button */}
           {imageFiles.length < 5 && (
             <button
+              type="button"
               onClick={() => fileInputRef.current?.click()}
               className="w-20 h-20 rounded-xl border-2 border-dashed border-border hover:border-primary hover:bg-primary/5 flex flex-col items-center justify-center gap-1 text-muted-foreground hover:text-primary transition-colors"
             >
@@ -357,17 +514,17 @@ const BusinessDirectoryPage: React.FC = () => {
 
       {/* Map Location Picker */}
       <div className="border border-border rounded-xl overflow-hidden mb-4">
-        <div className="flex items-center justify-between px-4 py-2.5 bg-muted/50 border-b border-border">
+        <div className="flex flex-col gap-2 px-4 py-2.5 bg-muted/50 border-b border-border sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
             <MapPin size={14} className="text-primary" />
             <span className="text-sm font-medium text-foreground">Shop Location</span>
             <span className="text-xs text-muted-foreground">(optional)</span>
           </div>
-          <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={handleGeolocate}>
+          <Button type="button" size="sm" variant="outline" className="h-8 w-full text-xs sm:h-7 sm:w-auto" onClick={handleGeolocate}>
             <Navigation size={11} className="mr-1" />Use My Location
           </Button>
         </div>
-        <div className="flex gap-3 px-4 py-2 bg-muted/30 border-b border-border">
+        <div className="grid grid-cols-1 gap-3 px-4 py-2 bg-muted/30 border-b border-border sm:grid-cols-2">
           <div className="flex-1">
             <Label className="text-xs text-muted-foreground">Latitude</Label>
             <Input value={form.bizLat} onChange={e => setField('bizLat')(e.target.value)} placeholder="e.g. 14.4673" className="mt-0.5 h-8 text-sm" />
@@ -421,19 +578,19 @@ const BusinessDirectoryPage: React.FC = () => {
   );
 
   return (
-    <div className="max-w-4xl mx-auto px-4 py-6">
+    <div className="max-w-4xl mx-auto px-3 py-5 sm:px-4 sm:py-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-5">
-        <div className="flex items-center gap-3">
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3 min-w-0">
           <div className="w-10 h-10 bg-secondary rounded-xl flex items-center justify-center">
             <Building2 size={20} className="text-secondary-foreground" />
           </div>
-          <div>
-            <h1 className="text-xl font-bold text-foreground">Business Directory</h1>
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold text-foreground sm:text-xl">Business Directory</h1>
             <p className="text-xs text-muted-foreground">Local businesses in {currentVillage?.name}</p>
           </div>
         </div>
-        <Button size="sm" className="btn-primary-gradient" onClick={() => { setShowForm(!showForm); setEditingBiz(null); setForm(emptyForm); setMapKey(k => k + 1); }}>
+        <Button size="sm" className="btn-primary-gradient w-full sm:w-auto" onClick={() => { setShowForm(!showForm); setEditingBiz(null); setForm(emptyForm); setMapKey(k => k + 1); }}>
           {showForm ? <X size={14} className="mr-1" /> : <Plus size={14} className="mr-1" />}
           {showForm ? 'Cancel' : 'List Business'}
         </Button>
@@ -446,13 +603,13 @@ const BusinessDirectoryPage: React.FC = () => {
       {editingBiz && renderForm(true)}
 
       {/* Search + Filter */}
-      <div className="flex gap-2 mb-4 flex-wrap">
+      <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         <div className="relative flex-1 min-w-[160px]">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search businesses..." className="pl-8" />
         </div>
         <Select value={filterCat} onValueChange={setFilterCat}>
-          <SelectTrigger className="w-[150px]"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="w-full sm:w-[180px]"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All Categories</SelectItem>
             {CATEGORIES.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
@@ -470,11 +627,13 @@ const BusinessDirectoryPage: React.FC = () => {
           <p className="text-sm text-muted-foreground mt-1">Be the first to list your business!</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           {filtered.map((b: any) => {
             const bizImages: MediaItem[] = (b.image_urls ?? []).map((u: string) => ({ url: u, type: 'image' as const }));
+            const dialablePhone = normalizeDialablePhone(b.phone);
+            const whatsappPhone = getWhatsAppPhone(b.phone);
             return (
-              <div key={b.id} className="vcp-card overflow-hidden">
+              <div key={b.id} className="vcp-card overflow-hidden h-full cursor-pointer transition-shadow hover:shadow-md" onClick={() => openBusinessDetails(b)}>
                 {/* Photo strip */}
                 {/* {bizImages.length > 0 && (
                   <div className={cn(
@@ -504,18 +663,22 @@ const BusinessDirectoryPage: React.FC = () => {
                   {bizImages.length > 0 && (
                     <div
                       className="h-44 w-full overflow-hidden cursor-pointer"
-                      onClick={() => setLightbox({ items: bizImages, index: 0 })}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openBusinessDetails(b);
+                      }}
                     >
                       <img
                         src={bizImages[0].url}
+                        alt={b.name}
                         className="w-full h-full object-cover hover:scale-105 transition-transform"
                       />
                     </div>
                   )}
 
-                <div className="p-4">
-                  <div className="flex items-start justify-between gap-2 mb-2">
-                    <div className="flex items-start gap-2.5">
+                <div className="flex h-full flex-col p-4">
+                  <div className="mb-2 flex items-start justify-between gap-2">
+                    <div className="flex min-w-0 items-start gap-2.5">
                       {/* Owner avatar */}
                       {/* {b.profiles && (
                         <Avatar className="w-8 h-8 flex-shrink-0 mt-0.5">
@@ -525,15 +688,15 @@ const BusinessDirectoryPage: React.FC = () => {
                           </AvatarFallback>
                         </Avatar>
                       )} */}
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <h4 className="font-semibold text-sm text-foreground">{b.name}</h4>
+                          <h4 className="truncate font-semibold text-sm text-foreground">{b.name}</h4>
                           {b.is_verified && <CheckCircle size={13} className="text-success flex-shrink-0" />}
                         </div>
-                        {b.owner_name && <p className="text-xs text-muted-foreground">{b.owner_name}</p>}
+                        {b.owner_name && <p className="truncate text-xs text-muted-foreground">{b.owner_name}</p>}
                       </div>
                     </div>
-                    <span className="flex items-center gap-1 text-xs bg-secondary text-secondary-foreground rounded-full px-2 py-0.5 border border-border whitespace-nowrap flex-shrink-0">
+                    <span className="flex shrink-0 items-center gap-1 rounded-full border border-border bg-secondary px-2 py-0.5 text-[11px] text-secondary-foreground whitespace-nowrap">
                       <Tag size={10} />{b.category}
                     </span>
                   </div>
@@ -541,14 +704,14 @@ const BusinessDirectoryPage: React.FC = () => {
                   {b.description && <p className="text-xs text-muted-foreground leading-relaxed mb-3 line-clamp-2">{b.description}</p>}
 
                   <div className="space-y-1 text-xs text-muted-foreground">
-                    {b.phone && (
-                      <div className="flex items-center gap-1.5">
+                    {dialablePhone && (
+                      <div className="flex items-start gap-1.5 break-all">
                         <Phone size={11} className="text-primary" />
-                        <a href={`tel:${b.phone}`} className="hover:text-primary">{b.phone}</a>
+                        <a href={`tel:${dialablePhone}`} className="hover:text-primary">{b.phone}</a>
                       </div>
                     )}
                     {b.address && (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-start gap-1.5">
                         <MapPin size={11} className="text-primary" />{b.address}
                       </div>
                     )}
@@ -565,7 +728,7 @@ const BusinessDirectoryPage: React.FC = () => {
                   </div>
 
                   {/* Creator info */}
-                  <div className="flex flex-col text-[11px] text-muted-foreground mt-2">
+                  <div className="mt-2 flex flex-col text-[11px] text-muted-foreground">
                     {b.profiles && (
                       <span>
                         Added by <span className="font-medium text-foreground">{b.profiles.full_name}</span>
@@ -579,42 +742,51 @@ const BusinessDirectoryPage: React.FC = () => {
                   </div>
 
                   {/* Actions */}
-                  <div className="flex gap-2 mt-3">
-                    {b.phone && (
-                      <a href={`tel:${b.phone}`} className="flex-1">
-                        <Button size="sm" className="flex-1 text-xs h-7">
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {dialablePhone && (
+                      <a href={`tel:${dialablePhone}`} className="flex-1 min-w-[120px]">
+                        <Button size="sm" className="h-8 w-full text-xs" onClick={(e) => e.stopPropagation()}>
                           <Phone size={12} className="mr-1" />Call
                         </Button>
                       </a>
                     )}
-                    {b.phone && (
+                    {whatsappPhone && (
                       <a
-                        href={`https://wa.me/${b.phone}`}
+                        href={`https://wa.me/${whatsappPhone}`}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="flex-1"
+                        className="flex-1 min-w-[120px]"
                       >
-                        <Button size="sm" variant="outline" className="flex-1 text-xs h-7 border-green-500 text-green-600">
+                        <Button size="sm" variant="outline" className="h-8 w-full text-xs border-green-500 text-green-600" onClick={(e) => e.stopPropagation()}>
                           WhatsApp
                         </Button>
                       </a>
                     )}
 
                     {canEdit(b) && (
-                      <Button size="sm" variant="outline" className="flex-1 text-xs h-7"
-                        onClick={() => startEdit(b)}>
+                      <Button size="sm" variant="outline" className="h-8 min-w-[120px] flex-1 text-xs"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          startEdit(b);
+                        }}>
                         <Pencil size={12} className="mr-1" />Edit
                       </Button>
                     )}
                     {isAdmin && !b.is_verified && (
-                      <Button size="sm" variant="outline" className="flex-1 text-xs h-7 border-success text-success hover:bg-success/10"
-                        onClick={() => verifyBusiness.mutate(b.id)}>
+                      <Button size="sm" variant="outline" className="h-8 min-w-[120px] flex-1 text-xs border-success text-success hover:bg-success/10"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          verifyBusiness.mutate(b.id);
+                        }}>
                         <CheckCircle size={12} className="mr-1" />Verify
                       </Button>
                     )}
                     {canDeleteBusiness && (
-                      <Button size="sm" variant="outline" className="text-xs h-7 border-destructive text-destructive hover:bg-destructive/10 px-2"
-                        onClick={() => setDeleteBusinessId(b.id)}>
+                      <Button size="sm" variant="outline" className="h-8 px-3 text-xs border-destructive text-destructive hover:bg-destructive/10"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteBusinessId(b.id);
+                        }}>
                         <Trash2 size={12} />
                       </Button>
                     )}
@@ -634,10 +806,10 @@ const BusinessDirectoryPage: React.FC = () => {
         const centerLng = mappedBizs.reduce((s: number, b: any) => s + Number(b.longitude), 0) / mappedBizs.length;
         return (
           <div className="vcp-card overflow-hidden mt-6">
-            <div className="flex items-center gap-2 px-4 py-3 border-b border-border bg-muted/40">
+            <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-border bg-muted/40">
               <Map size={15} className="text-primary" />
               <span className="text-sm font-semibold text-foreground">Businesses on Map</span>
-              <span className="ml-auto text-xs text-muted-foreground">{mappedBizs.length} location{mappedBizs.length !== 1 ? 's' : ''} pinned</span>
+              <span className="text-xs text-muted-foreground sm:ml-auto">{mappedBizs.length} location{mappedBizs.length !== 1 ? 's' : ''} pinned</span>
             </div>
             <div style={{ height: 360, position: 'relative' }}>
               <MapContainer
@@ -671,6 +843,147 @@ const BusinessDirectoryPage: React.FC = () => {
 
       {/* Lightbox */}
       {lightbox && <MediaLightbox items={lightbox.items} initialIndex={lightbox.index} onClose={() => setLightbox(null)} />}
+
+      <Dialog open={!!selectedBusiness} onOpenChange={(open) => !open && setSelectedBusiness(null)}>
+        <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+          {selectedBusiness && (() => {
+            const detailImages: string[] = selectedBusiness.image_urls ?? [];
+            const detailMedia: MediaItem[] = detailImages.map((url: string) => ({ url, type: 'image' as const }));
+            const canManageSelectedBusiness = canManageBusiness(selectedBusiness);
+            const detailDialablePhone = normalizeDialablePhone(selectedBusiness.phone);
+            const detailWhatsappPhone = getWhatsAppPhone(selectedBusiness.phone);
+
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="pr-8">{selectedBusiness.name}</DialogTitle>
+                </DialogHeader>
+
+                <div className="space-y-4">
+                  {detailImages.length > 0 && (
+                    <div className="space-y-3">
+                      <div className="overflow-hidden rounded-xl border border-border">
+                        <img
+                          src={detailImages[0]}
+                          alt={selectedBusiness.name}
+                          className="h-56 w-full object-cover sm:h-72"
+                          onClick={() => setLightbox({ items: detailMedia, index: 0 })}
+                        />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
+                        {detailImages.map((url: string, index: number) => (
+                          <div key={`${url}-${index}`} className={cn("relative overflow-hidden rounded-xl border group", index === 0 ? "border-primary ring-2 ring-primary/20" : "border-border")}>
+                            <img
+                              src={url}
+                              alt={`${selectedBusiness.name} ${index + 1}`}
+                              className="h-20 w-full cursor-pointer object-cover sm:h-24"
+                              onClick={() => setLightbox({ items: detailMedia, index })}
+                            />
+                            {index === 0 && (
+                              <div className="absolute left-1 right-6 top-1 rounded bg-primary/90 px-1 py-0.5 text-center text-[10px] font-medium text-primary-foreground">
+                                Display
+                              </div>
+                            )}
+                            {canManageSelectedBusiness && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => setBusinessDisplayImage(selectedBusiness, index)}
+                                  disabled={isUpdatingBusinessImages}
+                                  className={cn(
+                                    "absolute inset-x-1 bottom-1 rounded px-1 py-0.5 text-[10px] text-white transition-opacity",
+                                    index === 0 ? "bg-primary/90 opacity-100" : "bg-black/70 opacity-0 group-hover:opacity-100"
+                                  )}
+                                >
+                                  {index === 0 ? 'Display image' : 'Make display'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => deleteExistingBusinessImage(selectedBusiness, index)}
+                                  disabled={isUpdatingBusinessImages}
+                                  className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity group-hover:opacity-100 disabled:opacity-50"
+                                >
+                                  <X size={10} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary px-2 py-1 text-xs text-secondary-foreground">
+                      <Tag size={11} />{selectedBusiness.category}
+                    </span>
+                    {selectedBusiness.is_verified && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-success/20 bg-success/10 px-2 py-1 text-xs text-success">
+                        <CheckCircle size={11} />Verified
+                      </span>
+                    )}
+                  </div>
+
+                  {selectedBusiness.description && (
+                    <p className="text-sm leading-relaxed text-muted-foreground">{selectedBusiness.description}</p>
+                  )}
+
+                  <div className="space-y-2 text-sm text-muted-foreground">
+                    {selectedBusiness.owner_name && <div><span className="font-medium text-foreground">Owner:</span> {selectedBusiness.owner_name}</div>}
+                    {detailDialablePhone && (
+                      <div className="break-all"><span className="font-medium text-foreground">Phone:</span> {selectedBusiness.phone}</div>
+                    )}
+                    {selectedBusiness.address && <div><span className="font-medium text-foreground">Address:</span> {selectedBusiness.address}</div>}
+                    {selectedBusiness.profiles?.full_name && <div><span className="font-medium text-foreground">Added by:</span> {selectedBusiness.profiles.full_name}</div>}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    {detailDialablePhone && (
+                      <a href={`tel:${detailDialablePhone}`} className="flex-1 min-w-[140px]">
+                        <Button size="sm" className="h-9 w-full text-xs">
+                          <Phone size={12} className="mr-1" />Call
+                        </Button>
+                      </a>
+                    )}
+                    {detailWhatsappPhone && (
+                      <a href={`https://wa.me/${detailWhatsappPhone}`} target="_blank" rel="noopener noreferrer" className="flex-1 min-w-[140px]">
+                        <Button size="sm" variant="outline" className="h-9 w-full text-xs border-green-500 text-green-600">
+                          WhatsApp
+                        </Button>
+                      </a>
+                    )}
+                    {selectedBusiness.latitude && selectedBusiness.longitude && (
+                      <a
+                        href={`https://www.google.com/maps/dir/?api=1&destination=${selectedBusiness.latitude},${selectedBusiness.longitude}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex-1 min-w-[140px]"
+                      >
+                        <Button size="sm" variant="outline" className="h-9 w-full text-xs">
+                          <Navigation size={12} className="mr-1" />Directions
+                        </Button>
+                      </a>
+                    )}
+                    {canManageSelectedBusiness && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-9 min-w-[140px] flex-1 text-xs"
+                        onClick={() => {
+                          setSelectedBusiness(null);
+                          startEdit(selectedBusiness);
+                        }}
+                      >
+                        <Pencil size={12} className="mr-1" />Edit Business
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
 
       {/* Delete Confirmation */}
       <AlertDialog open={!!deleteBusinessId} onOpenChange={open => !open && setDeleteBusinessId(null)}>

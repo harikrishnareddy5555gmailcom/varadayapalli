@@ -2,8 +2,9 @@ import React from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
+import { QueryClient, QueryClientProvider, dehydrate, hydrate } from "@tanstack/react-query";
+import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Capacitor } from "@capacitor/core";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { VillageProvider } from "@/contexts/VillageContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
@@ -35,6 +36,90 @@ import MemoriesPage from "@/pages/MemoriesPage";
 import PollsPage from "@/pages/PollsPage";
 import VillagePaymentSettingsPage from "@/pages/admin/VillagePaymentSettingsPage";
 import { Loader2 } from "lucide-react";
+import { toast } from "sonner";
+import { useVillage } from "@/contexts/VillageContext";
+import { useVillageLiveUpdates } from "@/hooks/useVillageLiveUpdates";
+
+const QUERY_CACHE_STORAGE_KEY = "vc-query-cache:v1";
+const QUERY_CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7;
+const CORE_PERSISTED_QUERY_PREFIXES = new Set([
+  "villages",
+  "posts",
+  "complaints",
+  "polls",
+  "memories",
+  "memory-comments",
+  "discussions",
+  "discussion-replies",
+  "events",
+  "businesses",
+  "projects",
+  "members",
+  "teams",
+  "dons",
+  "exps",
+  "camps",
+]);
+
+function buildPersistedQueryState(queryClient: QueryClient, allowedPrefixes?: Set<string>) {
+  return dehydrate(queryClient, {
+    shouldDehydrateQuery: (query) => {
+      if (query.state.status !== "success") return false;
+      if (!allowedPrefixes) return true;
+
+      const prefix = Array.isArray(query.queryKey) ? query.queryKey[0] : undefined;
+      return typeof prefix === "string" && allowedPrefixes.has(prefix);
+    },
+  });
+}
+
+function restorePersistedQueryCache(queryClient: QueryClient) {
+  if (typeof window === "undefined") return;
+
+  try {
+    const raw = window.localStorage.getItem(QUERY_CACHE_STORAGE_KEY);
+    if (!raw) return;
+
+    const parsed = JSON.parse(raw) as { timestamp?: number; state?: unknown };
+    if (!parsed?.timestamp || !parsed.state) {
+      window.localStorage.removeItem(QUERY_CACHE_STORAGE_KEY);
+      return;
+    }
+
+    if (Date.now() - parsed.timestamp > QUERY_CACHE_MAX_AGE_MS) {
+      window.localStorage.removeItem(QUERY_CACHE_STORAGE_KEY);
+      return;
+    }
+
+    hydrate(queryClient, parsed.state as Parameters<typeof hydrate>[1]);
+  } catch {
+    window.localStorage.removeItem(QUERY_CACHE_STORAGE_KEY);
+  }
+}
+
+function persistQueryCache(queryClient: QueryClient) {
+  if (typeof window === "undefined") return;
+
+  const writeState = (state: unknown) => {
+    window.localStorage.setItem(
+      QUERY_CACHE_STORAGE_KEY,
+      JSON.stringify({
+        timestamp: Date.now(),
+        state,
+      }),
+    );
+  };
+
+  try {
+    writeState(buildPersistedQueryState(queryClient));
+  } catch {
+    try {
+      writeState(buildPersistedQueryState(queryClient, CORE_PERSISTED_QUERY_PREFIXES));
+    } catch {
+      // Ignore storage quota failures and keep the app usable.
+    }
+  }
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -47,6 +132,8 @@ const queryClient = new QueryClient({
   },
 });
 
+restorePersistedQueryCache(queryClient);
+
 const LoadingScreen = () => (
   <div className="flex items-center justify-center min-h-screen" style={{ background: "hsl(120 20% 97%)" }}>
     <div className="flex flex-col items-center gap-4">
@@ -55,6 +142,53 @@ const LoadingScreen = () => (
     </div>
   </div>
 );
+
+function QueryCachePersistence() {
+  React.useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    let persistTimer: number | null = null;
+
+    const flush = () => {
+      if (persistTimer !== null) {
+        window.clearTimeout(persistTimer);
+        persistTimer = null;
+      }
+      persistQueryCache(queryClient);
+    };
+
+    const unsubscribe = queryClient.getQueryCache().subscribe(() => {
+      if (persistTimer !== null) {
+        window.clearTimeout(persistTimer);
+      }
+
+      persistTimer = window.setTimeout(() => {
+        persistQueryCache(queryClient);
+        persistTimer = null;
+      }, 750);
+    });
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        flush();
+      }
+    };
+
+    window.addEventListener("beforeunload", flush);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      unsubscribe();
+      if (persistTimer !== null) {
+        window.clearTimeout(persistTimer);
+      }
+      window.removeEventListener("beforeunload", flush);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, []);
+
+  return null;
+}
 
 // Guards as layout routes (use Outlet — avoids React Router ref warning)
 function AuthGuard() {
@@ -108,6 +242,87 @@ function ComingSoon({ title, emoji }: { title: string; emoji: string }) {
       <p style={{ color: "hsl(140 15% 45%)", fontSize: "0.75rem", marginTop: "0.25rem" }}>మరింత త్వరలో అందుబాటులోకి వస్తుంది</p>
     </div>
   );
+}
+
+function AppBehaviorManager() {
+  const { user, profile } = useAuth();
+  const { currentVillage } = useVillage();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const reconnectPendingRef = React.useRef(typeof navigator !== "undefined" ? !navigator.onLine : false);
+
+  useVillageLiveUpdates();
+
+  const fallbackPath = React.useMemo(() => {
+    if (!user) return "/login";
+    if (profile?.status === "pending") return "/pending-approval";
+    return "/feed";
+  }, [profile?.status, user]);
+
+  React.useEffect(() => {
+    const onOffline = () => {
+      reconnectPendingRef.current = true;
+      toast.error("Internet disconnected. The app will refresh when the connection returns.");
+    };
+
+    const onOnline = () => {
+      if (!reconnectPendingRef.current) return;
+      reconnectPendingRef.current = false;
+      toast.success("Internet restored. Refreshing now...");
+      window.setTimeout(() => window.location.reload(), 350);
+    };
+
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
+
+  React.useEffect(() => {
+    const isStandalone = window.matchMedia?.("(display-mode: standalone)")?.matches ?? false;
+    const shouldGuardBackNavigation = Capacitor.isNativePlatform() || isStandalone;
+
+    if (!shouldGuardBackNavigation) return;
+
+    window.history.replaceState({ ...(window.history.state ?? {}), __appGuard: true }, "", window.location.href);
+
+    const onPopState = () => {
+      if ((window as typeof window & { __vcOverlayOpen?: boolean }).__vcOverlayOpen) {
+        return;
+      }
+
+      const currentPath = window.location.pathname;
+      window.history.pushState({ ...(window.history.state ?? {}), __appGuard: true }, "", window.location.href);
+
+      if (currentPath !== fallbackPath) {
+        navigate(fallbackPath, { replace: true });
+      }
+    };
+
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [fallbackPath, location.pathname, navigate]);
+
+  React.useEffect(() => {
+    if (!user || !currentVillage) return;
+
+    queryClient.refetchQueries({
+      queryKey: ["posts", currentVillage.id],
+      type: "active",
+    });
+    queryClient.refetchQueries({
+      queryKey: ["complaints", currentVillage.id],
+      type: "active",
+    });
+    queryClient.refetchQueries({
+      queryKey: ["polls", currentVillage.id],
+      type: "active",
+    });
+  }, [currentVillage?.id, user]);
+
+  return null;
 }
 
 function AppRoutes() {
@@ -164,6 +379,7 @@ function AppRoutes() {
 
 const App = () => (
   <QueryClientProvider client={queryClient}>
+    <QueryCachePersistence />
     <TooltipProvider>
       <Toaster />
       <Sonner richColors position="top-right" />
@@ -171,6 +387,7 @@ const App = () => (
         <ThemeProvider>
           <AuthProvider>
             <VillageProvider>
+              <AppBehaviorManager />
               <AppRoutes />
             </VillageProvider>
           </AuthProvider>

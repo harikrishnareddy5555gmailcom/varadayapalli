@@ -1,59 +1,34 @@
-import { uploadToCloudinary } from "./cloudinaryService";
-import { uploadToR2 } from "./r2Service";
-
 /**
- * MAIN STORAGE ROUTER
+ * storageService.js
  *
- * This decides where the file should go
- *
- * Images → Cloudinary
- * Small Videos (<20MB) → Cloudinary
- * Large Videos (>20MB) → Cloudflare R2
+ * Main upload router.
+ * Currently: all files → Cloudinary (round-robin across 4 accounts).
+ * R2 support can be added later by uncommenting the section below.
  */
 
+import { uploadToCloudinary } from "./cloudinaryService";
 
-// import { uploadToCloudinary } from "./cloudinaryService"
+/**
+ * Upload any file (image or video) to Cloudinary.
+ * Round-robin automatically spreads uploads across all 4 accounts.
+ * If an account is full it falls over to the next one automatically.
+ *
+ * @param {File} file
+ * @param {function} onProgress  - callback(percent 0-100)
+ * @param {AbortSignal} signal   - for cancellation
+ * @returns {Promise<string>}    - public URL
+ */
+export async function uploadFile(file, onProgress, signal) {
+  return uploadToCloudinary(file, onProgress, signal);
 
-//import { uploadToCloudinary } from "./cloudinaryService"
-
-export async function uploadFile(file, onProgress) {
-
-  const isVideo = file.type.startsWith("video")
-
-  if (isVideo) {
-    return uploadToCloudinary(file, onProgress)
-  }
-
-  return uploadToCloudinary(file, onProgress)
-
+  // ── Future: route large videos to R2 ────────────────────────────────────────
+  // Uncomment when you want to add R2 buckets:
+  //
+  // const R2_THRESHOLD_BYTES = 100 * 1024 * 1024; // 100 MB
+  // const isLargeVideo = file.type.startsWith("video/") && file.size >= R2_THRESHOLD_BYTES;
+  // if (isLargeVideo) {
+  //   const { uploadToR2 } = await import("./r2Service");
+  //   return uploadToR2(file, onProgress, signal);
+  // }
+  // return uploadToCloudinary(file, onProgress, signal);
 }
-
-// export async function uploadFile(file) {
-
-//   if (!file) {
-//     throw new Error("No file provided");
-//   }
-
-//   const fileType = file.type;
-//   const fileSize = file.size;
-
-//   const MB = 1024 * 1024;
-
-//   // IMAGE
-//   if (fileType.startsWith("image/")) {
-//     return await uploadToCloudinary(file);
-//   }
-
-//   // VIDEO
-//   if (fileType.startsWith("video/")) {
-
-//     if (fileSize < 20 * MB) {
-//       return await uploadToCloudinary(file);
-//     }
-
-//     return await uploadToR2(file);
-//   }
-
-//   // fallback
-//   return await uploadToCloudinary(file);
-// }

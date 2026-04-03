@@ -1,7 +1,9 @@
-import React, { useEffect, useRef } from 'react';
-import { Bell, Check, CheckCheck, Loader2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef } from 'react';
+import { Bell, Check, CheckCheck, Loader2, Megaphone, MessageSquareWarning, Vote } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
+import { useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
@@ -11,7 +13,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
 
-interface Notification {
+interface NotificationItem {
   id: string;
   title: string;
   message: string;
@@ -19,64 +21,84 @@ interface Notification {
   is_read: boolean;
   created_at: string;
   reference_id: string | null;
+  action_url?: string | null;
 }
 
-const typeEmoji: Record<string, string> = {
-  announcement: '📢',
-  comment: '💬',
-  project_update: '🏗️',
-  event: '📅',
-  complaint_update: '⚠️',
-  emergency: '🚨',
-  general: '🔔',
+const notificationPresentation = (notification: NotificationItem) => {
+  const actionUrl = notification.action_url ?? '';
+
+  if (actionUrl.includes('/polls')) {
+    return { icon: <Vote size={16} className="text-primary" />, badge: 'bg-primary/10 text-primary' };
+  }
+
+  if (actionUrl.includes('/complaints')) {
+    return { icon: <MessageSquareWarning size={16} className="text-warning" />, badge: 'bg-warning/10 text-warning' };
+  }
+
+  if (notification.type === 'announcement' || actionUrl.includes('/feed')) {
+    return { icon: <Megaphone size={16} className="text-emerald-600" />, badge: 'bg-emerald-500/10 text-emerald-700' };
+  }
+
+  return { icon: <Bell size={16} className="text-muted-foreground" />, badge: 'bg-muted text-muted-foreground' };
 };
 
 const NotificationsBell: React.FC = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const latestToastIdRef = useRef<string | null>(null);
 
-  const { data: notifications = [], isLoading } = useQuery<Notification[]>({
+  const { data: notifications = [], isLoading } = useQuery<NotificationItem[]>({
     queryKey: ['notifications', user?.id],
     enabled: !!user,
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data, error } = await (supabase as any)
         .from('notifications')
-        .select('*')
+        .select('id, title, message, type, is_read, created_at, reference_id, action_url')
         .eq('user_id', user!.id)
         .order('created_at', { ascending: false })
-        .limit(30);
+        .limit(40);
       if (error) throw error;
-      return (data ?? []) as Notification[];
+      return (data ?? []) as NotificationItem[];
     },
   });
 
-  const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const unreadCount = useMemo(() => notifications.filter((n) => !n.is_read).length, [notifications]);
 
-  // Mark single notification as read
   const markReadMutation = useMutation({
     mutationFn: async (id: string) => {
-      await supabase
+      const { error } = await (supabase as any)
         .from('notifications')
         .update({ is_read: true })
         .eq('id', id);
+      if (error) throw error;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] }),
   });
 
-  // Mark all as read
   const markAllReadMutation = useMutation({
     mutationFn: async () => {
-      await supabase
+      const { error } = await (supabase as any)
         .from('notifications')
         .update({ is_read: true })
         .eq('user_id', user!.id)
         .eq('is_read', false);
+      if (error) throw error;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] }),
   });
 
-  // Realtime subscription
+  const openNotification = (notification: NotificationItem) => {
+    if (!notification.is_read) {
+      markReadMutation.mutate(notification.id);
+    }
+
+    if (notification.action_url) {
+      navigate(notification.action_url);
+    }
+  };
+
   useEffect(() => {
     if (!user) return;
 
@@ -90,8 +112,24 @@ const NotificationsBell: React.FC = () => {
           table: 'notifications',
           filter: `user_id=eq.${user.id}`,
         },
-        () => {
+        (payload) => {
           queryClient.invalidateQueries({ queryKey: ['notifications', user.id] });
+
+          if (payload.eventType !== 'INSERT') return;
+
+          const incoming = payload.new as NotificationItem;
+          if (!incoming?.id || latestToastIdRef.current === incoming.id) return;
+
+          latestToastIdRef.current = incoming.id;
+          toast(incoming.title, {
+            description: incoming.message,
+            action: incoming.action_url
+              ? {
+                  label: 'Open',
+                  onClick: () => openNotification(incoming),
+                }
+              : undefined,
+          });
         }
       )
       .subscribe();
@@ -101,13 +139,13 @@ const NotificationsBell: React.FC = () => {
         supabase.removeChannel(channelRef.current);
       }
     };
-  }, [user, queryClient]);
+  }, [navigate, queryClient, user]);
 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
-          className="relative p-2 rounded-lg text-foreground/70 hover:text-foreground hover:bg-muted transition-colors"
+          className="relative p-2 rounded-xl text-foreground/70 hover:text-foreground hover:bg-muted transition-colors"
           aria-label="Notifications"
         >
           <Bell size={20} />
@@ -121,14 +159,13 @@ const NotificationsBell: React.FC = () => {
 
       <DropdownMenuContent
         align="end"
-        sideOffset={8}
-        className="w-80 p-0 overflow-hidden"
+        sideOffset={10}
+        className="w-[min(92vw,22rem)] sm:w-80 p-0 overflow-hidden rounded-2xl"
       >
-        {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-muted/30">
           <div className="flex items-center gap-2">
             <Bell size={15} className="text-primary" />
-            <span className="font-semibold text-sm text-foreground">Notifications</span>
+            <span className="font-semibold text-sm text-foreground">Notification Center</span>
             {unreadCount > 0 && (
               <span className="bg-destructive text-destructive-foreground text-[10px] font-bold px-1.5 py-0.5 rounded-full">
                 {unreadCount}
@@ -147,8 +184,7 @@ const NotificationsBell: React.FC = () => {
           )}
         </div>
 
-        {/* Body */}
-        <div className="max-h-80 overflow-y-auto">
+        <div className="max-h-[70vh] overflow-y-auto">
           {isLoading ? (
             <div className="flex items-center justify-center py-8">
               <Loader2 size={20} className="animate-spin text-muted-foreground" />
@@ -157,46 +193,49 @@ const NotificationsBell: React.FC = () => {
             <div className="flex flex-col items-center justify-center py-10 text-center px-4">
               <Bell size={28} className="text-muted-foreground/40 mb-2" />
               <p className="text-sm font-medium text-muted-foreground">No notifications yet</p>
-              <p className="text-xs text-muted-foreground/60 mt-0.5">We'll notify you when something happens</p>
+              <p className="text-xs text-muted-foreground/60 mt-0.5">New polls, complaints, and updates will appear here</p>
             </div>
           ) : (
-            notifications.map((n) => (
-              <div
-                key={n.id}
-                onClick={() => !n.is_read && markReadMutation.mutate(n.id)}
-                className={cn(
-                  'flex items-start gap-3 px-4 py-3 border-b border-border last:border-0 cursor-pointer transition-colors',
-                  n.is_read
-                    ? 'bg-background hover:bg-muted/30'
-                    : 'bg-primary/5 hover:bg-primary/10'
-                )}
-              >
-                <span className="text-lg flex-shrink-0 mt-0.5">
-                  {typeEmoji[n.type] ?? '🔔'}
-                </span>
-                <div className="flex-1 min-w-0">
-                  <p className={cn(
-                    'text-sm leading-snug truncate',
-                    n.is_read ? 'text-foreground font-normal' : 'text-foreground font-semibold'
-                  )}>
-                    {n.title}
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2 leading-relaxed">
-                    {n.message}
-                  </p>
-                  <p className="text-[10px] text-muted-foreground/60 mt-1">
-                    {formatDistanceToNow(new Date(n.created_at), { addSuffix: true })}
-                  </p>
-                </div>
-                {!n.is_read && (
-                  <div className="w-2 h-2 rounded-full bg-primary flex-shrink-0 mt-2" />
-                )}
-              </div>
-            ))
+            notifications.map((notification) => {
+              const presentation = notificationPresentation(notification);
+
+              return (
+                <button
+                  key={notification.id}
+                  onClick={() => openNotification(notification)}
+                  className={cn(
+                    'w-full text-left flex items-start gap-3 px-4 py-3 border-b border-border last:border-0 transition-colors',
+                    notification.is_read
+                      ? 'bg-background hover:bg-muted/30'
+                      : 'bg-primary/5 hover:bg-primary/10'
+                  )}
+                >
+                  <span className={cn('mt-0.5 shrink-0 rounded-full p-2', presentation.badge)}>
+                    {presentation.icon}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <p className={cn(
+                      'text-sm leading-snug truncate',
+                      notification.is_read ? 'text-foreground font-normal' : 'text-foreground font-semibold'
+                    )}>
+                      {notification.title}
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-0.5 line-clamp-2 leading-relaxed">
+                      {notification.message}
+                    </p>
+                    <p className="text-[10px] text-muted-foreground/60 mt-1">
+                      {formatDistanceToNow(new Date(notification.created_at), { addSuffix: true })}
+                    </p>
+                  </div>
+                  {!notification.is_read && (
+                    <div className="w-2 h-2 rounded-full bg-primary flex-shrink-0 mt-2" />
+                  )}
+                </button>
+              );
+            })
           )}
         </div>
 
-        {/* Footer */}
         {notifications.length > 0 && (
           <div className="px-4 py-2.5 border-t border-border bg-muted/20 text-center">
             <button
@@ -204,7 +243,7 @@ const NotificationsBell: React.FC = () => {
               className="text-xs text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1 mx-auto"
             >
               <Check size={11} />
-              {unreadCount === 0 ? 'All caught up!' : `${unreadCount} unread`}
+              {unreadCount === 0 ? 'All caught up' : `${unreadCount} unread`}
             </button>
           </div>
         )}

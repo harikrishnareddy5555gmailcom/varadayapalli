@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
+import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
 
 // Fix Leaflet icons in Vite
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -115,20 +116,20 @@ const SettingsPage: React.FC = () => {
     villageLng ?? DEFAULT_LNG,
   ];
 
-  const handleGeolocate = () => {
-    if (!navigator.geolocation) { toast.error('Geolocation not supported'); return; }
-    navigator.geolocation.getCurrentPosition(
-      pos => {
-        const la = parseFloat(pos.coords.latitude.toFixed(6));
-        const lo = parseFloat(pos.coords.longitude.toFixed(6));
-        setVillageLat(la);
-        setVillageLng(lo);
-        setLatInput(la.toString());
-        setLngInput(lo.toString());
-        setMapKey(k => k + 1);
-      },
-      () => toast.error('Could not get your location'),
-    );
+  const handleGeolocate = async () => {
+    try {
+      const location = await getCurrentLocation();
+      const la = parseFloat(location.latitude.toFixed(6));
+      const lo = parseFloat(location.longitude.toFixed(6));
+      setVillageLat(la);
+      setVillageLng(lo);
+      setLatInput(la.toString());
+      setLngInput(lo.toString());
+      setMapKey(k => k + 1);
+      toast.success('Location detected');
+    } catch (error) {
+      toast.error(getLocationErrorMessage(error));
+    }
   };
 
   const handleManualInput = () => {

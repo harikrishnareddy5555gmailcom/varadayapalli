@@ -23,9 +23,12 @@ import {
 import { toast } from 'sonner';
 import { formatDistanceToNow } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
 import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
+import { useSearchParams } from 'react-router-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { broadcastVillageNotification, buildNotificationPath } from '@/lib/notifications';
 
 
 // Fix Leaflet icons
@@ -83,6 +86,7 @@ const ComplaintsPage: React.FC = () => {
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [deleteComplaintId, setDeleteComplaintId] = useState<string | null>(null);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const mapCenterLat = currentVillage?.latitude ? Number(currentVillage.latitude) : DEFAULT_LAT;
   const mapCenterLng = currentVillage?.longitude ? Number(currentVillage.longitude) : DEFAULT_LNG;
@@ -112,7 +116,7 @@ const ComplaintsPage: React.FC = () => {
   const createMutation = useMutation({
     mutationFn: async () => {
       if (!title.trim() || !description.trim()) throw new Error('Fill all required fields');
-      const { error } = await (supabase as any).from('complaints').insert({
+      const { data, error } = await (supabase as any).from('complaints').insert({
         village_id: currentVillage!.id,
         reporter_id: user!.id,
         title,
@@ -122,8 +126,18 @@ const ComplaintsPage: React.FC = () => {
         latitude: pinLat,
         longitude: pinLng,
         status: 'reported',
-      });
+      }).select('id, title').single();
       if (error) throw error;
+
+      await broadcastVillageNotification({
+        villageId: currentVillage!.id,
+        title: 'New complaint reported',
+        message: `${profile?.full_name ?? 'A villager'} reported "${data.title}".`,
+        type: 'complaint_update',
+        actionUrl: buildNotificationPath('/complaints', 'complaint', data.id),
+        referenceId: data.id,
+        excludeUserId: null,
+      });
     },
     onSuccess: () => {
       resetForm();
@@ -146,6 +160,7 @@ const ComplaintsPage: React.FC = () => {
         title: 'Complaint Status Updated',
         message: `Your complaint "${complaintTitle}" is now marked as ${statusLabel}.`,
         reference_id: id,
+        action_url: buildNotificationPath('/complaints', 'complaint', id),
       });
     },
     onSuccess: () => {
@@ -167,18 +182,35 @@ const ComplaintsPage: React.FC = () => {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const handleUseMyLocation = () => {
-    if (!navigator.geolocation) return toast.error('Geolocation not supported');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setPinLat(pos.coords.latitude);
-        setPinLng(pos.coords.longitude);
+  const handleUseMyLocation = async () => {
+    try {
+      const location = await getCurrentLocation();
+      setPinLat(location.latitude);
+      setPinLng(location.longitude);
         setShowMapPicker(true);
         toast.success('Location detected!');
-      },
-      () => toast.error('Could not get your location')
-    );
+    } catch (error) {
+      toast.error(getLocationErrorMessage(error));
+    }
   };
+
+  useEffect(() => {
+    const targetComplaintId = searchParams.get('complaint');
+    if (!targetComplaintId || !complaints.some((complaint: any) => complaint.id === targetComplaintId)) return;
+
+    setExpanded(targetComplaintId);
+
+    window.requestAnimationFrame(() => {
+      document.getElementById(`complaint-${targetComplaintId}`)?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'center',
+      });
+    });
+
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.delete('complaint');
+    setSearchParams(nextParams, { replace: true });
+  }, [complaints, searchParams, setSearchParams]);
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-6">
@@ -343,7 +375,10 @@ const ComplaintsPage: React.FC = () => {
             const isExpanded = expanded === c.id;
             const hasPin = !!(c.latitude && c.longitude);
             return (
-              <div key={c.id} className="vcp-card p-4">
+              <div key={c.id} id={`complaint-${c.id}`} className={cn(
+                "vcp-card p-4 scroll-mt-24 transition-shadow",
+                searchParams.get('complaint') === c.id && "ring-2 ring-primary/40 shadow-lg"
+              )}>
                 <div className="flex items-start gap-3">
                   <div className="w-9 h-9 bg-warning/10 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5">
                     <AlertTriangle size={16} className="text-warning" />

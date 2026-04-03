@@ -517,6 +517,44 @@ import type { Database } from '@/integrations/supabase/types';
 
 type Profile = Database['public']['Tables']['profiles']['Row'];
 type AppRole = 'super_admin' | 'admin' | 'moderator' | 'user';
+type AuthSnapshot = {
+  session: Session | null;
+  user: User | null;
+  profile: Profile | null;
+  role: AppRole | null;
+  savedAt: string;
+};
+
+const AUTH_SNAPSHOT_STORAGE_KEY = 'vc-auth-snapshot:v1';
+
+function isOffline() {
+  return typeof navigator !== 'undefined' && !navigator.onLine;
+}
+
+function readAuthSnapshot(): AuthSnapshot | null {
+  if (typeof window === 'undefined') return null;
+
+  try {
+    const raw = window.localStorage.getItem(AUTH_SNAPSHOT_STORAGE_KEY);
+    if (!raw) return null;
+
+    return JSON.parse(raw) as AuthSnapshot;
+  } catch {
+    window.localStorage.removeItem(AUTH_SNAPSHOT_STORAGE_KEY);
+    return null;
+  }
+}
+
+function writeAuthSnapshot(snapshot: AuthSnapshot | null) {
+  if (typeof window === 'undefined') return;
+
+  if (!snapshot?.user) {
+    window.localStorage.removeItem(AUTH_SNAPSHOT_STORAGE_KEY);
+    return;
+  }
+
+  window.localStorage.setItem(AUTH_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
+}
 
 // ================= TYPES =================
 interface SignUpData {
@@ -554,13 +592,31 @@ const AuthContext = createContext<AuthContextType>({
 
 // ================= PROVIDER =================
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
-  const [profile, setProfile] = useState<Profile | null>(null);
-  const [role, setRole] = useState<AppRole | null>(null);
-  const [loading, setLoading] = useState(true);
+  const cachedSnapshotRef = useRef<AuthSnapshot | null>(readAuthSnapshot());
+  const initialSnapshot = cachedSnapshotRef.current;
+
+  const [user, setUser] = useState<User | null>(initialSnapshot?.user ?? null);
+  const [session, setSession] = useState<Session | null>(initialSnapshot?.session ?? null);
+  const [profile, setProfile] = useState<Profile | null>(initialSnapshot?.profile ?? null);
+  const [role, setRole] = useState<AppRole | null>(initialSnapshot?.role ?? null);
+  const [loading, setLoading] = useState<boolean>(() => !(initialSnapshot?.user && isOffline()));
 
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    const nextSnapshot: AuthSnapshot | null = user
+      ? {
+          session,
+          user,
+          profile,
+          role,
+          savedAt: new Date().toISOString(),
+        }
+      : null;
+
+    cachedSnapshotRef.current = nextSnapshot;
+    writeAuthSnapshot(nextSnapshot);
+  }, [profile, role, session, user]);
 
   // ================= FETCH PROFILE =================
   const fetchProfile = async (userId: string) => {
@@ -594,6 +650,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setRole(topRole);
     } catch {
       if (!mountedRef.current) return;
+
+      const cachedSnapshot = cachedSnapshotRef.current;
+      if (cachedSnapshot?.user?.id === userId && (isOffline() || cachedSnapshot.profile || cachedSnapshot.role)) {
+        setProfile(cachedSnapshot.profile ?? null);
+        setRole(cachedSnapshot.role ?? null);
+        return;
+      }
+
       setProfile(null);
       setRole(null);
     }
@@ -606,6 +670,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // ================= AUTH INIT =================
   useEffect(() => {
     mountedRef.current = true;
+    const cachedSnapshot = cachedSnapshotRef.current;
 
     const timeout = setTimeout(() => {
       if (mountedRef.current) setLoading(false);
@@ -614,43 +679,90 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     supabase.auth.getSession().then(({ data: { session } }) => {
       if (!mountedRef.current) return;
 
-      setSession(session);
-      setUser(session?.user ?? null);
-
       if (session?.user) {
+        setSession(session);
+        setUser(session.user);
+
         fetchProfile(session.user.id).finally(() => {
           clearTimeout(timeout);
           if (mountedRef.current) setLoading(false);
         });
+      } else if (cachedSnapshot?.user && isOffline()) {
+        setSession(cachedSnapshot.session ?? null);
+        setUser(cachedSnapshot.user ?? null);
+        setProfile(cachedSnapshot.profile ?? null);
+        setRole(cachedSnapshot.role ?? null);
+        clearTimeout(timeout);
+        setLoading(false);
       } else {
+        setSession(null);
+        setUser(null);
+        setProfile(null);
+        setRole(null);
         clearTimeout(timeout);
         setLoading(false);
       }
+    }).catch(() => {
+      if (!mountedRef.current) return;
+
+      if (cachedSnapshot?.user && isOffline()) {
+        setSession(cachedSnapshot.session ?? null);
+        setUser(cachedSnapshot.user ?? null);
+        setProfile(cachedSnapshot.profile ?? null);
+        setRole(cachedSnapshot.role ?? null);
+      } else {
+        setSession(null);
+        setUser(null);
+        setProfile(null);
+        setRole(null);
+      }
+
+      clearTimeout(timeout);
+      setLoading(false);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
       (event, session) => {
         if (!mountedRef.current) return;
 
-        if (event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') return;
+        if (event === 'INITIAL_SESSION') return;
+
+        if (event === 'TOKEN_REFRESHED') {
+          setSession(session);
+          setUser(session?.user ?? null);
+          return;
+        }
 
         setSession(session);
         setUser(session?.user ?? null);
 
         if (event === 'SIGNED_OUT') {
+          if (isOffline() && cachedSnapshotRef.current?.user) {
+            setSession(cachedSnapshotRef.current.session ?? null);
+            setUser(cachedSnapshotRef.current.user ?? null);
+            setProfile(cachedSnapshotRef.current.profile ?? null);
+            setRole(cachedSnapshotRef.current.role ?? null);
+            setLoading(false);
+            return;
+          }
+
           setProfile(null);
           setRole(null);
           setLoading(false);
           return;
         }
 
-        if (event === 'SIGNED_IN' && session?.user) {
+        if (session?.user) {
           setTimeout(() => {
             fetchProfile(session.user.id);
           }, 1200);
-
           setLoading(false);
+          return;
         }
+
+        setProfile(null);
+        setRole(null);
+        setLoading(false);
       }
     );
 
@@ -694,6 +806,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           user_id: user.id,
           full_name: fullName,
           mobile_number: mobileNumber,
+          email: email && email.trim() ? email.trim().toLowerCase() : null, // ✅ save real email
           gender: gender ?? null,
           village_id: villageId,
           status: 'pending',
@@ -762,11 +875,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // ================= SIGN OUT =================
   const signOut = async () => {
-    await supabase.auth.signOut();
-    setUser(null);
-    setSession(null);
-    setProfile(null);
-    setRole(null);
+    try {
+      await supabase.auth.signOut();
+    } finally {
+      cachedSnapshotRef.current = null;
+      writeAuthSnapshot(null);
+      setUser(null);
+      setSession(null);
+      setProfile(null);
+      setRole(null);
+    }
   };
 
   return (

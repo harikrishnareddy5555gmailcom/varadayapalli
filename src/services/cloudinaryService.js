@@ -1,153 +1,157 @@
 /**
- * Upload file to Cloudinary
- * Used for images and small videos
+ * cloudinaryService.js
+ *
+ * 4-account Cloudinary uploader with:
+ * - Round-robin distribution (each post goes to next account in turn)
+ * - Automatic fallover (if an account is full/fails, skips to next)
+ * - Easy to add more accounts — just add to ACCOUNTS array + .env
  */
-export function uploadToCloudinary(file, onProgress, signal) {
 
+// ── All 4 accounts — matches your .env exactly ────────────────────────────────
+const ACCOUNTS = [
+  {
+    cloudName: import.meta.env.VITE_CLOUDINARY_NAME,
+    preset:    import.meta.env.VITE_CLOUDINARY_PRESET,
+    label:     "Cloudinary-0",
+  },
+  {
+    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_1,
+    preset:    import.meta.env.VITE_CLOUDINARY_PRESET_1,
+    label:     "Cloudinary-1",
+  },
+  {
+    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_2,
+    preset:    import.meta.env.VITE_CLOUDINARY_PRESET_2,
+    label:     "Cloudinary-2",
+  },
+  {
+    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_3,
+    preset:    import.meta.env.VITE_CLOUDINARY_PRESET_3,
+    label:     "Cloudinary-3",
+  },
+  // ── Add account 4 here when needed ──────────────────────────────────────────
+  // {
+  //   cloudName: import.meta.env.VITE_CLOUDINARY_NAME_4,
+  //   preset:    import.meta.env.VITE_CLOUDINARY_PRESET_4,
+  //   label:     "Cloudinary-4",
+  // },
+];
+
+// ── Round-robin counter ───────────────────────────────────────────────────────
+// Persists in memory for the browser session.
+// Each upload advances this so posts spread evenly across accounts.
+let _roundRobinIndex = 0;
+
+function getNextAccountIndex(validCount) {
+  const idx = _roundRobinIndex % validCount;
+  _roundRobinIndex++;
+  return idx;
+}
+
+// ── Upload to one specific Cloudinary account ─────────────────────────────────
+function uploadToOneAccount(file, account, onProgress, signal) {
   return new Promise((resolve, reject) => {
-
-    const xhr = new XMLHttpRequest();
-
-    const cloudName = import.meta.env.VITE_CLOUDINARY_NAME;
-    const preset = import.meta.env.VITE_CLOUDINARY_PRESET;
-
-    const url = `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`;
-
-    const formData = new FormData();
-    formData.append("file", file);
-    formData.append("upload_preset", preset);
+    const xhr  = new XMLHttpRequest();
+    const url  = `https://api.cloudinary.com/v1_1/${account.cloudName}/auto/upload`;
+    const form = new FormData();
+    form.append("file", file);
+    form.append("upload_preset", account.preset);
 
     xhr.open("POST", url);
 
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && onProgress) {
-        const percent = Math.round((event.loaded / event.total) * 100);
-        onProgress(percent);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable && onProgress) {
+        onProgress(Math.round((e.loaded / e.total) * 100));
       }
     };
 
     xhr.onload = () => {
-      const res = JSON.parse(xhr.responseText);
-      resolve(res.secure_url);
+      try {
+        const res = JSON.parse(xhr.responseText);
+        if (res.error) {
+          // Cloudinary returned an error in JSON (e.g. storage limit exceeded)
+          reject(new Error(`${account.label}: ${res.error.message}`));
+        } else {
+          console.log(`✅ Uploaded to ${account.label}`);
+          resolve(res.secure_url);
+        }
+      } catch {
+        reject(new Error(`${account.label}: invalid response`));
+      }
     };
 
-    xhr.onerror = () => reject("Upload failed");
+    xhr.onerror = () => reject(new Error(`${account.label}: network error`));
 
-    // 🔥 abort support
     if (signal) {
       signal.addEventListener("abort", () => {
         xhr.abort();
-        reject("Cancelled by user");
+        reject(new Error("Cancelled by user"));
       });
     }
 
-    xhr.send(formData);
-
+    xhr.send(form);
   });
 }
 
-// export async function uploadToCloudinary(file, onProgress) {
+/**
+ * Upload a file to Cloudinary.
+ *
+ * Round-robin distribution:
+ *   Post 1 → Cloudinary-0
+ *   Post 2 → Cloudinary-1
+ *   Post 3 → Cloudinary-2
+ *   Post 4 → Cloudinary-3
+ *   Post 5 → Cloudinary-0  (wraps around)
+ *
+ * If the selected account fails (full / error), automatically tries
+ * the remaining accounts in order until one succeeds.
+ *
+ * @param {File} file
+ * @param {function} onProgress  - callback(percent 0-100)
+ * @param {AbortSignal} signal   - for cancellation
+ * @returns {Promise<string>}    - public URL
+ */
+export async function uploadToCloudinary(file, onProgress, signal) {
+  // Only use accounts that have env vars set
+  const validAccounts = ACCOUNTS.filter((a) => a.cloudName && a.preset);
 
-//   return new Promise((resolve, reject) => {
+  if (validAccounts.length === 0) {
+    throw new Error(
+      "No Cloudinary accounts configured. Check VITE_CLOUDINARY_NAME and VITE_CLOUDINARY_PRESET in .env",
+    );
+  }
 
-//     const cloudName = import.meta.env.VITE_CLOUDINARY_NAME
-//     const preset = import.meta.env.VITE_CLOUDINARY_PRESET
+  // Pick starting account via round-robin
+  const startIdx = getNextAccountIndex(validAccounts.length);
 
-//     const url = `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`
+  // Build attempt order starting from round-robin index, wrapping around
+  // e.g. startIdx=2, 4 accounts → tries [2, 3, 0, 1]
+  const order = Array.from(
+    { length: validAccounts.length },
+    (_, i) => (startIdx + i) % validAccounts.length,
+  );
 
-//     const formData = new FormData()
-//     formData.append("file", file)
-//     formData.append("upload_preset", preset)
+  let lastError = new Error("Unknown error");
 
-//     const xhr = new XMLHttpRequest()
+  for (const idx of order) {
+    const account = validAccounts[idx];
 
-//     xhr.open("POST", url)
+    if (signal?.aborted) throw new Error("Cancelled by user");
 
-//     xhr.upload.onprogress = (event) => {
-//       if (event.lengthComputable && onProgress) {
-//         const percent = Math.round((event.loaded / event.total) * 100)
-//         onProgress(percent)
-//       }
-//     }
+    try {
+      console.log(`📤 Uploading to ${account.label} (round-robin slot: ${startIdx})`);
+      const url = await uploadToOneAccount(file, account, onProgress, signal);
+      return url;
+    } catch (err) {
+      if (err.message === "Cancelled by user") throw err;
+      console.warn(`⚠️ ${account.label} failed: ${err.message} → trying next account...`);
+      lastError = err;
+      // Reset progress bar for retry
+      if (onProgress) onProgress(0);
+    }
+  }
 
-//     xhr.onload = () => {
-//       const response = JSON.parse(xhr.responseText)
-//       resolve(response.secure_url)
-//     }
-
-//     xhr.onerror = () => reject("Upload failed")
-
-//     xhr.send(formData)
-
-//   })
-// }
-
-
-
-
-
-
-// export async function uploadToCloudinary(file, onProgress) {
-
-//   return new Promise((resolve, reject) => {
-
-//     const cloudName = import.meta.env.VITE_CLOUDINARY_NAME
-//     const preset = import.meta.env.VITE_CLOUDINARY_PRESET
-
-//     const url = `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`
-
-//     const formData = new FormData()
-//     formData.append("file", file)
-//     formData.append("upload_preset", preset)
-
-//     const xhr = new XMLHttpRequest()
-
-//     xhr.open("POST", url)
-
-//     xhr.upload.onprogress = (event) => {
-//       if (event.lengthComputable && onProgress) {
-//         const percent = Math.round((event.loaded / event.total) * 100)
-//         onProgress(percent)
-//       }
-//     }
-
-//     xhr.onload = () => {
-//       const response = JSON.parse(xhr.responseText)
-//       resolve(response.secure_url)
-//     }
-
-//     xhr.onerror = () => reject("Upload failed")
-
-//     xhr.send(formData)
-
-//   })
-// }
-
-// export async function uploadToCloudinary(file) {
-
-//   const cloudName = import.meta.env.VITE_CLOUDINARY_NAME;
-//   const uploadPreset = import.meta.env.VITE_CLOUDINARY_PRESET;
-
-//   if (!cloudName || !uploadPreset) {
-//     throw new Error("Cloudinary environment variables missing");
-//   }
-
-//   const url = `https://api.cloudinary.com/v1_1/${cloudName}/auto/upload`;
-
-//   const formData = new FormData();
-//   formData.append("file", file);
-//   formData.append("upload_preset", uploadPreset);
-
-//   const response = await fetch(url, {
-//     method: "POST",
-//     body: formData,
-//   });
-
-//   if (!response.ok) {
-//     throw new Error("Cloudinary upload failed");
-//   }
-
-//   const data = await response.json();
-
-//   return data.secure_url;
-// }
+  throw new Error(
+    `All ${validAccounts.length} Cloudinary accounts failed. Last error: ${lastError.message}`,
+  );
+}

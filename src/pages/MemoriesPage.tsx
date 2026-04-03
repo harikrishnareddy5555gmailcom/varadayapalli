@@ -1457,6 +1457,16 @@ function toEdgeFunctionErrorMessage(error: Error) {
   return message;
 }
 
+function scrollMemoriesViewportToTop(behavior: ScrollBehavior = "smooth") {
+  const scrollContainer = document.getElementById("app-scroll-container");
+  if (scrollContainer) {
+    scrollContainer.scrollTo({ top: 0, behavior });
+    return;
+  }
+
+  window.scrollTo({ top: 0, behavior });
+}
+
 // async function triggerDownload(url: string, hint?: string) {
 //   const fname = (raw: string) => {
 //     const ext = raw.split("?")[0].split(".").pop()?.toLowerCase() ?? "file";
@@ -2690,10 +2700,12 @@ function DeletedMemoryCard({
   memory,
   onRestore,
   onPermanentDelete,
+  onOpenLightbox,
 }: {
   memory: Memory;
   onRestore: (id: string) => void;
   onPermanentDelete: (id: string) => void;
+  onOpenLightbox: (items: LightboxItem[], index: number) => void;
 }) {
   const mediaItems: LightboxItem[] = (memory.image_urls ?? []).map((url) => ({ url, type: isVideo(url) ? "video" : "image" }));
   const firstMedia = mediaItems[0];
@@ -2712,6 +2724,15 @@ function DeletedMemoryCard({
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {mediaItems.length > 0 && (
+            <button
+              onClick={() => onOpenLightbox(mediaItems, 0)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-600 transition-colors hover:bg-red-50 dark:border-red-900/50 dark:bg-gray-900 dark:text-red-300 dark:hover:bg-red-950/30"
+            >
+              <Maximize2 size={12} />
+              View
+            </button>
+          )}
           <button
             onClick={() => onRestore(memory.id)}
             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-emerald-600"
@@ -2755,28 +2776,45 @@ function DeletedMemoryCard({
         )}
 
         {firstMedia && (
-          <div className="overflow-hidden rounded-xl bg-gray-100 dark:bg-gray-900">
+          <button
+            type="button"
+            onClick={() => onOpenLightbox(mediaItems, 0)}
+            className="block w-full overflow-hidden rounded-xl bg-gray-100 text-left transition-transform hover:scale-[1.01] dark:bg-gray-900"
+          >
             {firstMedia.type === "video" ? (
               <video src={firstMedia.url} className="h-52 w-full object-cover" muted preload="metadata" playsInline />
             ) : (
               <img src={firstMedia.url} alt="" className="h-52 w-full object-cover" loading="lazy" />
             )}
-          </div>
+          </button>
         )}
 
-        {mediaItems.length > 1 && (
-          <p className="text-xs text-gray-400 dark:text-gray-500">Contains {mediaItems.length} files</p>
-        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400 dark:text-gray-500">
+          {mediaItems.length > 1 ? (
+            <p>Contains {mediaItems.length} files</p>
+          ) : (
+            <span>{mediaItems.length === 1 ? "1 file attached" : "No media attached"}</span>
+          )}
+          {mediaItems.length > 0 && (
+            <button
+              onClick={() => onOpenLightbox(mediaItems, 0)}
+              className="inline-flex items-center gap-1 font-semibold text-orange-500 transition-colors hover:text-orange-600"
+            >
+              <Maximize2 size={12} />
+              View media
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
 }
 
-function CreatePostPanel({ profile, user, compressEnabled, setCompressEnabled, uploadJobs, setUploadJobs, isOnline, onSubmit, isSubmitting, fileInputRef }: {
+function CreatePostPanel({ profile, user, compressEnabled, setCompressEnabled, uploadJobs, setUploadJobs, isOnline, onSubmit, isSubmitting, fileInputRef, openComposerSignal }: {
   profile: any; user: any; compressEnabled: boolean; setCompressEnabled: (v: boolean) => void;
   uploadJobs: UploadJob[]; setUploadJobs: React.Dispatch<React.SetStateAction<UploadJob[]>>;
-  isOnline: boolean; onSubmit: (caption: string, locationTag: string) => void;
-  isSubmitting: boolean; fileInputRef: React.RefObject<HTMLInputElement>;
+  isOnline: boolean; onSubmit: (caption: string, locationTag: string) => Promise<boolean>;
+  isSubmitting: boolean; fileInputRef: React.RefObject<HTMLInputElement>; openComposerSignal: number;
 }) {
   const [caption, setCaption] = useState("");
   const [locationTag, setLocationTag] = useState("");
@@ -2786,6 +2824,22 @@ function CreatePostPanel({ profile, user, compressEnabled, setCompressEnabled, u
   const captionRef = useRef<HTMLTextAreaElement>(null);
 
   const doneCount = uploadJobs.filter((j) => j.status === "done").length;
+
+  const focusCaptionComposer = useCallback(() => {
+    window.setTimeout(() => {
+      const el = captionRef.current;
+      if (!el) return;
+      el.focus();
+      const cursor = el.value.length;
+      el.setSelectionRange(cursor, cursor);
+    }, 180);
+  }, []);
+
+  useEffect(() => {
+    if (openComposerSignal === 0) return;
+    setIsExpanded(true);
+    focusCaptionComposer();
+  }, [focusCaptionComposer, openComposerSignal]);
 
   const insertCaptionEmoji = (emoji: string) => {
     const el = captionRef.current;
@@ -2800,18 +2854,24 @@ function CreatePostPanel({ profile, user, compressEnabled, setCompressEnabled, u
   };
 
   const handleShare = async () => {
-    await onSubmit(caption, locationTag);
-    // Clear caption on success will be handled by parent
+    const wasShared = await onSubmit(caption, locationTag);
+    if (!wasShared) return;
+
     setCaption("");
     setLocationTag("");
     setShowLocation(false);
+    setShowEmojiCaption(false);
+    focusCaptionComposer();
   };
 
   if (!isExpanded) {
     // Collapsed: show a "Create Memory" button + mini upload count badge
     return (
       <button
-        onClick={() => setIsExpanded(true)}
+        onClick={() => {
+          setIsExpanded(true);
+          focusCaptionComposer();
+        }}
         className="w-full flex items-center gap-3 bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-orange-100 dark:border-gray-700 px-4 py-3 hover:shadow-md transition-all group"
       >
         <Avatar className="w-9 h-9 ring-2 ring-orange-100 dark:ring-orange-900/40 flex-shrink-0">
@@ -2964,10 +3024,16 @@ export default function MemoriesPage() {
   const [showFilters, setShowFilters] = useState(false);
   const [superAdminView, setSuperAdminView] = useState<"feed" | "deleted">("feed");
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirmState | null>(null);
+  const [openComposerSignal, setOpenComposerSignal] = useState(0);
 
   const isAdmin = role === "admin" || role === "super_admin" || role === "moderator";
   const isSuperAdmin = role === "super_admin";
   const canDeleteAsAdmin = role === "admin" || role === "super_admin";
+
+  const openCreateComposer = useCallback(() => {
+    scrollMemoriesViewportToTop();
+    setOpenComposerSignal((value) => value + 1);
+  }, []);
 
   // ── Online/offline — pause uploads but don't cancel ───────────────────────
   useEffect(() => {
@@ -3295,7 +3361,6 @@ export default function MemoriesPage() {
     if (isCancelled()) throw new Error("Cancelled by user");
     
     updateJob(job.id, { status: "done", publicUrl, progress: 100 });
-    console.log("MEDIA URL", publicUrl);
     return publicUrl;
   }, [updateJob, uploadFile]);
 
@@ -3356,7 +3421,7 @@ export default function MemoriesPage() {
   // ── Submit — waits for all active/queued uploads then creates the memory ─────
   // The continuous queue processor handles actual uploads.
   // handleSubmit just waits for them all to finish, then writes the DB row.
-  const handleSubmit = useCallback(async (caption: string, locationTag: string) => {
+  const handleSubmit = useCallback(async (caption: string, locationTag: string): Promise<boolean> => {
 
     const currentJobs = uploadJobsRef.current;
     const hasJobs = currentJobs.length > 0;
@@ -3364,12 +3429,12 @@ export default function MemoriesPage() {
 
     if (!hasJobs && !caption.trim()) {
     toast.error("Add a caption or some media");
-    return;
+    return false;
     }
 
     if (!isOnlineRef.current) {
     toast.error("No internet connection");
-    return;
+    return false;
     }
 
     setIsSubmitting(true);
@@ -3473,7 +3538,7 @@ export default function MemoriesPage() {
     });
 
     toast.success("Memory shared!");
-    return;
+    return true;
     /*
 
 
@@ -3569,6 +3634,7 @@ export default function MemoriesPage() {
     }
 
     toast.error(e?.message ?? "Failed to share memory");
+    return false;
 
 
     } finally {
@@ -3579,7 +3645,7 @@ export default function MemoriesPage() {
 
     }
 
-    }, [user, currentVillage, qc]);
+    }, [currentVillage, profile?.avatar_url, profile?.full_name, qc, user]);
 
 
   // ── Mutations ──────────────────────────────────────────────────────────────
@@ -3717,20 +3783,37 @@ export default function MemoriesPage() {
     },
   });
 
-  const permanentDeleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const { data, error } = await supabase.functions.invoke("memory-delete", {
-        body: { memoryId: id },
-      });
-      if (error) throw error;
-      if (data?.error) throw new Error(data.error);
-    },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
-      toast.success("Memory deleted from Cloudinary and database");
-    },
-    onError: (e: Error) => toast.error(toEdgeFunctionErrorMessage(e), { duration: 8000 }),
-  });
+ const permanentDeleteMutation = useMutation({
+  mutationFn: async (id: string) => {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const token = sessionData?.session?.access_token;
+
+    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+    const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+    const res = await fetch(
+      `${supabaseUrl}/functions/v1/memory-delete`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": anonKey,
+          "Authorization": `Bearer ${token ?? anonKey}`,
+        },
+        body: JSON.stringify({ memoryId: id }),
+      }
+    );
+
+    const data = await res.json();
+    if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
+    if (data?.error) throw new Error(data.error);
+  },
+  onSuccess: () => {
+    qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
+    toast.success("Memory permanently deleted from Cloudinary and database");
+  },
+  onError: (e: Error) => toast.error(toEdgeFunctionErrorMessage(e), { duration: 8000 }),
+});
 
   const requestPostDelete = useCallback((memoryId: string) => {
     setDeleteConfirm({
@@ -3926,6 +4009,7 @@ export default function MemoriesPage() {
           onSubmit={handleSubmit}
           isSubmitting={isSubmitting}
           fileInputRef={fileInputRef}
+          openComposerSignal={openComposerSignal}
         />
         <input ref={fileInputRef} type="file" accept="image/*,video/*" multiple hidden onChange={handleFileSelect} />
 
@@ -4100,6 +4184,9 @@ export default function MemoriesPage() {
                     onPermanentDelete={(id) => {
                       requestPermanentDelete(id);
                     }}
+                    onOpenLightbox={(items, index) => {
+                      setLightbox({ items, index });
+                    }}
                   />
                 ))}
               </div>
@@ -4112,7 +4199,7 @@ export default function MemoriesPage() {
       {!isLoading && filteredMemories.length > 0 && (
         <div className="flex justify-center pt-2 pb-4">
           <button
-            onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+            onClick={openCreateComposer}
             className="flex items-center gap-2 bg-gradient-to-r from-orange-500 to-rose-500 hover:from-orange-600 hover:to-rose-600 text-white text-sm font-bold px-5 py-2.5 rounded-2xl shadow-lg shadow-orange-200/50 active:scale-95 transition-all"
           >
             <PlusCircle size={16} /> ＋ Create New Memory
@@ -4151,7 +4238,7 @@ export default function MemoriesPage() {
 
       {/* Floating scroll-to-top button */}
       <button
-        onClick={() => { window.scrollTo({ top: 0, behavior: "smooth" }); setTimeout(() => { const el = document.querySelector("textarea"); el?.focus(); }, 500); }}
+        onClick={openCreateComposer}
         title="Back to top"
         className="fixed bottom-6 right-4 sm:right-6 z-[140] w-12 h-12 rounded-full bg-gradient-to-br from-orange-500 to-rose-500 hover:from-orange-600 hover:to-rose-600 text-white shadow-xl shadow-orange-300/40 flex items-center justify-center active:scale-90 transition-all"
       >
