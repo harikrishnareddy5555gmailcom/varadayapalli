@@ -483,11 +483,28 @@ const ForgotPasswordPage: React.FC = () => {
     }
     setEmailLoading(true);
     try {
-      const { error } = await supabase.functions.invoke('send-reset-email', {
+      const payload = {
+        email: trimmed,
+        redirectTo: `${window.location.origin}/reset-password`,
+      };
+
+      console.log('[ForgotPassword] Starting reset email flow', {
+        email: trimmed,
+        projectUrl: import.meta.env.VITE_SUPABASE_URL,
+        redirectTo: payload.redirectTo,
+        hasAnonKey: !!import.meta.env.VITE_SUPABASE_ANON_KEY,
+      });
+
+      const { data, error } = await supabase.functions.invoke('send-reset-email', {
         body: {
-          email: trimmed,
-          redirectTo: `${window.location.origin}/reset-password`,
+          email: payload.email,
+          redirectTo: payload.redirectTo,
         },
+      });
+
+      console.log('[ForgotPassword] Function invoke finished', {
+        data,
+        error,
       });
 
       if (error) {

@@ -5,16 +5,32 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 };
 
+console.log('[send-reset-email] Function booted');
+
 Deno.serve(async (req) => {
+  const requestId = crypto.randomUUID();
+  console.log(`[send-reset-email][${requestId}] Incoming request`, {
+    method: req.method,
+    url: req.url,
+    hasAuthorizationHeader: req.headers.has('authorization'),
+    hasApiKeyHeader: req.headers.has('apikey'),
+    contentType: req.headers.get('content-type'),
+  });
+
   if (req.method === 'OPTIONS') {
+    console.log(`[send-reset-email][${requestId}] OPTIONS preflight handled`);
     return new Response('ok', { headers: corsHeaders });
   }
 
   try {
-    const { email, redirectTo } = await req.json();
-    console.log('Received request for email:', email);
+    const body = await req.json();
+    console.log(`[send-reset-email][${requestId}] Parsed request body`, body);
+
+    const { email, redirectTo } = body;
+    console.log(`[send-reset-email][${requestId}] Received request for email:`, email);
 
     if (!email) {
+      console.log(`[send-reset-email][${requestId}] Missing email in request body`);
       return new Response(JSON.stringify({ error: 'Email is required' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -27,7 +43,13 @@ Deno.serve(async (req) => {
     const fromEmail = Deno.env.get('FROM_EMAIL') ?? 'onboarding@resend.dev';
     const siteUrl = Deno.env.get('SITE_URL') ?? 'https://varadayapalli.vercel.app';
 
-    console.log('ENV check - supabaseUrl:', !!supabaseUrl, 'serviceKey:', !!serviceRoleKey, 'resend:', !!resendApiKey);
+    console.log(`[send-reset-email][${requestId}] ENV check`, {
+      hasSupabaseUrl: !!supabaseUrl,
+      hasServiceRoleKey: !!serviceRoleKey,
+      hasResendApiKey: !!resendApiKey,
+      fromEmail,
+      siteUrl,
+    });
 
     const supabase = createClient(supabaseUrl, serviceRoleKey, {
       auth: { autoRefreshToken: false, persistSession: false },
@@ -40,10 +62,13 @@ Deno.serve(async (req) => {
       .eq('email', email.toLowerCase().trim())
       .maybeSingle();
 
-    console.log('Profile lookup result:', profile, 'error:', profileError);
+    console.log(`[send-reset-email][${requestId}] Profile lookup result`, {
+      profile,
+      profileError,
+    });
 
     if (profileError || !profile) {
-      console.log('No profile found for email:', email);
+      console.log(`[send-reset-email][${requestId}] No profile found for email:`, email);
       // Still return success to avoid email enumeration
       return new Response(JSON.stringify({ success: true }), {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -52,7 +77,7 @@ Deno.serve(async (req) => {
 
     // Build the fake auth email used during signup
     const fakeAuthEmail = `${profile.mobile_number}@villageconnect.app`;
-    console.log('Generating reset link for auth email:', fakeAuthEmail);
+    console.log(`[send-reset-email][${requestId}] Generating reset link for auth email:`, fakeAuthEmail);
 
     // Generate password reset link
     const { data: linkData, error: linkError } = await supabase.auth.admin.generateLink({
@@ -63,7 +88,10 @@ Deno.serve(async (req) => {
       },
     });
 
-    console.log('Link generation - error:', linkError, 'link exists:', !!linkData?.properties?.action_link);
+    console.log(`[send-reset-email][${requestId}] Link generation result`, {
+      linkError,
+      hasActionLink: !!linkData?.properties?.action_link,
+    });
 
     if (linkError || !linkData?.properties?.action_link) {
       return new Response(JSON.stringify({ error: 'Failed to generate reset link' }), {
@@ -103,7 +131,11 @@ Deno.serve(async (req) => {
     });
 
     const emailJson = await emailRes.json();
-    console.log('Resend API response:', JSON.stringify(emailJson));
+    console.log(`[send-reset-email][${requestId}] Resend API response`, {
+      ok: emailRes.ok,
+      status: emailRes.status,
+      body: emailJson,
+    });
 
     if (!emailRes.ok) {
       return new Response(JSON.stringify({
@@ -117,12 +149,13 @@ Deno.serve(async (req) => {
       });
     }
 
+    console.log(`[send-reset-email][${requestId}] Reset email sent successfully`);
     return new Response(JSON.stringify({ success: true }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });
 
   } catch (err) {
-    console.error('Unhandled error:', err);
+    console.error(`[send-reset-email][${requestId}] Unhandled error:`, err);
     return new Response(JSON.stringify({ error: String(err) }), {
       status: 500,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
