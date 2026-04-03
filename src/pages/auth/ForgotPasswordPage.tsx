@@ -823,5 +823,9 @@ const ForgotPasswordPage: React.FC = () => {
     </div>
   );
 };
+console.log('ForgotPasswordPage rendered');
 
 export default ForgotPasswordPage;
+
+/////hiiiii hello try to fix thisss 
+
