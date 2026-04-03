@@ -483,16 +483,22 @@ const ForgotPasswordPage: React.FC = () => {
     }
     setEmailLoading(true);
     try {
-      await supabase.functions.invoke('send-reset-email', {
+      const { error } = await supabase.functions.invoke('send-reset-email', {
         body: {
           email: trimmed,
           redirectTo: `${window.location.origin}/reset-password`,
         },
       });
+
+      if (error) {
+        throw error;
+      }
+
       setEmailSent(true);
+      toast.success('If this email is registered, a reset link has been sent.');
     } catch (err) {
       console.error('Reset error:', err);
-      setEmailSent(true);
+      toast.error(err instanceof Error ? err.message : 'Could not send reset link. Please try again.');
     } finally {
       setEmailLoading(false);
     }

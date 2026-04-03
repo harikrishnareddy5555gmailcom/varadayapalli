@@ -105,6 +105,18 @@ Deno.serve(async (req) => {
     const emailJson = await emailRes.json();
     console.log('Resend API response:', JSON.stringify(emailJson));
 
+    if (!emailRes.ok) {
+      return new Response(JSON.stringify({
+        error: typeof emailJson?.message === 'string'
+          ? emailJson.message
+          : 'Failed to send reset email',
+        details: emailJson,
+      }), {
+        status: emailRes.status,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     return new Response(JSON.stringify({ success: true }), {
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },
     });

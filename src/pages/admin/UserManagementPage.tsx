@@ -174,11 +174,18 @@ const UserManagementPage: React.FC = () => {
   });
 
   const resetPassword = useMutation({
-    mutationFn: async ({ userId, userMobile, userName }: { userId: string; userMobile?: string; userName?: string }) => {
-      const email = `${userMobile}@villageconnect.app`;
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/reset-password`,
+    mutationFn: async ({ userId, userEmail, userName }: { userId: string; userEmail?: string | null; userName?: string }) => {
+      if (!userEmail) {
+        throw new Error('This user does not have a registered email address.');
+      }
+
+      const { error } = await supabase.functions.invoke('send-reset-email', {
+        body: {
+          email: userEmail.trim().toLowerCase(),
+          redirectTo: `${window.location.origin}/reset-password`,
+        },
       });
+
       if (error) throw error;
       await writeAuditLog({
         action_type: 'password_reset', entity_type: 'user', entity_id: userId, entity_name: userName,
@@ -518,7 +525,7 @@ const UserManagementPage: React.FC = () => {
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => resetUserId && resetPassword.mutate({ userId: resetUserId, userMobile: resetTarget?.mobile_number, userName: resetTarget?.full_name })}
+              onClick={() => resetUserId && resetPassword.mutate({ userId: resetUserId, userEmail: resetTarget?.email, userName: resetTarget?.full_name })}
               disabled={resetPassword.isPending}
             >
               {resetPassword.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
