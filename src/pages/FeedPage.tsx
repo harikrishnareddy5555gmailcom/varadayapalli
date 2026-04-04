@@ -1655,6 +1655,16 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger
 } from '@/components/ui/dropdown-menu';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { broadcastVillageNotification, buildNotificationPath } from '@/lib/notifications';
@@ -1950,6 +1960,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
   const [zoomLevel, setZoomLevel] = useState(1);
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
   const isAdmin = role === 'admin' || role === 'super_admin' || role === 'moderator';
   const isSuperAdminOrAdmin = role === 'admin' || role === 'super_admin';
@@ -2093,12 +2104,27 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
 
   const deleteMutation = useMutation({
     mutationFn: async () => {
-      const { error } = await (supabase as any).from('posts').update({ is_deleted: true }).eq('id', post.id);
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        throw new Error('Please sign in again and retry deleting this post.');
+      }
+
+      const { error } = await supabase.functions.invoke('post-delete', {
+        body: { postId: post.id },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
       if (error) throw error;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['posts'] });
-      toast.success('Post removed');
+      setShowDeleteConfirm(false);
+      queryClient.invalidateQueries({ queryKey: ['posts', villageId] });
+      toast.success('Post deleted');
+    },
+    onError: (error: Error) => {
+      toast.error(error.message || 'Unable to delete post. Please retry.');
     },
   });
 
@@ -2418,13 +2444,13 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
       <div
         id={`post-${post.id}`}
         className={cn(
-          "feed-card scroll-mt-24 overflow-hidden border-border/70 bg-[linear-gradient(180deg,rgba(255,255,255,0.98),rgba(247,250,248,0.92))] p-4 shadow-[0_16px_40px_rgba(20,63,41,0.08)] transition-all sm:p-5",
+          "feed-card scroll-mt-24 overflow-hidden border border-border/70 bg-[linear-gradient(180deg,rgba(255,255,255,0.98),rgba(247,250,248,0.92))] p-4 shadow-[0_16px_40px_rgba(20,63,41,0.08)] transition-all dark:border-white/10 dark:bg-[linear-gradient(180deg,rgba(20,26,24,0.98),rgba(13,18,17,0.96))] dark:shadow-[0_18px_48px_rgba(0,0,0,0.38)] sm:p-5",
           post.is_announcement && "border-l-4 border-l-accent",
           highlighted && "ring-2 ring-primary/40 shadow-lg"
         )}
       >
         {post.is_announcement && (
-          <div className="mb-4 flex items-center gap-2 rounded-full border border-accent/30 bg-accent/18 px-3 py-1.5 text-xs font-medium text-accent-foreground">
+          <div className="mb-4 flex items-center gap-2 rounded-full border border-accent/30 bg-accent/18 px-3 py-1.5 text-xs font-medium text-accent-foreground dark:border-accent/40 dark:bg-accent/15 dark:text-accent">
             <Megaphone size={13} />
             <span>📢 Official Announcement</span>
             {post.is_pinned && <Pin size={12} className="ml-1" />}
@@ -2444,7 +2470,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
               <div className="flex flex-wrap items-center gap-2">
                 <p className="truncate font-semibold text-sm text-foreground">{post.profiles?.full_name ?? 'Unknown'}</p>
                 {post.profiles?.occupation && (
-                  <span className="rounded-full bg-primary/8 px-2 py-0.5 text-[10px] font-medium text-primary/80">
+                  <span className="rounded-full bg-primary/8 px-2 py-0.5 text-[10px] font-medium text-primary/80 dark:bg-primary/15 dark:text-primary">
                     {post.profiles.occupation}
                   </span>
                 )}
@@ -2461,12 +2487,12 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
           {(isAuthor || isAdmin) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button className="rounded-full border border-border/70 p-2 text-muted-foreground transition-colors hover:border-primary/25 hover:text-foreground">
+                <button className="rounded-full border border-border/70 bg-background/60 p-2 text-muted-foreground transition-colors hover:border-primary/25 hover:text-foreground dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]">
                   <MoreHorizontal size={16} />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem className="text-destructive" onClick={() => deleteMutation.mutate()}>
+                <DropdownMenuItem className="text-destructive" onClick={() => setShowDeleteConfirm(true)}>
                   <Trash2 size={14} className="mr-2" />Delete Post
                 </DropdownMenuItem>
                 <DropdownMenuItem>
@@ -2477,12 +2503,36 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
           )}
         </div>
 
+        <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete Post?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This will permanently delete this {post.is_announcement ? 'announcement' : 'post'} and its media. This action cannot be undone.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={deleteMutation.isPending}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                disabled={deleteMutation.isPending}
+                onClick={(event) => {
+                  event.preventDefault();
+                  deleteMutation.mutate();
+                }}
+              >
+                {deleteMutation.isPending ? 'Deleting...' : 'Delete'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+
         {/* Content */}
-        <p className="mb-4 text-[15px] leading-7 text-foreground/95">{post.content}</p>
+        <p className="mb-4 text-[15px] leading-7 text-foreground/95 dark:text-foreground/90">{post.content}</p>
 
         {/* ── Photo Collage ── */}
         {mediaUrls.length > 0 && (
-          <div className="mb-4 overflow-hidden rounded-2xl border border-border/40">
+          <div className="mb-4 overflow-hidden rounded-2xl border border-border/40 dark:border-white/10">
             {/* 1 image — wide cinematic */}
             {mediaUrls.length === 1 && (
               <div
@@ -2589,7 +2639,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
         )}
 
         {/* Action Bar */}
-        <div className="grid grid-cols-3 gap-2 border-t border-border/70 pt-4">
+        <div className="grid grid-cols-3 gap-2 border-t border-border/70 pt-4 dark:border-white/10">
           <button
             onClick={() => likeMutation.mutate()}
             disabled={likeMutation.isPending}
@@ -2597,9 +2647,9 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
               "flex items-center justify-center gap-1.5 rounded-2xl px-3 py-2.5 text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
               post.liked_by_user
                 ? "text-destructive bg-destructive/10"
-                : "bg-muted/45 text-muted-foreground hover:text-destructive hover:bg-destructive/10"
-            )}
-          >
+                : "bg-muted/45 text-muted-foreground hover:text-destructive hover:bg-destructive/10 dark:bg-white/[0.05] dark:hover:bg-destructive/15"
+             )}
+           >
             <Heart size={16} className={post.liked_by_user ? "fill-destructive" : ""} />
             <span className="font-medium">{post.likes_count}</span>
           </button>
@@ -2607,21 +2657,24 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
           <button
             onClick={() => setShowComments(!showComments)}
             disabled={commentMutation.isPending}
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white/[0.05] dark:hover:bg-primary/15"
           >
             <MessageCircle size={16} />
             <span className="font-medium">{post.comments_count}</span>
           </button>
 
           <button
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10"
+            className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 dark:bg-white/[0.05] dark:hover:bg-primary/15"
             onClick={async () => {
+              const shareUrl = `${window.location.origin}/share/post/${post.id}`;
               const text = `${post.profiles?.full_name ?? 'Someone'} posted: ${post.content.slice(0, 120)}${post.content.length > 120 ? '…' : ''}`;
               if (navigator.share) {
-                try { await navigator.share({ title: 'Village Connect', text }); } catch {}
+                try {
+                  await navigator.share({ title: 'Village Connect', text, url: shareUrl });
+                } catch {}
               } else {
-                await navigator.clipboard.writeText(text);
-                toast.success('Copied to clipboard!');
+                await navigator.clipboard.writeText(shareUrl);
+                toast.success('Link copied');
               }
             }}
             title="Share post"

@@ -483,28 +483,11 @@ const ForgotPasswordPage: React.FC = () => {
     }
     setEmailLoading(true);
     try {
-      const payload = {
-        email: trimmed,
-        redirectTo: `${window.location.origin}/reset-password`,
-      };
-
-      console.log('[ForgotPassword] Starting reset email flow', {
-        email: trimmed,
-        projectUrl: import.meta.env.VITE_SUPABASE_URL,
-        redirectTo: payload.redirectTo,
-        hasAnonKey: !!import.meta.env.VITE_SUPABASE_ANON_KEY,
-      });
-
       const { data, error } = await supabase.functions.invoke('send-reset-email', {
         body: {
-          email: payload.email,
-          redirectTo: payload.redirectTo,
+          email: trimmed,
+          redirectTo: `${window.location.origin}/reset-password`,
         },
-      });
-
-      console.log('[ForgotPassword] Function invoke finished', {
-        data,
-        error,
       });
 
       if (error) {
@@ -514,7 +497,6 @@ const ForgotPasswordPage: React.FC = () => {
       setEmailSent(true);
       toast.success('If this email is registered, a reset link has been sent.');
     } catch (err) {
-      console.error('Reset error:', err);
       toast.error(err instanceof Error ? err.message : 'Could not send reset link. Please try again.');
     } finally {
       setEmailLoading(false);
@@ -846,7 +828,6 @@ const ForgotPasswordPage: React.FC = () => {
     </div>
   );
 };
-console.log('ForgotPasswordPage rendered');
 
 export default ForgotPasswordPage;
 

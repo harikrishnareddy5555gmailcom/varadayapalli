@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, Phone, Lock, Loader2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -15,6 +15,8 @@ const LoginPage: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const { signIn, user, profile, loading: authLoading } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirectTarget = searchParams.get('redirect') || '/feed';
 
   // Once auth resolves and user is active, navigate away
   useEffect(() => {
@@ -22,10 +24,10 @@ const LoginPage: React.FC = () => {
       if (profile?.status === 'pending') {
         navigate('/pending-approval', { replace: true });
       } else if (profile?.status === 'active') {
-        navigate('/feed', { replace: true });
+        navigate(redirectTarget, { replace: true });
       }
     }
-  }, [authLoading, user, profile, navigate]);
+  }, [authLoading, user, profile, navigate, redirectTarget]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

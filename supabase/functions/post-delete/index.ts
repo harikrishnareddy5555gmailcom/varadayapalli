@@ -1,0 +1,247 @@
+import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function getCloudinaryAccounts() {
+  return [
+    {
+      cloudName: Deno.env.get("CLOUDINARY_CLOUD_NAME"),
+      apiKey: Deno.env.get("CLOUDINARY_API_KEY"),
+      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET"),
+    },
+    {
+      cloudName: Deno.env.get("CLOUDINARY_CLOUD_NAME_1"),
+      apiKey: Deno.env.get("CLOUDINARY_API_KEY1"),
+      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET1"),
+    },
+    {
+      cloudName: Deno.env.get("CLOUDINARY_CLOUD_NAME_2"),
+      apiKey: Deno.env.get("CLOUDINARY_API_KEY2"),
+      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET2"),
+    },
+    {
+      cloudName: Deno.env.get("CLOUDINARY_CLOUD_NAME_3"),
+      apiKey: Deno.env.get("CLOUDINARY_API_KEY3"),
+      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET3"),
+    },
+  ].filter((account) => account.cloudName && account.apiKey && account.apiSecret);
+}
+
+function extractCloudNameFromUrl(url: string): string | null {
+  const match = url.match(/res\.cloudinary\.com\/([^/]+)\//);
+  return match ? match[1] : null;
+}
+
+function extractPublicId(url: string): string | null {
+  try {
+    const match = url.match(/\/(?:image|video|raw)\/upload\/(?:v\d+\/)?(.+?)(?:\.[^.]+)?$/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+async function deleteFromCloudinary(
+  publicId: string,
+  resourceType: "image" | "video" | "raw",
+  cloudName: string,
+  apiKey: string,
+  apiSecret: string,
+) {
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const signString = `public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
+  const messageBuffer = new TextEncoder().encode(signString);
+  const hashBuffer = await crypto.subtle.digest("SHA-1", messageBuffer);
+  const signature = Array.from(new Uint8Array(hashBuffer))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+
+  const body = new URLSearchParams({ public_id: publicId, timestamp, api_key: apiKey, signature });
+  const response = await fetch(
+    `https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/destroy`,
+    { method: "POST", body },
+  );
+  const result = await response.json();
+
+  if (!response.ok) {
+    throw new Error(result?.error?.message ?? `Cloudinary delete failed (${response.status})`);
+  }
+
+  if (result.result !== "ok" && result.result !== "not found") {
+    throw new Error(result.result ?? "Cloudinary delete failed");
+  }
+
+  return result.result as string;
+}
+
+serve(async (req: Request) => {
+  const requestId = crypto.randomUUID();
+
+  if (req.method === "OPTIONS") {
+    console.log(`[post-delete][${requestId}] OPTIONS`);
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  try {
+    console.log(`[post-delete][${requestId}] Request received`, {
+      method: req.method,
+      hasAuthorizationHeader: req.headers.has("Authorization"),
+      contentType: req.headers.get("content-type"),
+    });
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+
+    if (!supabaseUrl || !serviceRoleKey) {
+      return new Response(JSON.stringify({ error: "Supabase server environment is missing" }), {
+        status: 500,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const authHeader = req.headers.get("Authorization");
+    if (!authHeader?.startsWith("Bearer ")) {
+      return new Response(JSON.stringify({ error: "Missing authorization token" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const token = authHeader.replace("Bearer ", "");
+    const adminClient = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { autoRefreshToken: false, persistSession: false },
+      global: { headers: { Authorization: `Bearer ${serviceRoleKey}` } },
+    });
+
+    const {
+      data: { user },
+      error: authError,
+    } = await adminClient.auth.getUser(token);
+
+    if (authError || !user) {
+      console.log(`[post-delete][${requestId}] Auth failed`, { authError, hasUser: !!user });
+      return new Response(JSON.stringify({ error: authError?.message ?? "Unauthorized" }), {
+        status: 401,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const { postId } = await req.json();
+    console.log(`[post-delete][${requestId}] Parsed body`, { postId, userId: user.id });
+    if (!postId) {
+      return new Response(JSON.stringify({ error: "postId is required" }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const { data: post, error: postError } = await adminClient
+      .from("posts")
+      .select("id, author_id, media_urls")
+      .eq("id", postId)
+      .maybeSingle();
+
+    if (postError) {
+      console.log(`[post-delete][${requestId}] Post lookup failed`, postError);
+      return new Response(JSON.stringify({ error: postError.message }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    if (!post) {
+      return new Response(JSON.stringify({ error: "Post not found" }), {
+        status: 404,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const { data: roleRows, error: roleError } = await adminClient
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", user.id)
+      .in("role", ["super_admin", "admin"]);
+
+    if (roleError) {
+      console.log(`[post-delete][${requestId}] Role lookup failed`, roleError);
+      return new Response(JSON.stringify({ error: roleError.message }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const canDelete = post.author_id === user.id || (roleRows?.length ?? 0) > 0;
+    console.log(`[post-delete][${requestId}] Permission check`, {
+      postAuthorId: post.author_id,
+      userId: user.id,
+      roleCount: roleRows?.length ?? 0,
+      canDelete,
+    });
+    if (!canDelete) {
+      return new Response(JSON.stringify({ error: "You do not have permission to delete this post" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const accounts = getCloudinaryAccounts();
+    const accountMap = new Map(accounts.map((account) => [account.cloudName, account]));
+    const mediaUrls: string[] = post.media_urls ?? [];
+    const cloudinaryResults: Record<string, string> = {};
+
+    for (const mediaUrl of mediaUrls) {
+      const publicId = extractPublicId(mediaUrl);
+      if (!publicId) {
+        cloudinaryResults[mediaUrl] = "skipped - no public_id";
+        continue;
+      }
+
+      const cloudName = extractCloudNameFromUrl(mediaUrl);
+      const account = cloudName ? accountMap.get(cloudName) : null;
+      if (!account?.cloudName || !account.apiKey || !account.apiSecret) {
+        cloudinaryResults[publicId] = `skipped - no account configured for cloud "${cloudName}"`;
+        continue;
+      }
+
+      const resourceType = mediaUrl.includes("/video/") ? "video" : "image";
+      cloudinaryResults[publicId] = await deleteFromCloudinary(
+        publicId,
+        resourceType,
+        account.cloudName,
+        account.apiKey,
+        account.apiSecret,
+      );
+    }
+
+    const { error: deleteError } = await adminClient
+      .from("posts")
+      .delete()
+      .eq("id", postId);
+
+    if (deleteError) {
+      console.log(`[post-delete][${requestId}] Post delete failed`, deleteError);
+      return new Response(JSON.stringify({ error: deleteError.message }), {
+        status: 400,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    console.log(`[post-delete][${requestId}] Success`, { postId });
+    return new Response(JSON.stringify({ success: true, postId, cloudinaryResults }), {
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  } catch (error) {
+    console.log(`[post-delete][${requestId}] Unexpected failure`, error);
+    return new Response(JSON.stringify({
+      error: error instanceof Error ? error.message : "Unexpected error",
+    }), {
+      status: 500,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+});

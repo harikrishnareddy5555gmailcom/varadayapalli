@@ -35,6 +35,7 @@ import VillageStatsPage from "@/pages/VillageStatsPage";
 import MemoriesPage from "@/pages/MemoriesPage";
 import PollsPage from "@/pages/PollsPage";
 import VillagePaymentSettingsPage from "@/pages/admin/VillagePaymentSettingsPage";
+import SharePostRedirectPage from "@/pages/SharePostRedirectPage";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useVillage } from "@/contexts/VillageContext";
@@ -193,9 +194,13 @@ function QueryCachePersistence() {
 // Guards as layout routes (use Outlet — avoids React Router ref warning)
 function AuthGuard() {
   const { user, profile, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/login" replace />;
+  if (!user) {
+    const redirectTarget = `${location.pathname}${location.search}`;
+    return <Navigate to={`/login?redirect=${encodeURIComponent(redirectTarget)}`} replace />;
+  }
   if (profile?.status === "pending") return <Navigate to="/pending-approval" replace />;
   if (profile?.status === "banned" || profile?.status === "suspended") {
     return (
@@ -339,6 +344,7 @@ function AppRoutes() {
 
       {/* Public — accessible regardless of auth state */}
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/share/post/:postId" element={<SharePostRedirectPage />} />
 
       <Route path="/pending-approval" element={<PendingApprovalPage />} />
 
