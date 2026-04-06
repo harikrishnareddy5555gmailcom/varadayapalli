@@ -86,6 +86,7 @@ const ComplaintsPage: React.FC = () => {
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [deleteComplaintId, setDeleteComplaintId] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const mapCenterLat = currentVillage?.latitude ? Number(currentVillage.latitude) : DEFAULT_LAT;
@@ -167,6 +168,7 @@ const ComplaintsPage: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['complaints'] });
       toast.success('Status updated & reporter notified');
     },
+    onError: (e: Error) => toast.error(e.message),
   });
 
   const deleteComplaintMutation = useMutation({
@@ -183,6 +185,7 @@ const ComplaintsPage: React.FC = () => {
   });
 
   const handleUseMyLocation = async () => {
+    setLocating(true);
     try {
       const location = await getCurrentLocation();
       setPinLat(location.latitude);
@@ -191,6 +194,8 @@ const ComplaintsPage: React.FC = () => {
         toast.success('Location detected!');
     } catch (error) {
       toast.error(getLocationErrorMessage(error));
+    } finally {
+      setLocating(false);
     }
   };
 
@@ -273,13 +278,17 @@ const ComplaintsPage: React.FC = () => {
                   </p>
                 </div>
                 <div className="flex gap-2">
-                  <button
+                  <Button
                     type="button"
+                    variant="outline"
+                    size="sm"
                     onClick={handleUseMyLocation}
-                    className="flex items-center gap-1 text-xs text-primary border border-primary/30 rounded-full px-2 py-1 hover:bg-primary/10 transition-colors"
+                    loading={locating}
+                    loadingText="Detecting..."
+                    className="h-auto rounded-full px-2 py-1 text-xs text-primary border-primary/30 hover:bg-primary/10"
                   >
                     <Navigation size={11} /> My Location
-                  </button>
+                  </Button>
                   <button
                     type="button"
                     onClick={() => setShowMapPicker(v => !v)}
@@ -333,8 +342,7 @@ const ComplaintsPage: React.FC = () => {
                 rows={3}
               />
             </div>
-            <Button className="btn-primary-gradient w-full" onClick={() => createMutation.mutate()} disabled={createMutation.isPending}>
-              {createMutation.isPending ? <Loader2 size={14} className="mr-2 animate-spin" /> : null}
+            <Button className="btn-primary-gradient w-full" onClick={() => createMutation.mutate()} loading={createMutation.isPending} loadingText="Submitting Complaint...">
               Submit Complaint
             </Button>
           </div>
@@ -434,19 +442,24 @@ const ComplaintsPage: React.FC = () => {
                         {isAdmin && (
                           <div className="flex gap-2 pt-1">
                             {(['reported', 'in_progress', 'resolved'] as const).map(s => (
-                              <button
+                              <Button
                                 key={s}
+                                type="button"
+                                size="sm"
+                                variant="outline"
                                 onClick={() => updateStatus.mutate({ id: c.id, status: s, reporterId: c.reporter_id, complaintTitle: c.title })}
                                 disabled={c.status === s || updateStatus.isPending}
+                                loading={updateStatus.isPending && updateStatus.variables?.id === c.id && updateStatus.variables?.status === s}
+                                loadingText="Updating..."
                                 className={cn(
-                                  'px-3 py-1 rounded-full text-xs font-medium border transition-colors',
+                                  'h-auto rounded-full px-3 py-1 text-xs font-medium transition-colors',
                                   c.status === s
-                                    ? STATUS_CONFIG[s].color + ' cursor-default'
+                                    ? STATUS_CONFIG[s].color + ' cursor-default border-transparent'
                                     : 'border-border text-muted-foreground hover:border-primary/50'
                                 )}
                               >
                                 {STATUS_CONFIG[s].label}
-                              </button>
+                              </Button>
                             ))}
                           </div>
                         )}

@@ -9,37 +9,40 @@ import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { VillageProvider } from "@/contexts/VillageContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { AppLayout } from "@/components/layout/AppLayout";
-import LoginPage from "@/pages/auth/LoginPage";
-import RegisterPage from "@/pages/auth/RegisterPage";
-import PendingApprovalPage from "@/pages/auth/PendingApprovalPage";
-import ForgotPasswordPage from "@/pages/auth/ForgotPasswordPage";
-import ResetPasswordPage from "@/pages/auth/ResetPasswordPage";
-import FeedPage from "@/pages/FeedPage";
-import ProfilePage from "@/pages/ProfilePage";
-import ComplaintsPage from "@/pages/ComplaintsPage";
-import EventsPage from "@/pages/EventsPage";
-import BusinessDirectoryPage from "@/pages/BusinessDirectoryPage";
-import ProjectsPage from "@/pages/ProjectsPage";
-import DiscussionsPage from "@/pages/DiscussionsPage";
-import AdminDashboard from "@/pages/admin/AdminDashboard";
-import UserManagementPage from "@/pages/admin/UserManagementPage";
-import SettingsPage from "@/pages/admin/SettingsPage";
-import AuditLogPage from "@/pages/admin/AuditLogPage";
-import NotFound from "@/pages/NotFound";
-import MapPage from "@/pages/MapPage";
-import TeamsPage from "@/pages/TeamsPage";
-import VillageManagementPage from "@/pages/admin/VillageManagementPage";
-import DonationsPage from "@/pages/DonationsPage";
-import MembersPage from "@/pages/MembersPage";
-import VillageStatsPage from "@/pages/VillageStatsPage";
-import MemoriesPage from "@/pages/MemoriesPage";
-import PollsPage from "@/pages/PollsPage";
-import VillagePaymentSettingsPage from "@/pages/admin/VillagePaymentSettingsPage";
-import SharePostRedirectPage from "@/pages/SharePostRedirectPage";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { useVillage } from "@/contexts/VillageContext";
 import { useVillageLiveUpdates } from "@/hooks/useVillageLiveUpdates";
+import { resolveSharedPostRoute } from "@/lib/shareLinks";
+
+const LoginPage = React.lazy(() => import("@/pages/auth/LoginPage"));
+const RegisterPage = React.lazy(() => import("@/pages/auth/RegisterPage"));
+const PendingApprovalPage = React.lazy(() => import("@/pages/auth/PendingApprovalPage"));
+const ForgotPasswordPage = React.lazy(() => import("@/pages/auth/ForgotPasswordPage"));
+const ResetPasswordPage = React.lazy(() => import("@/pages/auth/ResetPasswordPage"));
+const FeedPage = React.lazy(() => import("@/pages/FeedPage"));
+const ProfilePage = React.lazy(() => import("@/pages/ProfilePage"));
+const ComplaintsPage = React.lazy(() => import("@/pages/ComplaintsPage"));
+const EventsPage = React.lazy(() => import("@/pages/EventsPage"));
+const BusinessDirectoryPage = React.lazy(() => import("@/pages/BusinessDirectoryPage"));
+const ProjectsPage = React.lazy(() => import("@/pages/ProjectsPage"));
+const DiscussionsPage = React.lazy(() => import("@/pages/DiscussionsPage"));
+const AdminDashboard = React.lazy(() => import("@/pages/admin/AdminDashboard"));
+const UserManagementPage = React.lazy(() => import("@/pages/admin/UserManagementPage"));
+const SettingsPage = React.lazy(() => import("@/pages/admin/SettingsPage"));
+const AuditLogPage = React.lazy(() => import("@/pages/admin/AuditLogPage"));
+const NotFound = React.lazy(() => import("@/pages/NotFound"));
+const MapPage = React.lazy(() => import("@/pages/MapPage"));
+const TeamsPage = React.lazy(() => import("@/pages/TeamsPage"));
+const VillageManagementPage = React.lazy(() => import("@/pages/admin/VillageManagementPage"));
+const DonationsPage = React.lazy(() => import("@/pages/DonationsPage"));
+const MembersPage = React.lazy(() => import("@/pages/MembersPage"));
+const VillageStatsPage = React.lazy(() => import("@/pages/VillageStatsPage"));
+const MemoriesPage = React.lazy(() => import("@/pages/MemoriesPage"));
+const PollsPage = React.lazy(() => import("@/pages/PollsPage"));
+const VillagePaymentSettingsPage = React.lazy(() => import("@/pages/admin/VillagePaymentSettingsPage"));
+const SharePostRedirectPage = React.lazy(() => import("@/pages/SharePostRedirectPage"));
+const GamesPage = React.lazy(() => import("@/pages/GamesPage"));
 
 const QUERY_CACHE_STORAGE_KEY = "vc-query-cache:v1";
 const QUERY_CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7;
@@ -256,6 +259,11 @@ function AppBehaviorManager() {
   const navigate = useNavigate();
   const reconnectPendingRef = React.useRef(typeof navigator !== "undefined" ? !navigator.onLine : false);
 
+  const getHistoryIndex = React.useCallback(() => {
+    const historyState = window.history.state as { idx?: number } | null;
+    return typeof historyState?.idx === "number" ? historyState.idx : null;
+  }, []);
+
   useVillageLiveUpdates();
 
   const fallbackPath = React.useMemo(() => {
@@ -298,7 +306,13 @@ function AppBehaviorManager() {
         return;
       }
 
+      const historyIndex = getHistoryIndex();
       const currentPath = window.location.pathname;
+
+      if (historyIndex !== null && historyIndex > 0) {
+        return;
+      }
+
       window.history.pushState({ ...(window.history.state ?? {}), __appGuard: true }, "", window.location.href);
 
       if (currentPath !== fallbackPath) {
@@ -308,7 +322,7 @@ function AppBehaviorManager() {
 
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [fallbackPath, location.pathname, navigate]);
+  }, [fallbackPath, getHistoryIndex, location.pathname, navigate]);
 
   React.useEffect(() => {
     if (!user || !currentVillage) return;
@@ -325,7 +339,37 @@ function AppBehaviorManager() {
       queryKey: ["polls", currentVillage.id],
       type: "active",
     });
-  }, [currentVillage?.id, user]);
+  }, [currentVillage, currentVillage?.id, user]);
+
+  React.useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+
+    const appPlugin = (window as Window & { Capacitor?: { Plugins?: Record<string, any> } }).Capacitor?.Plugins?.App;
+    if (!appPlugin) return;
+
+    const openSharedRoute = (incomingUrl?: string | null) => {
+      if (!incomingUrl) return;
+      const target = resolveSharedPostRoute(incomingUrl);
+      if (!target) return;
+      navigate(target, { replace: true });
+    };
+
+    void appPlugin.getLaunchUrl?.().then((result: { url?: string } | undefined) => {
+      openSharedRoute(result?.url);
+    });
+
+    let removeListener: (() => void) | undefined;
+
+    void appPlugin.addListener?.("appUrlOpen", (event: { url?: string }) => {
+      openSharedRoute(event?.url);
+    }).then((listener: { remove?: () => void } | undefined) => {
+      removeListener = listener?.remove;
+    });
+
+    return () => {
+      removeListener?.();
+    };
+  }, [navigate]);
 
   return null;
 }
@@ -364,6 +408,7 @@ function AppRoutes() {
         <Route path="/stats" element={<VillageStatsPage />} />
         <Route path="/memories" element={<MemoriesPage />} />
         <Route path="/polls" element={<PollsPage />} />
+        <Route path="/games" element={<GamesPage />} />
       </Route>
 
       {/* Admin — also wrapped in AppLayout via AuthGuard, then AdminGuard */}
@@ -394,7 +439,9 @@ const App = () => (
           <AuthProvider>
             <VillageProvider>
               <AppBehaviorManager />
-              <AppRoutes />
+              <React.Suspense fallback={<LoadingScreen />}>
+                <AppRoutes />
+              </React.Suspense>
             </VillageProvider>
           </AuthProvider>
         </ThemeProvider>

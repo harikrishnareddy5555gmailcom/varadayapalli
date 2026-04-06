@@ -1,8 +1,8 @@
 import React, { useEffect } from 'react';
+import { Capacitor } from '@capacitor/core';
 import { Loader2 } from 'lucide-react';
 import { useNavigate, useParams } from 'react-router-dom';
-
-const APP_SCHEME = 'com.village.app';
+import { buildAppPostShareUrl } from '@/lib/shareLinks';
 
 const SharePostRedirectPage: React.FC = () => {
   const { postId } = useParams<{ postId: string }>();
@@ -15,7 +15,12 @@ const SharePostRedirectPage: React.FC = () => {
     }
 
     const webTarget = `/feed?post=${encodeURIComponent(postId)}`;
-    const appTarget = `${APP_SCHEME}://feed?post=${encodeURIComponent(postId)}`;
+    const appTarget = buildAppPostShareUrl(postId);
+
+    if (Capacitor.isNativePlatform()) {
+      navigate(webTarget, { replace: true });
+      return;
+    }
 
     let fallbackTriggered = false;
     let pageHidden = false;

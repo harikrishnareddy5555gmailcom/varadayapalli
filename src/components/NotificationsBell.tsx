@@ -178,8 +178,8 @@ const NotificationsBell: React.FC = () => {
               disabled={markAllReadMutation.isPending}
               className="flex items-center gap-1 text-xs text-primary hover:text-primary/80 transition-colors font-medium"
             >
-              <CheckCheck size={13} />
-              Mark all read
+              {markAllReadMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : <CheckCheck size={13} />}
+              {markAllReadMutation.isPending ? 'Marking...' : 'Mark all read'}
             </button>
           )}
         </div>

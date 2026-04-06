@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { useSearchParams } from 'react-router-dom';
 import { broadcastVillageNotification, buildNotificationPath } from '@/lib/notifications';
+import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 
 interface Poll {
   id: string;
@@ -69,6 +70,8 @@ const PollsPage: React.FC = () => {
   const [options, setOptions] = useState(['', '']);
   const [endsAt, setEndsAt] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
+
+  useOverlayBackNavigation(showCreate, () => setShowCreate(false), 'poll-create');
 
   const { data: polls = [], isLoading } = useQuery({
     queryKey: ['polls', currentVillage?.id],
@@ -322,8 +325,7 @@ const PollsPage: React.FC = () => {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShowCreate(false)}>Cancel</Button>
-            <Button className="btn-primary-gradient" onClick={() => createPollMutation.mutate()} disabled={createPollMutation.isPending}>
-              {createPollMutation.isPending ? <Loader2 size={14} className="animate-spin mr-1.5" /> : null}
+            <Button className="btn-primary-gradient" onClick={() => createPollMutation.mutate()} loading={createPollMutation.isPending} loadingText="Creating Poll...">
               Create Poll
             </Button>
           </DialogFooter>

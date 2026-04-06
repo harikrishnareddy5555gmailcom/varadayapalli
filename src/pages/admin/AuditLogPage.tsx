@@ -6,9 +6,9 @@ import { ShieldAlert, Search, Loader2, Trash2, Ban, CheckCircle, Key, UserCog, D
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
-import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
+import { formatIndiaDate, formatIndiaDateForInput, formatIndiaTime, formatIndiaTimeWithSeconds } from '@/lib/dateTime';
 
 const ACTION_CONFIG: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
   delete:         { label: 'Deleted',        icon: <Trash2 size={13} />,       color: 'bg-destructive/15 text-red-700 border-destructive/30' },
@@ -69,8 +69,8 @@ const AuditLogPage: React.FC = () => {
 
     const headers = ['Date', 'Time', 'Action', 'Entity Type', 'Entity Name', 'Performed By', 'Details'];
     const rows = filtered.map((l: any) => {
-      const date    = format(new Date(l.created_at), 'dd MMM yyyy');
-      const time    = format(new Date(l.created_at), 'HH:mm:ss');
+      const date    = formatIndiaDate(l.created_at);
+      const time    = formatIndiaTimeWithSeconds(l.created_at);
       const action  = ACTION_CONFIG[l.action_type]?.label ?? l.action_type;
       const details = l.metadata
         ? Object.entries(l.metadata).map(([k, v]) => `${k}=${v}`).join('; ')
@@ -91,7 +91,7 @@ const AuditLogPage: React.FC = () => {
     const url      = URL.createObjectURL(blob);
     const link     = document.createElement('a');
     link.href      = url;
-    link.download  = `audit-log-${currentVillage?.name ?? 'village'}-${format(new Date(), 'yyyy-MM-dd')}.csv`;
+    link.download  = `audit-log-${currentVillage?.name ?? 'village'}-${formatIndiaDateForInput(new Date(), 'today')}.csv`;
     link.click();
     URL.revokeObjectURL(url);
     toast.success(`Exported ${filtered.length} records to CSV`);
@@ -227,10 +227,10 @@ const AuditLogPage: React.FC = () => {
 
                   <div className="text-right flex-shrink-0">
                     <p className="text-xs text-muted-foreground whitespace-nowrap">
-                      {format(new Date(log.created_at), 'dd MMM yyyy')}
+                      {formatIndiaDate(log.created_at)}
                     </p>
                     <p className="text-xs text-muted-foreground">
-                      {format(new Date(log.created_at), 'h:mm a')}
+                      {formatIndiaTime(log.created_at)}
                     </p>
                   </div>
                 </div>

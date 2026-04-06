@@ -16,15 +16,23 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
-import { format, isPast } from 'date-fns';
+import { isPast } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { writeAuditLog } from '@/lib/auditLog';
+import {
+  formatIndiaDateForInput,
+  formatIndiaDateParts,
+  formatIndiaDateTimeRange,
+  formatIndiaTimeForInput,
+  formatTimeValue12Hour,
+} from '@/lib/dateTime';
 
 interface Event {
   id: string;
   title: string;
   description: string | null;
   event_date: string;
+  end_date: string | null;
   location_tag: string | null;
   created_by: string;
   village_id: string;
@@ -119,10 +127,16 @@ const ProgramsPanel: React.FC<{ event: Event; isAdmin: boolean; userId: string }
             <div>
               <Label className="text-xs">Start Time</Label>
               <Input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} className="mt-1 h-8 text-sm" />
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {startTime ? formatTimeValue12Hour(startTime) : 'AM/PM preview will appear here'}
+              </p>
             </div>
             <div>
               <Label className="text-xs">End Time</Label>
               <Input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} className="mt-1 h-8 text-sm" />
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {endTime ? formatTimeValue12Hour(endTime) : 'Optional AM/PM end time'}
+              </p>
             </div>
           </div>
           <div>
@@ -131,8 +145,8 @@ const ProgramsPanel: React.FC<{ event: Event; isAdmin: boolean; userId: string }
           </div>
           <div className="flex gap-2">
             <Button variant="outline" size="sm" className="flex-1 h-8 text-xs" onClick={() => setShowForm(false)}>Cancel</Button>
-            <Button size="sm" className="btn-primary-gradient flex-1 h-8 text-xs" onClick={() => addMutation.mutate()} disabled={addMutation.isPending}>
-              {addMutation.isPending && <Loader2 size={12} className="animate-spin mr-1" />} Save
+            <Button size="sm" className="btn-primary-gradient flex-1 h-8 text-xs" onClick={() => addMutation.mutate()} loading={addMutation.isPending} loadingText="Saving...">
+              Save
             </Button>
           </div>
         </div>
@@ -183,6 +197,8 @@ const EventsPage: React.FC = () => {
   const [description, setDescription] = useState('');
   const [eventDate, setEventDate] = useState('');
   const [eventTime, setEventTime] = useState('');
+  const [endEventDate, setEndEventDate] = useState('');
+  const [endEventTime, setEndEventTime] = useState('');
   const [location, setLocation] = useState('');
 
   const [editingEvent, setEditingEvent] = useState<Event | null>(null);
@@ -190,6 +206,8 @@ const EventsPage: React.FC = () => {
   const [editDescription, setEditDescription] = useState('');
   const [editDate, setEditDate] = useState('');
   const [editTime, setEditTime] = useState('');
+  const [editEndDate, setEditEndDate] = useState('');
+  const [editEndTime, setEditEndTime] = useState('');
   const [editLocation, setEditLocation] = useState('');
 
   const [deleteEventId, setDeleteEventId] = useState<string | null>(null);
@@ -213,16 +231,22 @@ const EventsPage: React.FC = () => {
     mutationFn: async () => {
       if (!title.trim() || !eventDate) throw new Error('Title and date are required');
       const dateTime = eventTime ? `${eventDate}T${eventTime}` : `${eventDate}T00:00`;
+      const endDateTime = endEventDate
+        ? `${endEventDate}T${endEventTime || '23:59'}`
+        : null;
+      if (endDateTime && new Date(endDateTime) < new Date(dateTime)) {
+        throw new Error('End date/time must be after start date/time');
+      }
       const { error } = await (supabase as any).from('events').insert({
         village_id: currentVillage!.id,
         created_by: user!.id,
         title, description: description || null,
-        event_date: dateTime, location_tag: location || null,
+        event_date: dateTime, end_date: endDateTime, location_tag: location || null,
       });
       if (error) throw error;
     },
     onSuccess: () => {
-      setShowForm(false); setTitle(''); setDescription(''); setEventDate(''); setEventTime(''); setLocation('');
+      setShowForm(false); setTitle(''); setDescription(''); setEventDate(''); setEventTime(''); setEndEventDate(''); setEndEventTime(''); setLocation('');
       queryClient.invalidateQueries({ queryKey: ['events'] });
       toast.success('Event created!');
     },
@@ -233,9 +257,15 @@ const EventsPage: React.FC = () => {
     mutationFn: async () => {
       if (!editingEvent || !editTitle.trim() || !editDate) throw new Error('Title and date are required');
       const dateTime = editTime ? `${editDate}T${editTime}` : `${editDate}T00:00`;
+      const endDateTime = editEndDate
+        ? `${editEndDate}T${editEndTime || '23:59'}`
+        : null;
+      if (endDateTime && new Date(endDateTime) < new Date(dateTime)) {
+        throw new Error('End date/time must be after start date/time');
+      }
       const { error } = await (supabase as any).from('events').update({
         title: editTitle, description: editDescription || null,
-        event_date: dateTime, location_tag: editLocation || null,
+        event_date: dateTime, end_date: endDateTime, location_tag: editLocation || null,
       }).eq('id', editingEvent.id);
       if (error) throw error;
     },
@@ -268,17 +298,21 @@ const EventsPage: React.FC = () => {
 
   const startEdit = (ev: Event) => {
     const date = new Date(ev.event_date);
+    const endDate = ev.end_date ? new Date(ev.end_date) : null;
     setEditingEvent(ev);
     setEditTitle(ev.title);
     setEditDescription(ev.description ?? '');
-    setEditDate(format(date, 'yyyy-MM-dd'));
-    setEditTime(format(date, 'HH:mm'));
+    setEditDate(formatIndiaDateForInput(date));
+    setEditTime(formatIndiaTimeForInput(date));
+    setEditEndDate(endDate ? formatIndiaDateForInput(endDate) : '');
+    setEditEndTime(endDate ? formatIndiaTimeForInput(endDate) : '');
     setEditLocation(ev.location_tag ?? '');
     setShowForm(false);
   };
 
-  const upcoming = events.filter(e => !isPast(new Date(e.event_date)));
-  const past = events.filter(e => isPast(new Date(e.event_date)));
+  const getEventEndBoundary = (event: Event) => new Date(event.end_date ?? event.event_date);
+  const upcoming = events.filter(e => !isPast(getEventEndBoundary(e)));
+  const past = events.filter(e => isPast(getEventEndBoundary(e)));
   const displayed = tab === 'upcoming' ? upcoming : past;
 
   return (
@@ -319,6 +353,22 @@ const EventsPage: React.FC = () => {
               <div>
                 <Label className="text-sm">Time</Label>
                 <Input type="time" value={eventTime} onChange={e => setEventTime(e.target.value)} className="mt-1" />
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {eventTime ? `${formatTimeValue12Hour(eventTime)} IST` : 'Choose start time in AM/PM'}
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-sm">End Date</Label>
+                <Input type="date" value={endEventDate} min={eventDate || undefined} onChange={e => setEndEventDate(e.target.value)} className="mt-1" />
+              </div>
+              <div>
+                <Label className="text-sm">End Time</Label>
+                <Input type="time" value={endEventTime} onChange={e => setEndEventTime(e.target.value)} className="mt-1" />
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {endEventTime ? `${formatTimeValue12Hour(endEventTime)} IST` : 'Optional end time in AM/PM'}
+                </p>
               </div>
             </div>
             <div>
@@ -332,8 +382,7 @@ const EventsPage: React.FC = () => {
               <Label className="text-sm">Description</Label>
               <Textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Event details..." className="mt-1 resize-none" rows={3} />
             </div>
-            <Button className="btn-primary-gradient w-full" onClick={() => createMutation.mutate()} disabled={createMutation.isPending}>
-              {createMutation.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
+            <Button className="btn-primary-gradient w-full" onClick={() => createMutation.mutate()} loading={createMutation.isPending} loadingText="Creating Event...">
               Create Event
             </Button>
           </div>
@@ -360,6 +409,22 @@ const EventsPage: React.FC = () => {
               <div>
                 <Label className="text-sm">Time</Label>
                 <Input type="time" value={editTime} onChange={e => setEditTime(e.target.value)} className="mt-1" />
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {editTime ? `${formatTimeValue12Hour(editTime)} IST` : 'Choose start time in AM/PM'}
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <Label className="text-sm">End Date</Label>
+                <Input type="date" value={editEndDate} min={editDate || undefined} onChange={e => setEditEndDate(e.target.value)} className="mt-1" />
+              </div>
+              <div>
+                <Label className="text-sm">End Time</Label>
+                <Input type="time" value={editEndTime} onChange={e => setEditEndTime(e.target.value)} className="mt-1" />
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  {editEndTime ? `${formatTimeValue12Hour(editEndTime)} IST` : 'Optional end time in AM/PM'}
+                </p>
               </div>
             </div>
             <div>
@@ -375,8 +440,7 @@ const EventsPage: React.FC = () => {
             </div>
             <div className="flex gap-2">
               <Button variant="outline" className="flex-1" onClick={() => setEditingEvent(null)}>Cancel</Button>
-              <Button className="btn-primary-gradient flex-1" onClick={() => updateMutation.mutate()} disabled={updateMutation.isPending}>
-                {updateMutation.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
+              <Button className="btn-primary-gradient flex-1" onClick={() => updateMutation.mutate()} loading={updateMutation.isPending} loadingText="Saving Changes...">
                 Save Changes
               </Button>
             </div>
@@ -415,8 +479,10 @@ const EventsPage: React.FC = () => {
         <div className="space-y-3">
           {displayed.map((ev) => {
             const date = new Date(ev.event_date);
-            const isEvenPast = isPast(date);
+            const endDate = ev.end_date ? new Date(ev.end_date) : null;
+            const isEvenPast = isPast(endDate ?? date);
             const isExpanded = expandedId === ev.id;
+            const indiaDateParts = formatIndiaDateParts(date);
             return (
               <div key={ev.id} className={cn(
                 "vcp-card transition-all",
@@ -434,16 +500,19 @@ const EventsPage: React.FC = () => {
                     isEvenPast ? "bg-muted" : "bg-primary/10"
                   )}>
                     <span className={cn("text-2xl font-bold leading-none", isEvenPast ? "text-muted-foreground" : "text-primary")}>
-                      {format(date, 'd')}
+                      {indiaDateParts?.day ?? '--'}
                     </span>
                     <span className={cn("text-xs font-medium uppercase mt-0.5", isEvenPast ? "text-muted-foreground" : "text-primary/70")}>
-                      {format(date, 'MMM')}
+                      {indiaDateParts?.month ?? '---'}
                     </span>
                   </div>
                   <div className="flex-1 min-w-0">
                     <h4 className="font-semibold text-sm text-foreground">{ev.title}</h4>
                     <div className="flex items-center gap-3 mt-1 text-xs text-muted-foreground flex-wrap">
-                      <span className="flex items-center gap-1"><Clock size={11} />{format(date, 'h:mm a')}</span>
+                      <span className="flex items-center gap-1">
+                        <Clock size={11} />
+                        {formatIndiaDateTimeRange(date, endDate)}
+                      </span>
                       {ev.location_tag && <span className="flex items-center gap-1"><MapPin size={11} />{ev.location_tag}</span>}
                       {ev.profiles?.full_name && <span className="flex items-center gap-1"><Users size={11} />By {ev.profiles.full_name}</span>}
                     </div>

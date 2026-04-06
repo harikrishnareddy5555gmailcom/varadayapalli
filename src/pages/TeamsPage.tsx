@@ -148,7 +148,7 @@ const TeamTasksPanel: React.FC<{ team: any; isAdmin: boolean }> = ({ team, isAdm
               ))}
             </SelectContent>
           </Select>
-          <Button size="sm" className="btn-primary-gradient h-7 text-xs w-full" onClick={() => createTask.mutate()} disabled={createTask.isPending}>
+          <Button size="sm" className="btn-primary-gradient h-7 text-xs w-full" onClick={() => createTask.mutate()} loading={createTask.isPending} loadingText="Creating Task...">
             Create Task
           </Button>
         </div>
@@ -306,7 +306,7 @@ const TeamMembersPanel: React.FC<{ team: any; isAdmin: boolean }> = ({ team, isA
               {ROLE_IN_TEAM.map(r => <SelectItem key={r} value={r} className="capitalize">{r}</SelectItem>)}
             </SelectContent>
           </Select>
-          <Button size="sm" className="h-7 text-xs btn-primary-gradient px-3" onClick={() => addMember.mutate()} disabled={!addUserId}>
+          <Button size="sm" className="h-7 text-xs btn-primary-gradient px-3" onClick={() => addMember.mutate()} disabled={!addUserId} loading={addMember.isPending}>
             <UserPlus size={12} />
           </Button>
         </div>

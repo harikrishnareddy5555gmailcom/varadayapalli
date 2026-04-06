@@ -104,7 +104,7 @@ const LoginPage: React.FC = () => {
 
             <div className="flex justify-end">
               <Link
-                to="/forgot-password"
+                to={redirectTarget !== '/feed' ? `/forgot-password?redirect=${encodeURIComponent(redirectTarget)}` : '/forgot-password'}
                 className="text-xs text-muted-foreground hover:text-primary transition-colors"
               >
                 Forgot password?
@@ -123,7 +123,10 @@ const LoginPage: React.FC = () => {
           <div className="mt-6 text-center">
             <p className="text-sm text-muted-foreground">
               Don't have an account?{' '}
-              <Link to="/register" className="text-primary font-semibold hover:underline">
+              <Link
+                to={redirectTarget !== '/feed' ? `/register?redirect=${encodeURIComponent(redirectTarget)}` : '/register'}
+                className="text-primary font-semibold hover:underline"
+              >
                 Register
               </Link>
             </p>

@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
+import { formatIndiaMonthYear } from '@/lib/dateTime';
 
 const ProfilePage: React.FC = () => {
   const { profile, role, refreshProfile } = useAuth();
@@ -350,7 +351,7 @@ const ProfilePage: React.FC = () => {
           <div className={`w-2.5 h-2.5 rounded-full ${profile.status === 'active' ? 'bg-success animate-pulse-green' : 'bg-warning'}`} />
           <span className="text-sm capitalize text-foreground font-medium">{profile.status}</span>
           <span className="text-xs text-muted-foreground">·</span>
-          <span className="text-xs text-muted-foreground">Joined {new Date(profile.created_at).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</span>
+          <span className="text-xs text-muted-foreground">Joined {formatIndiaMonthYear(profile.created_at)}</span>
         </div>
       </div>
     </div>

@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
-import { Users, Search, Ban, CheckCircle, Loader2, Trash2, Key, PauseCircle, Eye, EyeOff, MoreVertical } from 'lucide-react';
+import { Users, Search, Ban, CheckCircle, Loader2, Trash2, Key, PauseCircle, Eye, EyeOff, MoreVertical, ShieldAlert } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,6 +28,13 @@ const STATUS_COLOR: Record<string, string> = {
   pending:   'bg-warning/15 text-yellow-700 dark:text-yellow-400 border-warning/30',
   banned:    'bg-destructive/15 text-red-700 dark:text-red-400 border-destructive/30',
   suspended: 'bg-orange-500/15 text-orange-700 dark:text-orange-400 border-orange-500/30',
+};
+
+const ROLE_ORDER: Record<string, number> = {
+  super_admin: 1,
+  admin: 2,
+  moderator: 3,
+  user: 4,
 };
 
 // const ROLE_BADGE: Record<string, string> = {
@@ -95,12 +102,9 @@ const UserManagementPage: React.FC = () => {
       const rolesMap: Record<string, string> = {};
 
       (roles ?? []).forEach((r: any) => {
-        if (!rolesMap[r.user_id]) {
+        const existingRole = rolesMap[r.user_id];
+        if (!existingRole || (ROLE_ORDER[r.role] ?? 99) < (ROLE_ORDER[existingRole] ?? 99)) {
           rolesMap[r.user_id] = r.role;
-        }
-
-        if (r.role === 'super_admin') {
-          rolesMap[r.user_id] = 'super_admin';
         }
       });
 
@@ -137,11 +141,24 @@ const UserManagementPage: React.FC = () => {
   });
 
   const assignRole = useMutation({
-    mutationFn: async ({ userId, role, userName }: { userId: string; role: string; userName?: string }) => {
+    mutationFn: async ({ userId, role, userName, currentRole, roleChangeLocked }: { userId: string; role: string; userName?: string; currentRole: string; roleChangeLocked?: boolean }) => {
       if (!isSuperAdmin && !isAdmin) {throw new Error('Only Admin or Super Admin can assign roles');}
-      await (supabase as any).from('user_roles').delete().eq('user_id', userId);
+      if (userId === currentUser?.id) throw new Error('You cannot change your own role');
+      if (currentRole === 'super_admin' && !isSuperAdmin) throw new Error('Super admin accounts are hidden and protected');
+      if (!isSuperAdmin && roleChangeLocked) throw new Error('This admin role is protected by super admin');
+      if (!isSuperAdmin && currentRole === 'super_admin') throw new Error('You cannot change a super admin role');
+      if (!isSuperAdmin && role === 'super_admin') throw new Error('Only super admin can assign super admin role');
+
+      const { error: deleteError } = await (supabase as any)
+        .from('user_roles')
+        .delete()
+        .eq('user_id', userId)
+        .neq('role', 'super_admin');
+
+      if (deleteError) throw deleteError;
+
       const { error } = await (supabase as any).from('user_roles').insert({
-        user_id: userId, village_id: currentVillage?.id ?? null, role,
+        user_id: userId, village_id: currentVillage?.id ?? null, role, assigned_by: currentUser?.id ?? null,
       });
       if (error) throw error;
       await writeAuditLog({
@@ -150,8 +167,69 @@ const UserManagementPage: React.FC = () => {
         village_id: currentVillage?.id, metadata: { new_role: role },
       });
     },
-    onSuccess: () => { queryClient.invalidateQueries({ queryKey: ['all-users'] }); toast.success('Role assigned'); },
-    onError: (e: Error) => toast.error(e.message ?? 'Failed to assign role'),
+    onMutate: async ({ userId, role }) => {
+      await queryClient.cancelQueries({ queryKey: ['all-users'] });
+      const previous = queryClient.getQueriesData({ queryKey: ['all-users'] });
+
+      queryClient.setQueriesData({ queryKey: ['all-users'] }, (old: any) => {
+        if (!Array.isArray(old)) return old;
+        return old.map((entry: any) => entry.user_id === userId ? { ...entry, _topRole: role } : entry);
+      });
+
+      return { previous };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['all-users'] });
+      toast.success('Role updated');
+    },
+    onError: (e: Error, _vars, context) => {
+      context?.previous?.forEach?.(([queryKey, data]: [unknown, unknown]) => {
+        queryClient.setQueryData(queryKey as any, data);
+      });
+      toast.error(e.message ?? 'Failed to assign role');
+    },
+  });
+
+  const toggleRoleProtection = useMutation({
+    mutationFn: async ({ userId, locked, userName }: { userId: string; locked: boolean; userName?: string }) => {
+      if (!isSuperAdmin) throw new Error('Only super admin can change protected role settings');
+      const { error } = await (supabase as any)
+        .from('profiles')
+        .update({ role_change_locked: locked })
+        .eq('user_id', userId);
+      if (error) throw error;
+      await writeAuditLog({
+        action_type: 'role_change',
+        entity_type: 'user',
+        entity_id: userId,
+        entity_name: userName,
+        performed_by: currentUser!.id,
+        performed_by_name: currentProfile?.full_name,
+        village_id: currentVillage?.id,
+        metadata: { role_change_locked: locked },
+      });
+    },
+    onMutate: async ({ userId, locked }) => {
+      await queryClient.cancelQueries({ queryKey: ['all-users'] });
+      const previous = queryClient.getQueriesData({ queryKey: ['all-users'] });
+
+      queryClient.setQueriesData({ queryKey: ['all-users'] }, (old: any) => {
+        if (!Array.isArray(old)) return old;
+        return old.map((entry: any) => entry.user_id === userId ? { ...entry, role_change_locked: locked } : entry);
+      });
+
+      return { previous };
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['all-users'] });
+      toast.success(variables.locked ? 'Admin role protected' : 'Admin role protection removed');
+    },
+    onError: (e: Error, _vars, context) => {
+      context?.previous?.forEach?.(([queryKey, data]: [unknown, unknown]) => {
+        queryClient.setQueryData(queryKey as any, data);
+      });
+      toast.error(e.message ?? 'Failed to update role protection');
+    },
   });
 
   const deleteUser = useMutation({
@@ -214,8 +292,16 @@ const UserManagementPage: React.FC = () => {
   const canActOn = (u: any) => {
     if (u.user_id === currentUser?.id) return false;
     if (isSuperAdmin) return true;
-    if (isAdmin) return u._topRole !== 'super_admin' && u._topRole !== 'admin';
+    if (isAdmin) return u._topRole !== 'super_admin' && !u.role_change_locked;
     if (isModerator) return u._topRole === 'user'; // moderator can only act on plain users
+    return false;
+  };
+
+  const canChangeRole = (u: any) => {
+    if (u.user_id === currentUser?.id) return false;
+    if (u._topRole === 'super_admin') return false;
+    if (isSuperAdmin) return true;
+    if (isAdmin) return !u.role_change_locked;
     return false;
   };
 
@@ -303,8 +389,11 @@ const UserManagementPage: React.FC = () => {
             {filtered.map((u: any) => {
               const topRole    = u._topRole ?? 'user';
               const actionable = canActOn(u);
+              const roleChangeAllowed = canChangeRole(u);
               const isSelf     = u.user_id === currentUser?.id;
               const isFemale   = u.gender === 'Female';
+              const isRoleUpdating = assignRole.isPending && assignRole.variables?.userId === u.user_id;
+              const isProtectionUpdating = toggleRoleProtection.isPending && toggleRoleProtection.variables?.userId === u.user_id;
 
               return (
                 <div key={u.id} className="flex items-center gap-3 p-3 sm:p-4 hover:bg-muted/30 transition-colors">
@@ -330,6 +419,11 @@ const UserManagementPage: React.FC = () => {
                       <Badge className={cn('text-[9px] px-1.5 py-0 h-4 border flex-shrink-0', ROLE_BADGE[topRole] ?? ROLE_BADGE.user)}>
                         {topRole === 'super_admin'? '⭐ Super Admin': topRole === 'admin'? '👑 Admin': topRole === 'moderator'? '🛡 Moderator': 'User'}
                       </Badge>
+                      {u.role_change_locked && topRole === 'admin' && (
+                        <Badge className="text-[9px] px-1.5 py-0 h-4 border flex-shrink-0 bg-amber-100 text-amber-700 border-amber-300">
+                          Protected
+                        </Badge>
+                      )}
                     </div>
                     <div className="flex items-center gap-2 flex-wrap mt-0.5">
                       <span className={cn('border rounded-full px-2 py-0 text-[10px] font-medium leading-5', STATUS_COLOR[u.status] ?? STATUS_COLOR.pending)}>
@@ -350,8 +444,8 @@ const UserManagementPage: React.FC = () => {
                     {(isSuperAdmin || isAdmin) && !isSelf && (
                       <Select
                         value={topRole}
-                        disabled={topRole === 'super_admin'}
-                        onValueChange={role => assignRole.mutate({ userId: u.user_id, role, userName: u.full_name })}
+                        disabled={!roleChangeAllowed || isRoleUpdating}
+                        onValueChange={role => assignRole.mutate({ userId: u.user_id, role, userName: u.full_name, currentRole: topRole, roleChangeLocked: !!u.role_change_locked })}
                       >
                         <SelectTrigger className="h-7 text-xs w-[90px] sm:w-[110px]"><SelectValue /></SelectTrigger>
                         <SelectContent>
@@ -376,7 +470,7 @@ const UserManagementPage: React.FC = () => {
                     )}
 
                     {/* Overflow menu for more actions */}
-                    {(actionable || (isSuperAdmin && !isSelf)) && (
+                    {(actionable || roleChangeAllowed || (isSuperAdmin && !isSelf)) && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground">
@@ -417,6 +511,16 @@ const UserManagementPage: React.FC = () => {
                           {/* Super admin only */}
                           {isSuperAdmin && !isSelf && (
                             <>
+                              {topRole === 'admin' && (
+                                <DropdownMenuItem
+                                  className="text-amber-700 focus:text-amber-700"
+                                  onClick={() => toggleRoleProtection.mutate({ userId: u.user_id, locked: !u.role_change_locked, userName: u.full_name })}
+                                  disabled={isProtectionUpdating}
+                                >
+                                  {isProtectionUpdating ? <Loader2 size={13} className="mr-2 animate-spin" /> : <ShieldAlert size={13} className="mr-2" />}
+                                  {u.role_change_locked ? 'Remove Role Protection' : 'Protect Admin Role'}
+                                </DropdownMenuItem>
+                              )}
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
                                 className="text-info focus:text-info"

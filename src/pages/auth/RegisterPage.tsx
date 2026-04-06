@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, Phone, Lock, User, Loader2, MapPin, Mail } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
@@ -33,6 +33,8 @@ const RegisterPage: React.FC = () => {
 
   const { signUp } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirectTarget = searchParams.get('redirect') || '/feed';
 
   // 🔥 LOAD VILLAGES
   useEffect(() => {
@@ -226,7 +228,10 @@ const RegisterPage: React.FC = () => {
 
             <p className="text-sm text-center mt-4">
               Already have account?{' '}
-              <Link to="/login" className="text-primary font-medium">
+              <Link
+                to={redirectTarget !== '/feed' ? `/login?redirect=${encodeURIComponent(redirectTarget)}` : '/login'}
+                className="text-primary font-medium"
+              >
                 Login
               </Link>
             </p>

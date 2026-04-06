@@ -28,6 +28,8 @@ import { cn } from '@/lib/utils';
 import { compressImages } from '@/lib/imageCompression';
 import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
 import MediaLightbox, { MediaItem } from '@/components/MediaLightbox';
+import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
+import { formatIndiaDate } from '@/lib/dateTime';
 
 delete (L.Icon.Default.prototype as any)._getIconUrl;
 L.Icon.Default.mergeOptions({
@@ -106,8 +108,6 @@ const BusinessDirectoryPage: React.FC = () => {
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
   const isAdmin = role === 'admin' || role === 'super_admin';
-  // Only admin/super_admin can delete businesses (not moderator)
-  const canDeleteBusiness = role === 'admin' || role === 'super_admin';
 
   const [showForm, setShowForm] = useState(false);
   const [editingBiz, setEditingBiz] = useState<any | null>(null);
@@ -119,10 +119,13 @@ const BusinessDirectoryPage: React.FC = () => {
   const [selectedBusiness, setSelectedBusiness] = useState<any | null>(null);
   const [mapKey, setMapKey] = useState(0);
 
+  useOverlayBackNavigation(!!selectedBusiness, () => setSelectedBusiness(null), 'business-detail');
+
   // Image upload state
   const [imageFiles, setImageFiles] = useState<File[]>([]);
   const [imagePreviews, setImagePreviews] = useState<string[]>([]);
   const [uploadingImages, setUploadingImages] = useState(false);
+  const [locating, setLocating] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const formCardRef = useRef<HTMLDivElement>(null);
 
@@ -146,6 +149,12 @@ const BusinessDirectoryPage: React.FC = () => {
         .order('created_at', { ascending: false });
       return data ?? [];
     },
+  });
+
+  const visibleBusinesses = (businesses as any[]).filter((business: any) => {
+    if (isAdmin) return true;
+    if (business.is_verified) return true;
+    return business.owner_id === user?.id;
   });
 
   const resetForm = () => {
@@ -244,8 +253,9 @@ const BusinessDirectoryPage: React.FC = () => {
   const editMutation = useMutation({
     mutationFn: async () => {
       if (!editingBiz || !form.name.trim()) throw new Error('Business name is required');
+      if (!user?.id) throw new Error('Please sign in again and retry');
       const newImageUrls = await uploadImages();
-      const { error } = await supabase.from('businesses').update({
+      let query = supabase.from('businesses').update({
         name: form.name,
         category: form.category || 'Other',
         description: form.description || null,
@@ -257,6 +267,10 @@ const BusinessDirectoryPage: React.FC = () => {
         image_urls: editingBiz.image_urls?.concat(newImageUrls) ?? newImageUrls,
         updated_at: new Date().toISOString(),
       } as any).eq('id', editingBiz.id);
+      if (!isAdmin) {
+        query = query.eq('owner_id', user.id);
+      }
+      const { error } = await query;
       if (error) throw error;
     },
     onSuccess: () => {
@@ -277,11 +291,28 @@ const BusinessDirectoryPage: React.FC = () => {
 
   const deleteBusiness = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await supabase.from('businesses').delete().eq('id', id);
-      if (error) throw error;
+      if (!user?.id) throw new Error('Please sign in again and retry');
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      const accessToken = sessionData.session?.access_token;
+      if (!accessToken) throw new Error('Please sign in again and retry');
+
+      const { data, error } = await supabase.functions.invoke('business-delete', {
+        body: { businessId: id },
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      });
+      if (error) {
+        throw error;
+      }
+      return data as { businessId?: string };
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      const deletedId = data?.businessId ?? deleteBusinessId;
       setDeleteBusinessId(null);
+      setSelectedBusiness((prev: any) => prev?.id === deletedId ? null : prev);
+      setEditingBiz((prev: any) => prev?.id === deletedId ? null : prev);
       queryClient.invalidateQueries({ queryKey: ['businesses'] });
       toast.success('Business removed');
     },
@@ -306,7 +337,7 @@ const BusinessDirectoryPage: React.FC = () => {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const filtered = (businesses as any[]).filter((b: any) => {
+  const filtered = visibleBusinesses.filter((b: any) => {
     const matchSearch = !search || b.name?.toLowerCase().includes(search.toLowerCase()) ||
       b.description?.toLowerCase().includes(search.toLowerCase());
     const matchCat = filterCat === 'all' || b.category === filterCat;
@@ -314,6 +345,7 @@ const BusinessDirectoryPage: React.FC = () => {
   });
 
   const handleGeolocate = async () => {
+    setLocating(true);
     try {
       const location = await getCurrentLocation();
       setField('bizLat')(location.latitude.toFixed(6));
@@ -321,18 +353,21 @@ const BusinessDirectoryPage: React.FC = () => {
       toast.success('Location detected');
     } catch (error) {
       toast.error(getLocationErrorMessage(error));
+    } finally {
+      setLocating(false);
     }
   };
 
   const canEdit = (b: any) => isAdmin || b.owner_id === user?.id;
   const canManageBusiness = (b: any) => isAdmin || b.owner_id === user?.id;
+  const canDeleteBusiness = (b: any) => isAdmin || b.owner_id === user?.id;
 
   const isMutating = createMutation.isPending || editMutation.isPending || uploadingImages;
   const isUpdatingBusinessImages = updateBusinessImages.isPending;
 
   useEffect(() => {
     if (!selectedBusiness) return;
-    const nextSelected = (businesses as any[]).find((business: any) => business.id === selectedBusiness.id);
+    const nextSelected = visibleBusinesses.find((business: any) => business.id === selectedBusiness.id);
     if (!nextSelected) {
       setSelectedBusiness(null);
       return;
@@ -340,7 +375,7 @@ const BusinessDirectoryPage: React.FC = () => {
     if (nextSelected !== selectedBusiness) {
       setSelectedBusiness(nextSelected);
     }
-  }, [businesses, selectedBusiness]);
+  }, [selectedBusiness, visibleBusinesses]);
 
   const openBusinessDetails = (business: any) => {
     setSelectedBusiness(business);
@@ -356,7 +391,7 @@ const BusinessDirectoryPage: React.FC = () => {
   };
 
   const setBusinessDisplayImage = (business: any, index: number) => {
-    const nextUrls = moveItemToFront(business.image_urls ?? [], index);
+    const nextUrls = moveItemToFront((business.image_urls ?? []) as string[], index);
     saveBusinessImages(business, nextUrls);
   };
 
@@ -520,7 +555,7 @@ const BusinessDirectoryPage: React.FC = () => {
             <span className="text-sm font-medium text-foreground">Shop Location</span>
             <span className="text-xs text-muted-foreground">(optional)</span>
           </div>
-          <Button type="button" size="sm" variant="outline" className="h-8 w-full text-xs sm:h-7 sm:w-auto" onClick={handleGeolocate}>
+          <Button type="button" size="sm" variant="outline" className="h-8 w-full text-xs sm:h-7 sm:w-auto" onClick={handleGeolocate} loading={locating} loadingText="Detecting...">
             <Navigation size={11} className="mr-1" />Use My Location
           </Button>
         </div>
@@ -569,9 +604,9 @@ const BusinessDirectoryPage: React.FC = () => {
       <Button
         className="btn-primary-gradient w-full"
         onClick={() => isEdit ? editMutation.mutate() : createMutation.mutate()}
-        disabled={isMutating}
+        loading={isMutating}
+        loadingText={isEdit ? 'Saving Changes...' : uploadingImages ? 'Uploading Images...' : 'Submitting...'}
       >
-        {isMutating && <Loader2 size={14} className="mr-2 animate-spin" />}
         {isEdit ? 'Save Changes' : 'Submit for Listing'}
       </Button>
     </div>
@@ -693,6 +728,9 @@ const BusinessDirectoryPage: React.FC = () => {
                           <h4 className="truncate font-semibold text-sm text-foreground">{b.name}</h4>
                           {b.is_verified && <CheckCircle size={13} className="text-success flex-shrink-0" />}
                         </div>
+                        {!b.is_verified && canManageBusiness(b) && (
+                          <p className="mt-0.5 text-[11px] font-medium text-amber-600">Pending admin verification</p>
+                        )}
                         {b.owner_name && <p className="truncate text-xs text-muted-foreground">{b.owner_name}</p>}
                       </div>
                     </div>
@@ -736,7 +774,7 @@ const BusinessDirectoryPage: React.FC = () => {
                     )}
                     {b.updated_at && (
                       <span>
-                        Edited {new Date(b.updated_at).toLocaleDateString()}
+                        Edited {formatIndiaDate(b.updated_at)}
                       </span>
                     )}
                   </div>
@@ -781,7 +819,7 @@ const BusinessDirectoryPage: React.FC = () => {
                         <CheckCircle size={12} className="mr-1" />Verify
                       </Button>
                     )}
-                    {canDeleteBusiness && (
+                    {canDeleteBusiness(b) && (
                       <Button size="sm" variant="outline" className="h-8 px-3 text-xs border-destructive text-destructive hover:bg-destructive/10"
                         onClick={(e) => {
                           e.stopPropagation();
@@ -799,8 +837,8 @@ const BusinessDirectoryPage: React.FC = () => {
       )}
 
       {/* All Businesses Map */}
-      {!isLoading && businesses.length > 0 && (() => {
-        const mappedBizs = (businesses as any[]).filter((b: any) => b.latitude && b.longitude);
+      {!isLoading && visibleBusinesses.length > 0 && (() => {
+        const mappedBizs = visibleBusinesses.filter((b: any) => b.latitude && b.longitude);
         if (mappedBizs.length === 0) return null;
         const centerLat = mappedBizs.reduce((s: number, b: any) => s + Number(b.latitude), 0) / mappedBizs.length;
         const centerLng = mappedBizs.reduce((s: number, b: any) => s + Number(b.longitude), 0) / mappedBizs.length;
@@ -922,6 +960,11 @@ const BusinessDirectoryPage: React.FC = () => {
                         <CheckCircle size={11} />Verified
                       </span>
                     )}
+                    {!selectedBusiness.is_verified && canManageSelectedBusiness && (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-700">
+                        Pending admin verification
+                      </span>
+                    )}
                   </div>
 
                   {selectedBusiness.description && (
@@ -975,6 +1018,16 @@ const BusinessDirectoryPage: React.FC = () => {
                         }}
                       >
                         <Pencil size={12} className="mr-1" />Edit Business
+                      </Button>
+                    )}
+                    {canDeleteBusiness(selectedBusiness) && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-9 min-w-[140px] flex-1 text-xs border-destructive text-destructive hover:bg-destructive/10"
+                        onClick={() => setDeleteBusinessId(selectedBusiness.id)}
+                      >
+                        <Trash2 size={12} className="mr-1" />Delete Business
                       </Button>
                     )}
                   </div>

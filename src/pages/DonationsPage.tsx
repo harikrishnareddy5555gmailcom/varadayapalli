@@ -1100,6 +1100,8 @@ import { toast } from 'sonner';
 import { format, parseISO, startOfMonth, endOfMonth, isWithinInterval } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { compressImage } from '@/lib/imageCompression';
+import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
+import { formatIndiaDate, formatIndiaDateTime, getIndiaTodayDateInputValue } from '@/lib/dateTime';
 
 // ─── Bilingual labels (Telugu + English) ─────────────────────────────────────
 const LABELS = {
@@ -1335,7 +1337,7 @@ const fmt = (n: number) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n);
 const fmtShort = (n: number) =>
   n >= 100000 ? `₹${(n / 100000).toFixed(1)}L` : n >= 1000 ? `₹${(n / 1000).toFixed(1)}K` : `₹${n}`;
-const fmtDate = (d: string) => { try { return format(parseISO(d), 'dd MMM yyyy'); } catch { return d; } };
+const fmtDate = (d: string) => formatIndiaDate(d, d);
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 type Campaign = {
@@ -1358,6 +1360,7 @@ type CampaignStats = { totalDonations: number; totalExpenses: number; balance: n
 type DateFilter   = 'all' | 'this_month' | 'last_3_months';
 type AmountFilter = 'all' | 'under_1k' | '1k_10k' | 'above_10k';
 type View         = 'dashboard' | 'campaign_detail';
+type PdfLangMode  = 'te' | 'en' | 'both';
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const PAYMENT_METHODS = [
@@ -1416,6 +1419,481 @@ const svc = {
 };
 
 // ─── Micro Components ─────────────────────────────────────────────────────────
+const esc = (value: unknown) => String(value ?? '')
+  .replaceAll('&', '&amp;')
+  .replaceAll('<', '&lt;')
+  .replaceAll('>', '&gt;')
+  .replaceAll('"', '&quot;')
+  .replaceAll("'", '&#39;');
+
+const reportLabel = (mode: PdfLangMode, key: keyof typeof LABELS.en) => {
+  if (mode === 'te') return LABELS.te[key];
+  if (mode === 'en') return LABELS.en[key];
+  return `${LABELS.te[key]} / ${LABELS.en[key]}`;
+};
+
+const reportText = (mode: PdfLangMode, te: string, en: string) => {
+  if (mode === 'te') return te;
+  if (mode === 'en') return en;
+  return `${te} / ${en}`;
+};
+
+const loadExternalScript = (src: string) => new Promise<void>((resolve, reject) => {
+  const existing = document.querySelector(`script[src="${src}"]`) as HTMLScriptElement | null;
+  if (existing?.dataset.loaded === 'true') {
+    resolve();
+    return;
+  }
+
+  const script = existing ?? document.createElement('script');
+  if (!existing) {
+    script.src = src;
+    script.async = true;
+    document.head.appendChild(script);
+  }
+
+  script.onload = () => {
+    script.dataset.loaded = 'true';
+    resolve();
+  };
+  script.onerror = () => reject(new Error(`Failed to load script: ${src}`));
+});
+
+const openDonationPdfReport = async ({
+  mode,
+  villageName,
+  campaign,
+  donations,
+  expenses,
+  stats,
+}: {
+  mode: PdfLangMode;
+  villageName: string;
+  campaign: Campaign;
+  donations: Donation[];
+  expenses: Expense[];
+  stats: CampaignStats;
+}) => {
+  const topDonors = svc.topDonors(donations, 8);
+  const expenseByCategory = Object.entries(
+    expenses.reduce((acc, expense) => {
+      acc[expense.category] = (acc[expense.category] ?? 0) + Number(expense.amount);
+      return acc;
+    }, {} as Record<string, number>),
+  ).sort((a, b) => b[1] - a[1]);
+  const averageDonation = donations.length ? stats.totalDonations / donations.length : 0;
+  const progress = campaign.target_amount ? ((stats.totalDonations / campaign.target_amount) * 100) : null;
+  const generatedAt = formatIndiaDateTime(new Date());
+  const loadingToast = toast.loading('Preparing PDF...');
+
+  const html = `<!DOCTYPE html>
+  <html lang="${mode === 'te' ? 'te' : 'en'}">
+    <head>
+      <meta charset="UTF-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <title>${esc(campaign.title)} - ${esc(reportText(mode, 'విరాళాల నివేదిక', 'Donation Report'))}</title>
+      <style>
+        :root {
+          --ink: #14213d;
+          --muted: #52607a;
+          --line: #d8e1ee;
+          --panel: #f5f8fc;
+          --soft: #eef4fb;
+          --brand: #0f766e;
+          --brand-2: #14532d;
+          --danger: #b91c1c;
+        }
+        * { box-sizing: border-box; }
+        body {
+          margin: 0;
+          background: #eef3f8;
+          color: var(--ink);
+          font-family: "Noto Sans Telugu", "Nirmala UI", "Segoe UI", sans-serif;
+          line-height: 1.45;
+          padding: 24px;
+        }
+        .sheet {
+          max-width: 980px;
+          margin: 0 auto;
+          background: white;
+          border-radius: 24px;
+          overflow: hidden;
+          box-shadow: 0 24px 70px rgba(15, 23, 42, 0.14);
+        }
+        .hero {
+          background: linear-gradient(135deg, #0f766e, #1d4ed8);
+          color: white;
+          padding: 30px 32px 26px;
+        }
+        .hero h1 {
+          margin: 0;
+          font-size: 30px;
+          line-height: 1.15;
+        }
+        .hero p {
+          margin: 10px 0 0;
+          color: rgba(255,255,255,0.82);
+          font-size: 14px;
+        }
+        .meta {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+          gap: 12px;
+          margin-top: 22px;
+        }
+        .meta-card {
+          background: rgba(255,255,255,0.12);
+          border: 1px solid rgba(255,255,255,0.16);
+          border-radius: 16px;
+          padding: 14px 16px;
+        }
+        .meta-card .label {
+          font-size: 11px;
+          letter-spacing: 0.08em;
+          text-transform: uppercase;
+          color: rgba(255,255,255,0.72);
+        }
+        .meta-card .value {
+          margin-top: 6px;
+          font-size: 15px;
+          font-weight: 700;
+        }
+        .content {
+          padding: 28px 32px 36px;
+        }
+        .section {
+          margin-top: 26px;
+        }
+        .section:first-child {
+          margin-top: 0;
+        }
+        .section-title {
+          margin: 0 0 14px;
+          font-size: 18px;
+          font-weight: 800;
+        }
+        .summary-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+          gap: 12px;
+        }
+        .summary-card {
+          border: 1px solid var(--line);
+          background: linear-gradient(180deg, #ffffff, var(--panel));
+          border-radius: 18px;
+          padding: 16px;
+        }
+        .summary-card .label {
+          color: var(--muted);
+          font-size: 12px;
+        }
+        .summary-card .value {
+          margin-top: 6px;
+          font-size: 24px;
+          font-weight: 800;
+        }
+        .summary-card .sub {
+          margin-top: 4px;
+          color: var(--muted);
+          font-size: 12px;
+        }
+        .split {
+          display: grid;
+          grid-template-columns: 1.2fr 0.8fr;
+          gap: 16px;
+        }
+        .panel {
+          border: 1px solid var(--line);
+          border-radius: 18px;
+          background: var(--soft);
+          padding: 18px;
+        }
+        .chips {
+          display: flex;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .chip {
+          display: inline-flex;
+          align-items: center;
+          gap: 6px;
+          border-radius: 999px;
+          padding: 8px 12px;
+          background: white;
+          border: 1px solid var(--line);
+          font-size: 12px;
+          color: var(--muted);
+        }
+        table {
+          width: 100%;
+          border-collapse: collapse;
+          border-spacing: 0;
+          overflow: hidden;
+          border-radius: 18px;
+          border: 1px solid var(--line);
+        }
+        thead th {
+          background: #e7eef7;
+          color: var(--ink);
+          font-size: 12px;
+          text-align: left;
+          padding: 12px 14px;
+        }
+        tbody td {
+          border-top: 1px solid var(--line);
+          padding: 12px 14px;
+          font-size: 13px;
+          vertical-align: top;
+        }
+        tbody tr:nth-child(even) td {
+          background: #fbfdff;
+        }
+        .amount-positive {
+          color: var(--brand-2);
+          font-weight: 700;
+        }
+        .amount-negative {
+          color: var(--danger);
+          font-weight: 700;
+        }
+        .empty {
+          padding: 16px;
+          border: 1px dashed var(--line);
+          border-radius: 18px;
+          color: var(--muted);
+          text-align: center;
+          background: #fbfdff;
+        }
+        .footer {
+          margin-top: 28px;
+          padding-top: 14px;
+          border-top: 1px solid var(--line);
+          color: var(--muted);
+          font-size: 12px;
+          text-align: center;
+        }
+        @media print {
+          body {
+            background: white;
+            padding: 0;
+          }
+          .sheet {
+            max-width: none;
+            border-radius: 0;
+            box-shadow: none;
+          }
+          .hero, .content {
+            break-inside: avoid;
+          }
+        }
+        @media (max-width: 760px) {
+          body { padding: 0; }
+          .hero, .content { padding: 20px; }
+          .split { grid-template-columns: 1fr; }
+        }
+      </style>
+    </head>
+    <body>
+      <div class="sheet">
+        <div class="hero">
+          <h1>${esc(reportText(mode, 'విరాళాల నివేదిక', 'Donation Report'))}</h1>
+          <p>${esc(reportText(mode, 'గ్రామ విరాళాలు మరియు ఖర్చుల సమగ్ర నివేదిక', 'Well-organized donations and expenses report'))}</p>
+          <div class="meta">
+            <div class="meta-card">
+              <div class="label">${esc(reportText(mode, 'గ్రామం', 'Village'))}</div>
+              <div class="value">${esc(villageName)}</div>
+            </div>
+            <div class="meta-card">
+              <div class="label">${esc(reportText(mode, 'ప్రచారణ', 'Campaign'))}</div>
+              <div class="value">${esc(campaign.title)}</div>
+            </div>
+            <div class="meta-card">
+              <div class="label">${esc(reportText(mode, 'రిపోర్ట్ రూపొందించిన సమయం', 'Generated On'))}</div>
+              <div class="value">${esc(generatedAt)}</div>
+            </div>
+          </div>
+        </div>
+        <div class="content">
+          <div class="section">
+            <h2 class="section-title">${esc(reportLabel(mode, 'summary'))}</h2>
+            <div class="summary-grid">
+              <div class="summary-card">
+                <div class="label">${esc(reportLabel(mode, 'collected'))}</div>
+                <div class="value">${esc(fmt(stats.totalDonations))}</div>
+                <div class="sub">${esc(reportLabel(mode, 'donations'))}: ${esc(String(donations.length))}</div>
+              </div>
+              <div class="summary-card">
+                <div class="label">${esc(reportLabel(mode, 'spent'))}</div>
+                <div class="value">${esc(fmt(stats.totalExpenses))}</div>
+                <div class="sub">${esc(reportLabel(mode, 'expenses'))}: ${esc(String(expenses.length))}</div>
+              </div>
+              <div class="summary-card">
+                <div class="label">${esc(reportLabel(mode, 'balance'))}</div>
+                <div class="value">${esc(fmt(stats.balance))}</div>
+                <div class="sub">${esc(reportLabel(mode, 'totalDonors'))}: ${esc(String(stats.donorCount))}</div>
+              </div>
+              <div class="summary-card">
+                <div class="label">${esc(reportLabel(mode, 'goalProgress'))}</div>
+                <div class="value">${esc(progress === null ? '—' : `${progress.toFixed(1)}%`)}</div>
+                <div class="sub">${esc(reportLabel(mode, 'avgDonation'))}: ${esc(donations.length ? fmt(averageDonation) : '—')}</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="section split">
+            <div class="panel">
+              <h2 class="section-title">${esc(reportLabel(mode, 'topDonors'))}</h2>
+              ${topDonors.length
+                ? `<div class="chips">${topDonors.map((donor, index) => `
+                  <div class="chip">
+                    <strong>#${index + 1}</strong>
+                    <span>${esc(donor.name)}</span>
+                    <strong>${esc(fmt(donor.amount))}</strong>
+                  </div>`).join('')}</div>`
+                : `<div class="empty">${esc(reportLabel(mode, 'noDonations'))}</div>`}
+            </div>
+            <div class="panel">
+              <h2 class="section-title">${esc(reportLabel(mode, 'expenseByCategory'))}</h2>
+              ${expenseByCategory.length
+                ? `<div class="chips">${expenseByCategory.map(([category, amount]) => `
+                  <div class="chip">
+                    <span>${esc(category)}</span>
+                    <strong>${esc(fmt(amount))}</strong>
+                  </div>`).join('')}</div>`
+                : `<div class="empty">${esc(reportLabel(mode, 'noExpenses'))}</div>`}
+            </div>
+          </div>
+
+          <div class="section">
+            <h2 class="section-title">${esc(reportLabel(mode, 'donations'))}</h2>
+            ${donations.length ? `
+              <table>
+                <thead>
+                  <tr>
+                    <th>${esc(reportLabel(mode, 'date'))}</th>
+                    <th>${esc(reportLabel(mode, 'donorName'))}</th>
+                    <th>${esc(reportLabel(mode, 'paymentMethod'))}</th>
+                    <th>${esc(reportLabel(mode, 'notes'))}</th>
+                    <th>${esc(reportLabel(mode, 'amount'))}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${donations.map((donation) => `
+                    <tr>
+                      <td>${esc(fmtDate(donation.date))}</td>
+                      <td>${esc(donation.is_anonymous ? reportLabel(mode, 'anonymous') : donation.donor_name)}</td>
+                      <td>${esc(donation.payment_method)}</td>
+                      <td>${esc(donation.notes || '—')}</td>
+                      <td class="amount-positive">${esc(fmt(Number(donation.amount)))}</td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>
+            ` : `<div class="empty">${esc(reportLabel(mode, 'noDonationsDesc'))}</div>`}
+          </div>
+
+          <div class="section">
+            <h2 class="section-title">${esc(reportLabel(mode, 'expenses'))}</h2>
+            ${expenses.length ? `
+              <table>
+                <thead>
+                  <tr>
+                    <th>${esc(reportLabel(mode, 'date'))}</th>
+                    <th>${esc(reportLabel(mode, 'description'))}</th>
+                    <th>${esc(reportLabel(mode, 'category'))}</th>
+                    <th>${esc(reportLabel(mode, 'notes'))}</th>
+                    <th>${esc(reportLabel(mode, 'amount'))}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${expenses.map((expense) => `
+                    <tr>
+                      <td>${esc(fmtDate(expense.date))}</td>
+                      <td>${esc(expense.description)}</td>
+                      <td>${esc(expense.category)}</td>
+                      <td>${esc(expense.notes || '—')}</td>
+                      <td class="amount-negative">${esc(fmt(Number(expense.amount)))}</td>
+                    </tr>`).join('')}
+                </tbody>
+              </table>
+            ` : `<div class="empty">${esc(reportLabel(mode, 'noExpensesDesc'))}</div>`}
+          </div>
+
+          <div class="footer">
+            ${esc(reportText(mode, 'బ్రౌజర్ ప్రింట్ డైలాగ్‌లో Save as PDF ఎంచుకుని డౌన్‌లోడ్ చేయండి.', 'Use the browser print dialog and choose Save as PDF to download.'))}
+          </div>
+        </div>
+      </div>
+    </body>
+  </html>`;
+
+  try {
+    await Promise.all([
+      loadExternalScript('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'),
+      loadExternalScript('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js'),
+    ]);
+    const html2canvas = (window as any).html2canvas as ((element: HTMLElement, options?: Record<string, unknown>) => Promise<HTMLCanvasElement>) | undefined;
+    const jsPDF = (window as any).jspdf?.jsPDF as (new (...args: any[]) => any) | undefined;
+    if (!html2canvas || !jsPDF) {
+      throw new Error('PDF libraries did not load');
+    }
+
+    const parser = new DOMParser();
+    const parsed = parser.parseFromString(html, 'text/html');
+    const styleMarkup = parsed.head.innerHTML;
+    const bodyMarkup = parsed.body.innerHTML;
+
+    const container = document.createElement('div');
+    container.style.position = 'fixed';
+    container.style.left = '-10000px';
+    container.style.top = '0';
+    container.style.width = '794px';
+    container.style.zIndex = '-1';
+    container.innerHTML = `${styleMarkup}${bodyMarkup}`;
+    document.body.appendChild(container);
+
+    const sheet = container.querySelector('.sheet') as HTMLElement | null;
+    if (!sheet) {
+      throw new Error('Could not prepare the PDF layout');
+    }
+
+    const canvas = await html2canvas(sheet, {
+      scale: 2,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      logging: false,
+      windowWidth: 794,
+    });
+
+    const pdf = new jsPDF('p', 'mm', 'a4');
+    const pageWidth = pdf.internal.pageSize.getWidth();
+    const pageHeight = pdf.internal.pageSize.getHeight();
+    const imageWidth = pageWidth;
+    const imageHeight = (canvas.height * imageWidth) / canvas.width;
+    const imageData = canvas.toDataURL('image/png');
+
+    let remainingHeight = imageHeight;
+    let position = 0;
+    pdf.addImage(imageData, 'PNG', 0, position, imageWidth, imageHeight, undefined, 'FAST');
+    remainingHeight -= pageHeight;
+
+    while (remainingHeight > 0) {
+      position = remainingHeight - imageHeight;
+      pdf.addPage();
+      pdf.addImage(imageData, 'PNG', 0, position, imageWidth, imageHeight, undefined, 'FAST');
+      remainingHeight -= pageHeight;
+    }
+
+    const suffix = mode === 'te' ? 'telugu' : mode === 'en' ? 'english' : 'bilingual';
+    const safeName = campaign.title.toLowerCase().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'campaign';
+    pdf.save(`${safeName}-${suffix}-report.pdf`);
+
+    document.body.removeChild(container);
+    toast.success('PDF downloaded', { id: loadingToast });
+  } catch (error) {
+    toast.error(error instanceof Error ? error.message : 'PDF download failed', { id: loadingToast });
+  }
+};
+
 const StatCard: React.FC<{ label: string; value: string; sub?: string; icon: React.ReactNode; className?: string }> = ({ label, value, sub, icon, className }) => (
   <div className={cn('rounded-2xl p-4 flex items-start gap-3 border', className)}>
     <div className="p-2.5 rounded-xl bg-white/20 flex-shrink-0">{icon}</div>
@@ -1683,7 +2161,8 @@ const CampaignDetailView: React.FC<{
   onEditDonation: (d: Donation) => void; onDeleteDonation: (d: Donation) => void;
   onEditExpense: (e: Expense) => void; onDeleteExpense: (e: Expense) => void;
   onExport: (t: 'donations' | 'expenses') => void;
-}> = ({ campaign, donations, expenses, stats, colorIndex, canAddDonation, canAddExpense, canEdit, canDelete, onBack, onAddDonation, onAddExpense, onEditDonation, onDeleteDonation, onEditExpense, onDeleteExpense, onExport }) => {
+  onExportPdf: (mode: PdfLangMode) => void;
+}> = ({ campaign, donations, expenses, stats, colorIndex, canAddDonation, canAddExpense, canEdit, canDelete, onBack, onAddDonation, onAddExpense, onEditDonation, onDeleteDonation, onEditExpense, onDeleteExpense, onExport, onExportPdf }) => {
   const { T, lang } = useLang();
   const [search, setSearch]             = useState('');
   const [dateF,  setDateF]              = useState<DateFilter>('all');
@@ -1729,20 +2208,33 @@ const CampaignDetailView: React.FC<{
         </div>
       </div>
 
+      <div className="rounded-2xl border border-border bg-card/80 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-foreground">PDF Export</p>
+            <p className="text-xs text-muted-foreground">Download the report in Telugu, English, or bilingual format.</p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button variant="outline" size="sm" onClick={() => onExportPdf('te')}>
+              <Download size={13} className="mr-1.5" />PDF Telugu
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => onExportPdf('en')}>
+              <Download size={13} className="mr-1.5" />PDF English
+            </Button>
+            <Button size="sm" onClick={() => onExportPdf('both')} className="btn-primary-gradient">
+              <Download size={13} className="mr-1.5" />PDF Both
+            </Button>
+          </div>
+        </div>
+      </div>
+
       {/* Summary banner */}
       <div className={cn('rounded-2xl p-5 bg-gradient-to-br text-white', c.bg)}>
         {campaign.description && <p className="text-sm opacity-80 mb-4">{campaign.description}</p>}
         {/* Campaign images in detail view – clickable to open */}
         {campaign.image_urls && campaign.image_urls.length > 0 && (
-          <div className="mb-4 flex gap-2 flex-wrap">
-            {campaign.image_urls.map((url, i) => (
-              <a key={i} href={url} target="_blank" rel="noreferrer"
-                className="block w-28 h-18 rounded-xl overflow-hidden border-2 border-white/30 hover:border-white/70 transition-all flex-shrink-0"
-                style={{ width: 96, height: 64 }}>
-                <img src={url} alt={`Image ${i + 1}`} className="w-full h-full object-cover"
-                  onError={e => { (e.target as HTMLImageElement).style.display = 'none'; }} />
-              </a>
-            ))}
+          <div className="mb-4">
+            <ImageGallery urls={campaign.image_urls} />
           </div>
         )}
         <div className="grid grid-cols-3 gap-4">
@@ -2057,7 +2549,7 @@ const DonationDialog: React.FC<{
 }> = ({ open, onClose, campaigns, defaultCampaignId, upiId, qrCodeUrl, villageId, editData, onSubmit, loading }) => {
   const { T } = useLang();
   const isEdit = !!editData;
-  const blank = { donor_name: '', amount: '', date: format(new Date(), 'yyyy-MM-dd'), payment_method: 'cash', proof_url: '', notes: '', is_anonymous: false, campaign_id: defaultCampaignId ?? campaigns[0]?.id ?? '' };
+  const blank = { donor_name: '', amount: '', date: getIndiaTodayDateInputValue(), payment_method: 'cash', proof_url: '', notes: '', is_anonymous: false, campaign_id: defaultCampaignId ?? campaigns[0]?.id ?? '' };
   const [form, setForm] = useState(blank);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -2149,7 +2641,7 @@ const ExpenseDialog: React.FC<{
 }> = ({ open, onClose, campaigns, defaultCampaignId, villageId, currentBalance, editData, onSubmit, loading }) => {
   const { T } = useLang();
   const isEdit = !!editData;
-  const blank = { description: '', amount: '', date: format(new Date(), 'yyyy-MM-dd'), category: 'General', notes: '', proof_url: '', campaign_id: defaultCampaignId ?? campaigns[0]?.id ?? '' };
+  const blank = { description: '', amount: '', date: getIndiaTodayDateInputValue(), category: 'General', notes: '', proof_url: '', campaign_id: defaultCampaignId ?? campaigns[0]?.id ?? '' };
   const [form, setForm] = useState(blank);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -2299,7 +2791,7 @@ const DonationsPageInner: React.FC = () => {
   const isSuperAdmin = role === 'super_admin';
   const isAdmin      = role === 'admin';
   const isModerator  = role === 'moderator';
-  const canView      = isSuperAdmin || isAdmin || isModerator;
+  const canView      = !!profile;
 
   const [view,   setView]   = useState<View>('dashboard');
   const [selCamp, setSelCamp] = useState<Campaign | null>(null);
@@ -2310,6 +2802,11 @@ const DonationsPageInner: React.FC = () => {
   const [campDlg, setCampDlg] = useState<{ open: boolean; edit?: Campaign | null }>({ open: false });
   const [showPerms, setShowPerms] = useState(false);
   const [delTarget, setDelTarget] = useState<{ type: 'campaign' | 'donation' | 'expense'; item: Campaign | Donation | Expense } | null>(null);
+
+  const closeCampaignDetail = useCallback(() => {
+    setView('dashboard');
+    setSelCamp(null);
+  }, []);
 
   const villageId        = currentVillage?.id;
   const donationsEnabled = (currentVillage as any)?.donations_enabled ?? false;
@@ -2361,6 +2858,19 @@ const DonationsPageInner: React.FC = () => {
     if (type === 'donations') svc.csv(campDons.map(d => ({ donor_name: d.donor_name, amount: d.amount, date: d.date, payment_method: d.payment_method, notes: d.notes ?? '' })), `donations-${selCamp?.title}`);
     else svc.csv(campExps.map(e => ({ description: e.description, amount: e.amount, date: e.date, category: e.category, notes: e.notes ?? '' })), `expenses-${selCamp?.title}`);
   }, [campDons, campExps, selCamp]);
+  const handlePdfExport = useCallback((mode: PdfLangMode) => {
+    if (!selCamp || !currentVillage) return;
+    openDonationPdfReport({
+      mode,
+      villageName: currentVillage.name,
+      campaign: selCamp,
+      donations: campDons,
+      expenses: campExps,
+      stats: campStats ?? svc.stats(allDonations, allExpenses, selCamp.id),
+    });
+  }, [allDonations, allExpenses, campDons, campExps, campStats, currentVillage, selCamp]);
+
+  useOverlayBackNavigation(view === 'campaign_detail' && !!selCamp, closeCampaignDetail, 'donation-campaign-detail');
 
   const handleConfirmDel = () => {
     if (!delTarget) return;
@@ -2403,7 +2913,7 @@ const DonationsPageInner: React.FC = () => {
           stats={campStats} colorIndex={idx}
           canAddDonation={canAddDon} canAddExpense={canAddExp}
           canEdit={canEditItems} canDelete={canDelItems}
-          onBack={() => { setView('dashboard'); setSelCamp(null); }}
+          onBack={closeCampaignDetail}
           onAddDonation={() => setDonDlg({ open: true })}
           onAddExpense={() => setExpDlg({ open: true })}
           onEditDonation={d  => setDonDlg({ open: true, edit: d })}
@@ -2411,6 +2921,7 @@ const DonationsPageInner: React.FC = () => {
           onEditExpense={e   => setExpDlg({ open: true, edit: e })}
           onDeleteExpense={e  => setDelTarget({ type: 'expense', item: e })}
           onExport={handleExport}
+          onExportPdf={handlePdfExport}
         />
         <DonationDialog open={donDlg.open} onClose={() => setDonDlg({ open: false })} campaigns={campaigns} defaultCampaignId={selCamp.id} upiId={upiId} qrCodeUrl={qrCodeUrl} villageId={villageId!} editData={donDlg.edit} onSubmit={handleDonSubmit} loading={addDon.isPending || updDon.isPending} />
         <ExpenseDialog open={expDlg.open} onClose={() => setExpDlg({ open: false })} campaigns={campaigns} defaultCampaignId={selCamp.id} villageId={villageId!} currentBalance={campStats.balance} editData={expDlg.edit} onSubmit={handleExpSubmit} loading={addExp.isPending || updExp.isPending} />

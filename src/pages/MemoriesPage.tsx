@@ -1331,6 +1331,7 @@
 import React, {
   useState, useRef, useMemo, useCallback, useEffect,
 } from "react";
+import { Capacitor } from "@capacitor/core";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { formatDistanceToNow, format } from "date-fns";
 import {
@@ -1348,6 +1349,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { toast } from "sonner";
 import { compressImages } from "@/lib/imageCompression";
 import { useUploads } from "@/contexts/UploadContext";
+import { useOverlayBackNavigation } from "@/hooks/useOverlayBackNavigation";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1456,6 +1458,8 @@ function toEdgeFunctionErrorMessage(error: Error) {
   }
   return message;
 }
+
+const IS_NATIVE_APP = Capacitor.isNativePlatform();
 
 function scrollMemoriesViewportToTop(behavior: ScrollBehavior = "smooth") {
   const scrollContainer = document.getElementById("app-scroll-container");
@@ -1849,6 +1853,8 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
   const current = items[index];
   const isImage = current?.type === "image";
   const isVideoItem = current?.type === "video";
+
+  useOverlayBackNavigation(true, onClose, "memories-lightbox");
 
   const clampZoom = useCallback((next: number) => Math.min(4, Math.max(1, next)), []);
   const seekVideo = useCallback((seconds: number) => {
@@ -2403,15 +2409,22 @@ function MediaThumb({ item, onClick, className = "" }: { item: LightboxItem; onC
           src={item.url}
           className="w-full h-full object-cover opacity-80"
           preload="metadata"
-          controls
           playsInline
+          muted
         />
         {/* //<video src={item.url} className="w-full h-full object-cover opacity-80" muted preload="metadata" playsInline /> */}
         <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/35 transition-colors">
           <div className="w-10 h-10 rounded-full bg-white/90 shadow-lg flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={16} className="text-gray-800 ml-0.5" /></div>
         </div></>
       ) : (
-        <><img src={item.url} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
+        <><img
+          src={item.url}
+          alt=""
+          className="block w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+          loading={IS_NATIVE_APP ? "eager" : "lazy"}
+          decoding="async"
+          referrerPolicy="no-referrer"
+        />
         <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
         <ZoomIn size={14} className="absolute bottom-1.5 right-1.5 text-white opacity-0 group-hover:opacity-90 drop-shadow transition-opacity" /></>
       )}
@@ -2483,7 +2496,14 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
               <div className="w-14 h-14 rounded-full bg-white/90 shadow-2xl flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={24} className="text-gray-800 ml-0.5" /></div>
             </div></>
           ) : (
-            <><img src={item.url} alt="" className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500" loading="lazy" />
+            <><img
+              src={item.url}
+              alt=""
+              className="block w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
+              loading={IS_NATIVE_APP ? "eager" : "lazy"}
+              decoding="async"
+              referrerPolicy="no-referrer"
+            />
             <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors flex items-end justify-end p-2">
               <div className="bg-black/40 text-white rounded-full p-1.5 opacity-0 group-hover:opacity-100 transition-opacity"><ZoomIn size={13} /></div>
             </div></>
@@ -2600,7 +2620,14 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
               <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/30 transition-colors">
                 <div className="w-8 h-8 rounded-full bg-white/90 flex items-center justify-center"><Play size={14} className="text-gray-800 ml-0.5" /></div>
               </div></>
-          : <><img src={first.url} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
+          : <><img
+              src={first.url}
+              alt=""
+              className="block w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              loading={IS_NATIVE_APP ? "eager" : "lazy"}
+              decoding="async"
+              referrerPolicy="no-referrer"
+            />
               {mediaItems.length > 1 && <div className="absolute top-1.5 right-1.5 bg-black/60 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">+{mediaItems.length - 1}</div>}</>}
 
         {/* Persistent bottom info bar — visible always when gridCols===3 is too small for text */}

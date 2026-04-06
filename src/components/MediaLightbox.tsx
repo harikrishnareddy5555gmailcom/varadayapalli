@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, RotateCcw, Play } from 'lucide-react';
+import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 
 export interface MediaItem {
   url: string;
@@ -19,6 +20,8 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const viewerRef = useRef<HTMLDivElement>(null);
+
+  useOverlayBackNavigation(true, onClose, 'media-lightbox');
 
   const current = items[idx];
 

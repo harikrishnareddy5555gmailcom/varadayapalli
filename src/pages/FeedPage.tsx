@@ -1668,6 +1668,8 @@ import {
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { broadcastVillageNotification, buildNotificationPath } from '@/lib/notifications';
+import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
+import { buildPublicPostShareUrl } from '@/lib/shareLinks';
 
 // ---- Types ----
 interface PostWithAuthor {
@@ -1927,7 +1929,8 @@ const CreatePost: React.FC = () => {
             variant="outline"
             className="h-7 rounded-lg border-amber-300/60 bg-amber-50 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100"
             onClick={() => handlePost(true)}
-            disabled={isPending}
+            loading={isPending}
+            loadingText={uploading ? 'Uploading…' : 'Posting…'}
           >
             <Megaphone size={12} className="mr-1" />
             Announce
@@ -2180,6 +2183,8 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
     resetViewport();
   };
 
+  useOverlayBackNavigation(!!lightboxSrc, resetLightbox, 'feed-lightbox');
+
   const toggleZoom = () => {
     setZoomLevel((current) => {
       const next = current > 1 ? 1 : 2;
@@ -2197,29 +2202,6 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
     }
     lastTapTime.current = now;
   };
-
-  useEffect(() => {
-    const overlayWindow = window as typeof window & { __vcOverlayOpen?: boolean };
-
-    if (!lightboxSrc) {
-      overlayWindow.__vcOverlayOpen = false;
-      return;
-    }
-
-    overlayWindow.__vcOverlayOpen = true;
-    window.history.pushState({ ...(window.history.state ?? {}), __feedImageOpen: true }, "", window.location.href);
-
-    const handlePopState = () => {
-      overlayWindow.__vcOverlayOpen = false;
-      resetLightbox();
-    };
-
-    window.addEventListener('popstate', handlePopState);
-    return () => {
-      overlayWindow.__vcOverlayOpen = false;
-      window.removeEventListener('popstate', handlePopState);
-    };
-  }, [lightboxSrc]);
 
   useEffect(() => {
     if (lightboxIndex === null) return;
@@ -2666,7 +2648,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
           <button
             className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 dark:bg-white/[0.05] dark:hover:bg-primary/15"
             onClick={async () => {
-              const shareUrl = `${window.location.origin}/share/post/${post.id}`;
+              const shareUrl = buildPublicPostShareUrl(post.id);
               const text = `${post.profiles?.full_name ?? 'Someone'} posted: ${post.content.slice(0, 120)}${post.content.length > 120 ? '…' : ''}`;
               if (navigator.share) {
                 try {

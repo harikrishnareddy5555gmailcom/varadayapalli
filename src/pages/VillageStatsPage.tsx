@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { startOfWeek } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { formatIndiaDateShort } from '@/lib/dateTime';
 
 interface StatCardProps {
   icon: React.ReactNode;
@@ -247,7 +248,7 @@ const VillageStatsPage: React.FC = () => {
                       </span>
                     )}
                     <span className="text-xs text-muted-foreground ml-auto">
-                      {new Date(item.date).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+                      {formatIndiaDateShort(item.date)}
                     </span>
                   </div>
                 </div>

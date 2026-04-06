@@ -5,7 +5,7 @@ import {
   Briefcase, Calendar, AlertTriangle, Building2,
   LogOut, MapPin, BarChart3, Globe,
   Menu, X, DollarSign, BookUser, Sun, Moon, ShieldAlert,
-  BookHeart, Vote, CreditCard
+  BookHeart, Vote, CreditCard, Trophy
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
@@ -13,6 +13,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import varadayapalliLogo from '@/assets/varadayapalli-logo.png';
 import { cn } from '@/lib/utils';
 import NotificationsBell from '@/components/NotificationsBell';
+import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 
 interface NavItem {
   to: string;
@@ -28,6 +29,7 @@ const navItems: NavItem[] = [
   { to: '/stats', icon: <BarChart3 size={18} />, label: 'Village Stats', labelTe: 'గ్రామ గణాంకాలు' },
   { to: '/memories', icon: <BookHeart size={18} />, label: 'Memories', labelTe: 'జ్ఞాపకాలు' },
   { to: '/polls', icon: <Vote size={18} />, label: 'Polls', labelTe: 'ఓటింగ్' },
+  { to: '/games', icon: <Trophy size={18} />, label: 'Games', labelTe: 'ఆటలు' },
   { to: '/discussions', icon: <MessageSquare size={18} />, label: 'Discussions', labelTe: 'చర్చలు' },
   { to: '/events', icon: <Calendar size={18} />, label: 'Events', labelTe: 'కార్యక్రమాలు' },
   { to: '/complaints', icon: <AlertTriangle size={18} />, label: 'Complaints', labelTe: 'ఫిర్యాదులు' },
@@ -187,6 +189,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
+
+  useOverlayBackNavigation(sidebarOpen, () => setSidebarOpen(false), 'mobile-sidebar');
 
   // Map page needs overflow-hidden so the map can fill the exact remaining height
   const isMapPage = location.pathname === '/map';
