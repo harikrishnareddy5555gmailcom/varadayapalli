@@ -2235,25 +2235,21 @@
 
 // export default GamesPage;
 
-
 import React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft, ChevronRight, Clock, Edit2, Minus, MicVocal, Play, Pause, Square,
-  Plus, Shield, Trash2, Trophy, Users, Zap, Star, RotateCcw, UserCheck,
-  UserX, Radio, CheckCircle2, Circle, AlertCircle, Swords, Flag,
+  ArrowLeft, ChevronRight, Clock, Edit2, Play, Pause, Square,
+  Plus, Trash2, Trophy, Zap, RotateCcw, Radio, Shield,
 } from 'lucide-react';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel,
   AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
-import { formatIndiaDateTime } from '@/lib/dateTime';
 import { supabase } from '@/services/supabaseService';
 import { toast } from 'sonner';
 
@@ -2336,13 +2332,13 @@ const SCORE_ACTIONS: Record<string, { label: string; points: number; type: strin
     { label: '+1 Tackle', points: 1, type: 'tackle', color: '#f97316' },
   ],
   cricket: [
-    { label: '1', points: 1, type: 'run', color: '#6b7280' },
-    { label: '2', points: 2, type: 'run', color: '#6b7280' },
-    { label: '3', points: 3, type: 'run', color: '#6b7280' },
+    { label: '0 Dot', points: 0, type: 'run', color: '#6b7280' },
+    { label: '1 Run', points: 1, type: 'run', color: '#6b7280' },
+    { label: '2 Runs', points: 2, type: 'run', color: '#6b7280' },
+    { label: '3 Runs', points: 3, type: 'run', color: '#6b7280' },
     { label: '4 Boundary', points: 4, type: 'four', color: '#3b82f6' },
     { label: '6 Six!', points: 6, type: 'six', color: '#8b5cf6' },
-    { label: 'Wicket', points: -1, type: 'wicket', color: '#ef4444' },
-    { label: 'Wide', points: 1, type: 'wide', color: '#f97316' },
+    { label: 'Wide +1', points: 1, type: 'wide', color: '#f97316' },
     { label: 'No Ball', points: 1, type: 'no_ball', color: '#eab308' },
   ],
   volleyball: [
@@ -2364,6 +2360,17 @@ const SCORE_ACTIONS: Record<string, { label: string; points: number; type: strin
     { label: '-1', points: -1, type: 'penalty', color: '#ef4444' },
   ],
 };
+
+const WICKET_TYPES = ['bowled', 'caught', 'lbw', 'run_out', 'stumped', 'hit_wicket', 'retired_hurt'];
+
+const PERMISSION_LABELS = [
+  { key: 'can_manage_game' as const, label: '🎮 Manage Game' },
+  { key: 'can_manage_teams' as const, label: '🛡️ Teams' },
+  { key: 'can_update_scores' as const, label: '⚡ Scores' },
+  { key: 'can_control_timer' as const, label: '⏱️ Timer' },
+  { key: 'can_add_commentary' as const, label: '🎙️ Commentary' },
+  { key: 'can_upload_memories' as const, label: '📸 Memories' },
+];
 
 // ─── Utility ──────────────────────────────────────────────────────────────────
 
@@ -2426,12 +2433,18 @@ const Divider: React.FC = () => (
   <div style={{ height: 1, background: 'var(--border)', margin: '0 -1px' }} />
 );
 
+const selectStyle: React.CSSProperties = {
+  height: 40, borderRadius: 8, border: '1.5px solid var(--border)',
+  background: 'var(--background)', padding: '0 10px', fontSize: 13, width: '100%',
+  color: 'var(--foreground)',
+};
+
 // ─── Screen type ──────────────────────────────────────────────────────────────
 
 type Screen =
   | { type: 'dashboard' }
   | { type: 'create'; editing?: GameRow }
-  | { type: 'match'; gameId: string; tab: 'live' | 'teams' | 'players' | 'commentary' | 'result' };
+  | { type: 'match'; gameId: string; tab: 'live' | 'teams' | 'players' | 'commentary' | 'permissions' | 'result' };
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
@@ -2452,7 +2465,6 @@ const GamesPage: React.FC = () => {
     return () => clearInterval(id);
   }, []);
 
-  // ── Queries ──
   const gamesQuery = useQuery({
     queryKey: ['games', villageId],
     enabled: !!villageId,
@@ -2534,6 +2546,9 @@ const GamesPage: React.FC = () => {
       setDeleteGameId(null);
       if (screen.type === 'match' && screen.gameId === deleteGameId) setScreen({ type: 'dashboard' });
       qc.invalidateQueries({ queryKey: ['games'] });
+      qc.invalidateQueries({ queryKey: ['game-teams-all'] });
+      qc.invalidateQueries({ queryKey: ['game-scores-all'] });
+      qc.invalidateQueries({ queryKey: ['game-timers-all'] });
       toast.success('Game deleted');
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to delete game'),
@@ -2541,7 +2556,6 @@ const GamesPage: React.FC = () => {
 
   const filteredGames = games.filter(g => statusFilter === 'all' ? true : g.status === statusFilter);
 
-  // ── Render routing ──
   if (screen.type === 'create') {
     return (
       <GameCreateScreen
@@ -2572,7 +2586,7 @@ const GamesPage: React.FC = () => {
     );
   }
 
-  // Dashboard
+  // ── Dashboard ──
   return (
     <div style={{ maxWidth: 900, margin: '0 auto', padding: '16px 12px 80px' }}>
       {/* Header */}
@@ -2593,6 +2607,16 @@ const GamesPage: React.FC = () => {
             <Plus size={16} /> New Game
           </button>
         )}
+      </div>
+
+      {/* Stats row */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 20 }}>
+        {([['ongoing', '🟢 Live', '#22c55e'], ['planned', '🟡 Upcoming', '#f59e0b'], ['completed', '✓ Done', '#6b7280']] as const).map(([status, label, color]) => (
+          <div key={status} style={{ padding: '12px 14px', borderRadius: 14, border: `1.5px solid ${color}30`, background: `${color}08`, textAlign: 'center' }}>
+            <div style={{ fontSize: 22, fontWeight: 900, color }}>{games.filter(g => g.status === status).length}</div>
+            <div style={{ fontSize: 12, color: 'var(--muted-foreground)', fontWeight: 600 }}>{label}</div>
+          </div>
+        ))}
       </div>
 
       {/* Filter tabs */}
@@ -2623,12 +2647,10 @@ const GamesPage: React.FC = () => {
             const gTeams = teamsForGame(game.id);
             const timer = timerForGame(game.id);
             const timerSecs = getTimerSeconds(game, timer);
-            const color = gTeams[0]?.color_tag ?? '#3b82f6';
 
             return (
               <Card key={game.id} style={{ borderLeft: `4px solid ${statusColor(game.status)}` }}>
                 <div style={{ padding: '16px 20px' }}>
-                  {/* Top row */}
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -2646,7 +2668,6 @@ const GamesPage: React.FC = () => {
                     )}
                   </div>
 
-                  {/* Score row */}
                   {gTeams.length > 0 ? (
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
                       {gTeams.slice(0, 2).map((team, i) => {
@@ -2664,6 +2685,11 @@ const GamesPage: React.FC = () => {
                                 {isWinner ? '🏆 ' : ''}{team.name}
                               </div>
                               {team.captain_name && <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>C: {team.captain_name}</div>}
+                              {game.game_type === 'cricket' && (
+                                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                                  {team.wickets ?? 0} wkts · {team.overs ?? 0} ovs
+                                </div>
+                              )}
                             </div>
                             <div style={{ fontSize: 28, fontWeight: 900, color: teamColor, fontVariantNumeric: 'tabular-nums' }}>{total}</div>
                           </div>
@@ -2676,7 +2702,6 @@ const GamesPage: React.FC = () => {
                     </div>
                   )}
 
-                  {/* Actions */}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     <button
                       onClick={() => setScreen({ type: 'match', gameId: game.id, tab: game.status === 'ongoing' ? 'live' : 'teams' })}
@@ -2702,12 +2727,11 @@ const GamesPage: React.FC = () => {
         </div>
       )}
 
-      {/* Delete dialog */}
       <AlertDialog open={!!deleteGameId} onOpenChange={open => !open && setDeleteGameId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this game?</AlertDialogTitle>
-            <AlertDialogDescription>All teams, players, scores, and commentary will be permanently removed.</AlertDialogDescription>
+            <AlertDialogDescription>All teams, players, scores, commentary, and permissions will be permanently removed.</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={deleteGame.isPending}>Cancel</AlertDialogCancel>
@@ -2820,20 +2844,9 @@ const GameCreateScreen: React.FC<{
           </div>
         </Field>
 
-        {/* Game-type-specific hints */}
         {form.game_type === 'cricket' && (
           <div style={{ padding: 14, borderRadius: 12, background: '#3b82f610', border: '1.5px solid #3b82f630', fontSize: 13 }}>
-            🏏 <strong>Cricket mode:</strong> Overs, runs, wickets tracking. Set overs limit below.
-          </div>
-        )}
-        {form.game_type === 'kabaddi' && (
-          <div style={{ padding: 14, borderRadius: 12, background: '#f9731610', border: '1.5px solid #f9731630', fontSize: 13 }}>
-            🤼 <strong>Kabaddi mode:</strong> Raid, super raid, tackle, bonus buttons ready. Set match duration below.
-          </div>
-        )}
-        {form.game_type === 'volleyball' && (
-          <div style={{ padding: 14, borderRadius: 12, background: '#22c55e10', border: '1.5px solid #22c55e30', fontSize: 13 }}>
-            🏐 <strong>Volleyball mode:</strong> Set-by-set scoring. 6 players per side.
+            🏏 <strong>Cricket mode:</strong> Full ball-by-ball controls with bowling/batting team, striker, bowler, wicket tracking.
           </div>
         )}
 
@@ -2884,13 +2897,12 @@ const GameCreateScreen: React.FC<{
 
 const MatchScreen: React.FC<{
   game: GameRow; tab: string;
-  onTabChange: (t: 'live' | 'teams' | 'players' | 'commentary' | 'result') => void;
+  onTabChange: (t: 'live' | 'teams' | 'players' | 'commentary' | 'permissions' | 'result') => void;
   onBack: () => void; onEdit: () => void; onDelete: () => void;
   userId: string; isAdminLevel: boolean; now: number;
 }> = ({ game, tab, onTabChange, onBack, onEdit, onDelete, userId, isAdminLevel, now }) => {
   const qc = useQueryClient();
 
-  // ── Queries ──
   const teamsQuery = useQuery({
     queryKey: ['game-teams', game.id],
     queryFn: async () => {
@@ -2994,7 +3006,6 @@ const MatchScreen: React.FC<{
   const timerSecs = getTimerSecs();
   const leadingTeam = teams.length > 0 ? teams.reduce((best, t) => getTeamTotal(t.id) > getTeamTotal(best.id) ? t : best, teams[0]) : null;
 
-  // Timer mutations
   const startTimer = useMutation({
     mutationFn: async () => {
       if (timer) {
@@ -3030,7 +3041,6 @@ const MatchScreen: React.FC<{
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
-  // Game status mutation
   const setStatus = useMutation({
     mutationFn: async (status: 'planned' | 'ongoing' | 'completed') => {
       const patch: Record<string, unknown> = { status };
@@ -3047,12 +3057,12 @@ const MatchScreen: React.FC<{
     { key: 'teams', label: '🛡️ Teams' },
     { key: 'players', label: '👤 Players' },
     { key: 'commentary', label: '🎙️ Commentary' },
+    ...(canManage ? [{ key: 'permissions', label: '🔑 Permissions' }] : []),
     ...(game.status === 'completed' ? [{ key: 'result', label: '🏆 Result' }] : []),
   ];
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto', padding: '16px 12px 80px' }}>
-      {/* Back + Header */}
       <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted-foreground)', fontWeight: 600, fontSize: 14, marginBottom: 16, padding: 0 }}>
         <ArrowLeft size={16} /> All Games
       </button>
@@ -3074,7 +3084,7 @@ const MatchScreen: React.FC<{
         )}
       </div>
 
-      {/* Admin match controls */}
+      {/* Match controls */}
       {canManage && (
         <div style={{ display: 'flex', gap: 8, margin: '14px 0', flexWrap: 'wrap' }}>
           {game.status === 'planned' && (
@@ -3118,7 +3128,6 @@ const MatchScreen: React.FC<{
         ))}
       </div>
 
-      {/* Tab content */}
       {tab === 'live' && (
         <LiveTab game={game} teams={teams} scores={scores} timer={timer} timerSecs={timerSecs} members={members} cricketState={cricketState} canScores={canScores} userId={userId} qc={qc} now={now} />
       )}
@@ -3130,6 +3139,9 @@ const MatchScreen: React.FC<{
       )}
       {tab === 'commentary' && (
         <CommentaryTab game={game} teams={teams} commentary={commentary} villageMembers={villageMembers} canCommentary={canCommentary} userId={userId} qc={qc} />
+      )}
+      {tab === 'permissions' && canManage && (
+        <PermissionsTab game={game} permissions={permissions} villageMembers={villageMembers} userId={userId} isAdminLevel={isAdminLevel} qc={qc} />
       )}
       {tab === 'result' && (
         <ResultTab game={game} teams={teams} scores={scores} members={members} />
@@ -3147,11 +3159,35 @@ const LiveTab: React.FC<{
 }> = ({ game, teams, scores, timer, timerSecs, members, cricketState, canScores, userId, qc }) => {
 
   const [selectedTeamId, setSelectedTeamId] = React.useState<string>('');
-  const recentEvents = scores.slice(0, 8);
+  // Wicket dialog state
+  const [wicketDialog, setWicketDialog] = React.useState(false);
+  const [wicketType, setWicketType] = React.useState('bowled');
+  const [outPlayerId, setOutPlayerId] = React.useState('');
+  // Cricket setup state
+  const [cricketSetup, setCricketSetup] = React.useState({
+    batting_team_id: cricketState?.batting_team_id ?? '',
+    bowling_team_id: cricketState?.bowling_team_id ?? '',
+    striker_member_id: cricketState?.striker_member_id ?? '',
+    non_striker_member_id: cricketState?.non_striker_member_id ?? '',
+    bowler_member_id: cricketState?.bowler_member_id ?? '',
+  });
 
   React.useEffect(() => {
     if (teams.length > 0 && !selectedTeamId) setSelectedTeamId(teams[0].id);
   }, [teams, selectedTeamId]);
+
+  // Sync cricket setup when state loads
+  React.useEffect(() => {
+    if (cricketState) {
+      setCricketSetup({
+        batting_team_id: cricketState.batting_team_id ?? '',
+        bowling_team_id: cricketState.bowling_team_id ?? '',
+        striker_member_id: cricketState.striker_member_id ?? '',
+        non_striker_member_id: cricketState.non_striker_member_id ?? '',
+        bowler_member_id: cricketState.bowler_member_id ?? '',
+      });
+    }
+  }, [cricketState]);
 
   const getTeamTotal = (teamId: string) =>
     (teams.find(t => t.id === teamId)?.score_adjustment ?? 0) +
@@ -3160,29 +3196,55 @@ const LiveTab: React.FC<{
   const getTeamWickets = (teamId: string) =>
     scores.filter(s => s.team_id === teamId && s.score_type === 'wicket').length;
 
+  const getPlayingMembers = (teamId: string) => members.filter(m => m.team_id === teamId);
+
+  // ── Score insert - FIX: timestamp is generated server-side via DEFAULT now() ──
+  // The 400 error was caused by missing required fields or wrong column names.
+  // We send only the fields the table expects; timestamp uses DB default.
   const addScore = useMutation({
     mutationFn: async ({ teamId, points, type, description }: { teamId: string; points: number; type: string; description?: string }) => {
-      if (!teamId) throw new Error('Select a team');
-      const { error } = await supabase.from('scores').insert({
-        game_id: game.id, team_id: teamId, points,
-        score_type: type, description: description ?? null, created_by: userId,
-      });
+      if (!teamId) throw new Error('Select a team first');
+      const payload: Record<string, unknown> = {
+        game_id: game.id,
+        team_id: teamId,
+        points: Number(points),
+        score_type: type,
+        description: description ?? null,
+        created_by: userId,
+      };
+      // Include over_marker for cricket
+      if (game.game_type === 'cricket' && cricketState) {
+        payload.over_marker = `${cricketState.current_over}.${cricketState.current_ball_in_over + 1}`;
+      }
+      const { error } = await supabase.from('scores').insert(payload);
       if (error) throw error;
 
-      // Cricket: update wickets on teams table if wicket event
+      // Update wickets count on game_teams if this is a wicket event
       if (type === 'wicket') {
         const team = teams.find(t => t.id === teamId);
         if (team) {
           await supabase.from('game_teams').update({ wickets: (team.wickets ?? 0) + 1 }).eq('id', teamId);
         }
       }
+
+      // Advance cricket ball counter
+      if (game.game_type === 'cricket' && cricketState && type !== 'wide' && type !== 'no_ball') {
+        const nextBall = (cricketState.current_ball_in_over ?? 0) + 1;
+        const completedOver = nextBall >= 6;
+        await supabase.from('game_cricket_states').update({
+          current_ball_in_over: completedOver ? 0 : nextBall,
+          current_over: completedOver ? (cricketState.current_over ?? 0) + 1 : (cricketState.current_over ?? 0),
+          ...(type === 'wicket' ? { last_wicket_type: wicketType, last_out_member_id: outPlayerId || null } : {}),
+        }).eq('id', cricketState.id);
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['game-scores', game.id] });
       qc.invalidateQueries({ queryKey: ['game-scores-all'] });
       qc.invalidateQueries({ queryKey: ['game-teams', game.id] });
+      qc.invalidateQueries({ queryKey: ['game-cricket-state', game.id] });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to score'),
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to add score'),
   });
 
   const undoScore = useMutation({
@@ -3190,29 +3252,95 @@ const LiveTab: React.FC<{
       const { error } = await supabase.from('scores').delete().eq('id', scoreId);
       if (error) throw error;
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['game-scores', game.id] }); qc.invalidateQueries({ queryKey: ['game-scores-all'] }); toast.success('Score undone'); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['game-scores', game.id] });
+      qc.invalidateQueries({ queryKey: ['game-scores-all'] });
+      toast.success('Score undone');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+  });
+
+  const saveCricketSetup = useMutation({
+    mutationFn: async () => {
+      if (!cricketSetup.batting_team_id || !cricketSetup.bowling_team_id)
+        throw new Error('Select batting and bowling teams');
+      const payload = {
+        game_id: game.id,
+        batting_team_id: cricketSetup.batting_team_id || null,
+        bowling_team_id: cricketSetup.bowling_team_id || null,
+        striker_member_id: cricketSetup.striker_member_id || null,
+        non_striker_member_id: cricketSetup.non_striker_member_id || null,
+        bowler_member_id: cricketSetup.bowler_member_id || null,
+        current_over: cricketState?.current_over ?? 0,
+        current_ball_in_over: cricketState?.current_ball_in_over ?? 0,
+        last_wicket_type: cricketState?.last_wicket_type ?? null,
+        last_out_member_id: cricketState?.last_out_member_id ?? null,
+      };
+      const { error } = await supabase.from('game_cricket_states').upsert(payload, { onConflict: 'game_id' });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['game-cricket-state', game.id] });
+      toast.success('Cricket setup saved');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to save cricket setup'),
+  });
+
+  const swapBatters = useMutation({
+    mutationFn: async () => {
+      if (!cricketState) throw new Error('No cricket state found');
+      const { error } = await supabase.from('game_cricket_states').update({
+        striker_member_id: cricketState.non_striker_member_id,
+        non_striker_member_id: cricketState.striker_member_id,
+      }).eq('id', cricketState.id);
+      if (error) throw error;
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['game-cricket-state', game.id] }); toast.success('Batters swapped'); },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
   const actions = SCORE_ACTIONS[game.game_type] ?? SCORE_ACTIONS.custom;
   const scoreActions = actions.filter(a => a.type !== 'wicket');
-  const wicketActions = actions.filter(a => a.type === 'wicket');
-
   const maxScore = teams.length > 0 ? Math.max(...teams.map(t => getTeamTotal(t.id)), 1) : 1;
 
   const scoreEventLabel = (s: ScoreRow) => {
-    const team = teams.find(t => t.id === s.team_id);
-    const color = team?.color_tag ?? '#6b7280';
-    const icons: Record<string, string> = { six: '💥 Six!', four: '🔵 Four', wicket: '🔴 Wicket', raid: '⚡ Raid', super_raid: '🚀 Super Raid', tackle: '💪 Tackle', bonus: '⭐ Bonus', point: '✅ Point', wide: '↔️ Wide', no_ball: '🚫 No Ball', tag: '🏃 Tag' };
-    return { label: icons[s.score_type] ?? `+${s.points}`, color };
+    const icons: Record<string, string> = {
+      six: '💥 Six!', four: '🔵 Four', wicket: '🔴 Wicket', run: '🏃 Run',
+      raid: '⚡ Raid', super_raid: '🚀 Super Raid', tackle: '💪 Tackle', bonus: '⭐ Bonus',
+      point: '✅ Point', wide: '↔️ Wide', no_ball: '🚫 No Ball', tag: '🏃 Tag', place: '🏅 Place',
+    };
+    return icons[s.score_type] ?? `+${s.points}`;
   };
+
+  const handleWicketClick = () => {
+    if (game.game_type === 'cricket') {
+      setWicketDialog(true);
+    } else {
+      addScore.mutate({ teamId: selectedTeamId, points: 0, type: 'wicket', description: 'Wicket' });
+    }
+  };
+
+  const confirmWicket = () => {
+    const battingTeamId = cricketState?.batting_team_id ?? selectedTeamId;
+    const outPlayerName = members.find(m => m.id === outPlayerId)?.member_name ?? '';
+    addScore.mutate({
+      teamId: battingTeamId,
+      points: 0,
+      type: 'wicket',
+      description: `Wicket: ${wicketType.replace('_', ' ')}${outPlayerName ? ` — ${outPlayerName}` : ''}`,
+    });
+    setWicketDialog(false);
+    setOutPlayerId('');
+    setWicketType('bowled');
+  };
+
+  const recentEvents = scores.slice(0, 8);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* Big Scoreboard */}
       <Card style={{ background: 'linear-gradient(135deg, #0f172a 0%, #1e293b 100%)', border: 'none' }}>
         <div style={{ padding: '24px 20px' }}>
-          {/* Timer */}
           {timerSecs !== null && (
             <div style={{ textAlign: 'center', marginBottom: 20 }}>
               <div style={{ fontSize: 44, fontWeight: 900, fontVariantNumeric: 'tabular-nums', color: timer?.is_active ? '#22c55e' : '#f59e0b', letterSpacing: '-0.02em' }}>
@@ -3224,7 +3352,6 @@ const LiveTab: React.FC<{
             </div>
           )}
 
-          {/* Teams scores */}
           {teams.length === 0 ? (
             <div style={{ textAlign: 'center', color: '#64748b', padding: '20px 0' }}>
               <p style={{ fontSize: 15, fontWeight: 600 }}>No teams yet</p>
@@ -3237,16 +3364,20 @@ const LiveTab: React.FC<{
                 const color = team.color_tag ?? (i === 0 ? '#3b82f6' : '#ef4444');
                 const barW = Math.round((total / maxScore) * 100);
                 const isWinning = teams.length > 1 && total === Math.max(...teams.map(t => getTeamTotal(t.id))) && total > 0;
+                const isBatting = cricketState?.batting_team_id === team.id;
+                const isBowling = cricketState?.bowling_team_id === team.id;
                 return (
                   <div key={team.id} style={{ textAlign: i % 2 === 0 && teams.length === 2 ? 'left' : (i === 1 && teams.length === 2 ? 'right' : 'center') }}>
                     {isWinning && <div style={{ fontSize: 11, fontWeight: 700, color: '#fbbf24', letterSpacing: '0.1em', marginBottom: 4 }}>⭐ LEADING</div>}
+                    {game.game_type === 'cricket' && isBatting && <div style={{ fontSize: 10, fontWeight: 700, color: '#60a5fa', marginBottom: 2 }}>🏏 BATTING</div>}
+                    {game.game_type === 'cricket' && isBowling && <div style={{ fontSize: 10, fontWeight: 700, color: '#f97316', marginBottom: 2 }}>⚾ BOWLING</div>}
                     <div style={{ fontSize: 13, fontWeight: 700, color, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>
                       {team.name}
                     </div>
                     <div style={{ fontSize: 52, fontWeight: 900, color: '#f1f5f9', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{total}</div>
                     {game.game_type === 'cricket' && (
                       <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 4 }}>
-                        {getTeamWickets(team.id)} wkts · {teams.find(t => t.id === team.id)?.overs ?? 0} ovs
+                        {getTeamWickets(team.id)} wkts · {team.overs ?? 0} ovs
                       </div>
                     )}
                     {team.captain_name && <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>C: {team.captain_name}</div>}
@@ -3262,18 +3393,103 @@ const LiveTab: React.FC<{
             </div>
           )}
 
-          {/* Cricket live players */}
+          {/* Cricket live info bar */}
           {game.game_type === 'cricket' && cricketState && (
             <div style={{ marginTop: 16, padding: '12px 16px', borderRadius: 12, background: '#0f172a80', display: 'flex', gap: 16, flexWrap: 'wrap', justifyContent: 'center' }}>
-              {cricketState.striker_member_id && <div style={{ fontSize: 12, color: '#94a3b8' }}>🏏 <span style={{ color: '#f1f5f9', fontWeight: 700 }}>{members.find(m => m.id === cricketState.striker_member_id)?.member_name ?? 'Striker'}</span> (batting)</div>}
-              {cricketState.bowler_member_id && <div style={{ fontSize: 12, color: '#94a3b8' }}>⚾ <span style={{ color: '#f1f5f9', fontWeight: 700 }}>{members.find(m => m.id === cricketState.bowler_member_id)?.member_name ?? 'Bowler'}</span> (bowling)</div>}
-              <div style={{ fontSize: 12, color: '#94a3b8' }}>Over: <span style={{ color: '#fbbf24', fontWeight: 700 }}>{cricketState.current_over}.{cricketState.current_ball_in_over}</span></div>
+              {cricketState.striker_member_id && (
+                <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                  🏏 <span style={{ color: '#f1f5f9', fontWeight: 700 }}>{members.find(m => m.id === cricketState.striker_member_id)?.member_name ?? 'Striker'}</span> (batting)
+                </div>
+              )}
+              {cricketState.non_striker_member_id && (
+                <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                  🏃 <span style={{ color: '#f1f5f9', fontWeight: 700 }}>{members.find(m => m.id === cricketState.non_striker_member_id)?.member_name ?? 'Non-striker'}</span>
+                </div>
+              )}
+              {cricketState.bowler_member_id && (
+                <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                  ⚾ <span style={{ color: '#f1f5f9', fontWeight: 700 }}>{members.find(m => m.id === cricketState.bowler_member_id)?.member_name ?? 'Bowler'}</span> (bowling)
+                </div>
+              )}
+              <div style={{ fontSize: 12, color: '#94a3b8' }}>
+                Over: <span style={{ color: '#fbbf24', fontWeight: 700 }}>{cricketState.current_over}.{cricketState.current_ball_in_over}</span>
+              </div>
+              {cricketState.last_wicket_type && (
+                <div style={{ fontSize: 12, color: '#ef4444' }}>
+                  Last wicket: <span style={{ fontWeight: 700 }}>{cricketState.last_wicket_type.replace('_', ' ')}</span>
+                  {cricketState.last_out_member_id && <span> — {members.find(m => m.id === cricketState.last_out_member_id)?.member_name}</span>}
+                </div>
+              )}
             </div>
           )}
         </div>
       </Card>
 
-      {/* Score Controls (admins only) */}
+      {/* Cricket Control Room */}
+      {canScores && game.game_type === 'cricket' && game.status === 'ongoing' && (
+        <Card>
+          <div style={{ padding: '16px 20px' }}>
+            <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+              🏏 Cricket Control Room
+              {cricketState && (
+                <span style={{ fontSize: 12, fontWeight: 600, color: '#fbbf24', marginLeft: 'auto' }}>
+                  Over {cricketState.current_over}.{cricketState.current_ball_in_over}
+                </span>
+              )}
+            </h3>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 }}>
+              <Field label="Batting Team">
+                <select style={selectStyle} value={cricketSetup.batting_team_id} onChange={e => setCricketSetup(s => ({ ...s, batting_team_id: e.target.value }))}>
+                  <option value="">Select batting team</option>
+                  {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </Field>
+              <Field label="Bowling Team">
+                <select style={selectStyle} value={cricketSetup.bowling_team_id} onChange={e => setCricketSetup(s => ({ ...s, bowling_team_id: e.target.value }))}>
+                  <option value="">Select bowling team</option>
+                  {teams.filter(t => t.id !== cricketSetup.batting_team_id).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              </Field>
+              <Field label="Striker (Batter)">
+                <select style={selectStyle} value={cricketSetup.striker_member_id} onChange={e => setCricketSetup(s => ({ ...s, striker_member_id: e.target.value }))}>
+                  <option value="">Select striker</option>
+                  {getPlayingMembers(cricketSetup.batting_team_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
+                </select>
+              </Field>
+              <Field label="Non-Striker">
+                <select style={selectStyle} value={cricketSetup.non_striker_member_id} onChange={e => setCricketSetup(s => ({ ...s, non_striker_member_id: e.target.value }))}>
+                  <option value="">Select non-striker</option>
+                  {getPlayingMembers(cricketSetup.batting_team_id).filter(m => m.id !== cricketSetup.striker_member_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
+                </select>
+              </Field>
+              <Field label="Current Bowler">
+                <select style={selectStyle} value={cricketSetup.bowler_member_id} onChange={e => setCricketSetup(s => ({ ...s, bowler_member_id: e.target.value }))}>
+                  <option value="">Select bowler</option>
+                  {getPlayingMembers(cricketSetup.bowling_team_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
+                </select>
+              </Field>
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
+                <button
+                  onClick={() => saveCricketSetup.mutate()}
+                  disabled={saveCricketSetup.isPending}
+                  style={{ flex: 1, padding: '10px 0', borderRadius: 10, background: '#3b82f6', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}
+                >
+                  {saveCricketSetup.isPending ? 'Saving…' : '💾 Save Setup'}
+                </button>
+                <button
+                  onClick={() => swapBatters.mutate()}
+                  disabled={swapBatters.isPending || !cricketState?.striker_member_id}
+                  style={{ padding: '10px 12px', borderRadius: 10, border: '1.5px solid var(--border)', background: 'var(--background)', cursor: 'pointer', fontWeight: 700, fontSize: 13 }}
+                >
+                  ↕️ Swap
+                </button>
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* Score Controls */}
       {canScores && teams.length > 0 && game.status === 'ongoing' && (
         <Card>
           <div style={{ padding: '16px 20px' }}>
@@ -3281,32 +3497,45 @@ const LiveTab: React.FC<{
               <Zap size={16} style={{ color: '#f59e0b' }} /> Score Controls
             </h3>
 
-            {/* Team selector */}
-            <div style={{ marginBottom: 14 }}>
-              <p style={{ margin: '0 0 8px', fontSize: 12, fontWeight: 600, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Scoring for team</p>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {teams.map(team => {
-                  const color = team.color_tag ?? '#3b82f6';
-                  const sel = selectedTeamId === team.id;
-                  return (
-                    <button key={team.id} onClick={() => setSelectedTeamId(team.id)} style={{
-                      padding: '8px 18px', borderRadius: 10, fontWeight: 700, fontSize: 14,
-                      border: `2px solid ${color}`, cursor: 'pointer', transition: 'all .15s',
-                      background: sel ? color : 'transparent', color: sel ? '#fff' : color,
-                    }}>{team.name}</button>
-                  );
-                })}
+            {/* Team selector (skip for cricket - use batting team) */}
+            {game.game_type !== 'cricket' && (
+              <div style={{ marginBottom: 14 }}>
+                <p style={{ margin: '0 0 8px', fontSize: 12, fontWeight: 600, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Scoring for team</p>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {teams.map(team => {
+                    const color = team.color_tag ?? '#3b82f6';
+                    const sel = selectedTeamId === team.id;
+                    return (
+                      <button key={team.id} onClick={() => setSelectedTeamId(team.id)} style={{
+                        padding: '8px 18px', borderRadius: 10, fontWeight: 700, fontSize: 14,
+                        border: `2px solid ${color}`, cursor: 'pointer', transition: 'all .15s',
+                        background: sel ? color : 'transparent', color: sel ? '#fff' : color,
+                      }}>{team.name}</button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
+
+            {game.game_type === 'cricket' && !cricketState?.batting_team_id && (
+              <div style={{ padding: 12, borderRadius: 10, background: '#f59e0b15', border: '1.5px solid #f59e0b30', marginBottom: 14, fontSize: 13 }}>
+                ⚠️ Set up batting/bowling teams in Cricket Control Room above before scoring.
+              </div>
+            )}
 
             <Divider />
 
-            {/* Score buttons */}
             <div style={{ marginTop: 14 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))', gap: 10 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(100px, 1fr))', gap: 10 }}>
                 {scoreActions.map(action => (
-                  <button key={action.type + action.points} onClick={() => addScore.mutate({ teamId: selectedTeamId, points: action.points, type: action.type })}
-                    disabled={!selectedTeamId || addScore.isPending}
+                  <button
+                    key={action.type + action.points}
+                    onClick={() => {
+                      const teamId = game.game_type === 'cricket' ? (cricketState?.batting_team_id ?? '') : selectedTeamId;
+                      if (!teamId) { toast.error('Select a team first'); return; }
+                      addScore.mutate({ teamId, points: action.points, type: action.type });
+                    }}
+                    disabled={addScore.isPending || (game.game_type === 'cricket' ? !cricketState?.batting_team_id : !selectedTeamId)}
                     style={{
                       padding: '16px 8px', borderRadius: 12, fontWeight: 800, fontSize: 15,
                       border: `2px solid ${action.color}40`, background: `${action.color}15`,
@@ -3315,9 +3544,12 @@ const LiveTab: React.FC<{
                     {action.label}
                   </button>
                 ))}
-                {wicketActions.map(action => (
-                  <button key="wicket" onClick={() => addScore.mutate({ teamId: selectedTeamId, points: 0, type: action.type, description: 'Wicket' })}
-                    disabled={!selectedTeamId || addScore.isPending}
+
+                {/* Wicket button */}
+                {(game.game_type === 'cricket' || game.game_type === 'kabaddi') && (
+                  <button
+                    onClick={handleWicketClick}
+                    disabled={addScore.isPending || (game.game_type === 'cricket' ? !cricketState?.batting_team_id : !selectedTeamId)}
                     style={{
                       padding: '16px 8px', borderRadius: 12, fontWeight: 800, fontSize: 15,
                       border: '2px solid #ef444440', background: '#ef444415',
@@ -3325,29 +3557,74 @@ const LiveTab: React.FC<{
                     }}>
                     🔴 Wicket
                   </button>
-                ))}
+                )}
+              </div>
+
+              {/* Custom score input */}
+              <div style={{ marginTop: 14, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <CustomScoreInput
+                  game={game}
+                  teams={teams}
+                  selectedTeamId={selectedTeamId}
+                  cricketState={cricketState}
+                  addScore={addScore}
+                />
               </div>
             </div>
           </div>
         </Card>
       )}
 
-      {/* Recent events */}
+      {/* Wicket Dialog */}
+      <AlertDialog open={wicketDialog} onOpenChange={open => !open && setWicketDialog(false)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>🔴 Record Wicket</AlertDialogTitle>
+            <AlertDialogDescription>Select dismissal type and the player who is out.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 0' }}>
+            <Field label="Wicket Type">
+              <select style={selectStyle} value={wicketType} onChange={e => setWicketType(e.target.value)}>
+                {WICKET_TYPES.map(wt => <option key={wt} value={wt}>{wt.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase())}</option>)}
+              </select>
+            </Field>
+            <Field label="Player Out">
+              <select style={selectStyle} value={outPlayerId} onChange={e => setOutPlayerId(e.target.value)}>
+                <option value="">— Select player —</option>
+                {members.filter(m => m.team_id === (cricketState?.batting_team_id ?? '')).map(m => (
+                  <option key={m.id} value={m.id}>{m.member_name} {m.jersey_number ? `#${m.jersey_number}` : ''}</option>
+                ))}
+              </select>
+            </Field>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={confirmWicket} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+              Confirm Wicket
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Recent Events */}
       {recentEvents.length > 0 && (
         <Card>
           <div style={{ padding: '16px 20px' }}>
             <h3 style={{ margin: '0 0 12px', fontWeight: 700, fontSize: 15 }}>⚡ Recent Events</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               {recentEvents.map(s => {
-                const { label, color } = scoreEventLabel(s);
+                const label = scoreEventLabel(s);
                 const team = teams.find(t => t.id === s.team_id);
+                const color = team?.color_tag ?? '#6b7280';
                 return (
                   <div key={s.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', borderRadius: 10, background: 'var(--muted)', gap: 10 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{ fontWeight: 700, fontSize: 13, color }}>{label}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
+                      <span style={{ fontWeight: 700, fontSize: 13, color: s.score_type === 'wicket' ? '#ef4444' : color }}>{label}</span>
                       {team && <span style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>{team.name}</span>}
+                      {s.description && <span style={{ fontSize: 11, color: 'var(--muted-foreground)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.description}</span>}
+                      {s.over_marker && <span style={{ fontSize: 11, color: '#fbbf24' }}>({s.over_marker})</span>}
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                       <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{new Date(s.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
                       {canScores && <IconBtn icon={<RotateCcw size={12} />} onClick={() => undoScore.mutate(s.id)} title="Undo" size={26} />}
                     </div>
@@ -3358,6 +3635,45 @@ const LiveTab: React.FC<{
           </div>
         </Card>
       )}
+    </div>
+  );
+};
+
+// ─── CustomScoreInput ─────────────────────────────────────────────────────────
+
+const CustomScoreInput: React.FC<{
+  game: GameRow; teams: TeamRow[]; selectedTeamId: string;
+  cricketState: CricketStateRow | null;
+  addScore: ReturnType<typeof useMutation<void, Error, { teamId: string; points: number; type: string; description?: string }>>;
+}> = ({ game, teams, selectedTeamId, cricketState, addScore }) => {
+  const [pts, setPts] = React.useState('');
+  const [desc, setDesc] = React.useState('');
+  const [teamOverride, setTeamOverride] = React.useState('');
+
+  const effectiveTeam = game.game_type === 'cricket' ? (cricketState?.batting_team_id ?? '') : (teamOverride || selectedTeamId);
+
+  return (
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', width: '100%', paddingTop: 4, borderTop: '1px solid var(--border)' }}>
+      <p style={{ width: '100%', margin: 0, fontSize: 12, fontWeight: 600, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Custom Score Entry</p>
+      {game.game_type !== 'cricket' && (
+        <select style={{ ...selectStyle, flex: '0 0 140px' }} value={teamOverride} onChange={e => setTeamOverride(e.target.value)}>
+          <option value="">Auto (selected)</option>
+          {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      )}
+      <Input style={{ flex: '0 0 80px' }} type="number" placeholder="Points" value={pts} onChange={e => setPts(e.target.value)} />
+      <Input style={{ flex: 1, minWidth: 120 }} placeholder="Description (optional)" value={desc} onChange={e => setDesc(e.target.value)} />
+      <button
+        onClick={() => {
+          if (!pts || !effectiveTeam) { toast.error('Enter points and select a team'); return; }
+          addScore.mutate({ teamId: effectiveTeam, points: Number(pts), type: 'custom', description: desc.trim() || undefined });
+          setPts(''); setDesc('');
+        }}
+        disabled={!pts || !effectiveTeam || addScore.isPending}
+        style={{ padding: '8px 16px', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !pts || !effectiveTeam ? 0.5 : 1 }}
+      >
+        Add
+      </button>
     </div>
   );
 };
@@ -3398,43 +3714,42 @@ const TeamsTab: React.FC<{
       const { error } = await supabase.from('game_teams').delete().eq('id', id);
       if (error) throw error;
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['game-teams', game.id] }); qc.invalidateQueries({ queryKey: ['game-teams-all'] }); toast.success('Team deleted'); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['game-teams', game.id] });
+      qc.invalidateQueries({ queryKey: ['game-teams-all'] });
+      toast.success('Team deleted');
+    },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
-  const startEdit = (team: TeamRow) => {
-    setEditId(team.id);
-    setForm({ name: team.name, captain_name: team.captain_name ?? '', color_tag: team.color_tag ?? TEAM_COLORS[0] });
-  };
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      {/* Add/Edit form */}
       {canTeams && (
         <Card>
           <div style={{ padding: '16px 20px' }}>
-            <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>{editId ? '✏️ Edit Team' : '➕ Add Team'}</h3>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                <Field label="Team Name *">
-                  <Input placeholder="e.g. Tigers" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
-                </Field>
-                <Field label="Captain Name">
-                  <Input placeholder="e.g. Ravi" value={form.captain_name} onChange={e => setForm(f => ({ ...f, captain_name: e.target.value }))} />
-                </Field>
-              </div>
-              <Field label="Team Color">
+            <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>
+              {editId ? '✏️ Edit Team' : '➕ Add Team'}
+            </h3>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <Input placeholder="Team name *" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
+              <Input placeholder="Captain name (optional)" value={form.captain_name} onChange={e => setForm(f => ({ ...f, captain_name: e.target.value }))} />
+              <div>
+                <p style={{ margin: '0 0 8px', fontSize: 12, fontWeight: 600, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Team Color</p>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {TEAM_COLORS.map(c => (
                     <button key={c} onClick={() => setForm(f => ({ ...f, color_tag: c }))} style={{
-                      width: 32, height: 32, borderRadius: '50%', background: c, border: form.color_tag === c ? '3px solid var(--foreground)' : '2px solid transparent', cursor: 'pointer', outline: form.color_tag === c ? `2px solid ${c}` : 'none', outlineOffset: 2,
+                      width: 32, height: 32, borderRadius: '50%', background: c, border: form.color_tag === c ? '3px solid var(--foreground)' : '3px solid transparent', cursor: 'pointer', transition: 'all .15s',
                     }} />
                   ))}
                 </div>
-              </Field>
-              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-                {editId && <button onClick={() => { setEditId(null); setForm({ name: '', captain_name: '', color_tag: TEAM_COLORS[0] }); }} style={{ padding: '8px 16px', borderRadius: 10, border: '1.5px solid var(--border)', background: 'var(--background)', fontWeight: 600, cursor: 'pointer' }}>Cancel</button>}
-                <button onClick={() => save.mutate()} disabled={!form.name.trim() || save.isPending} style={{ padding: '8px 20px', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !form.name.trim() ? 0.5 : 1 }}>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                {editId && (
+                  <button onClick={() => { setEditId(null); setForm({ name: '', captain_name: '', color_tag: TEAM_COLORS[0] }); }} style={{ flex: 1, padding: '10px 0', borderRadius: 10, border: '1.5px solid var(--border)', background: 'var(--background)', fontWeight: 700, cursor: 'pointer' }}>
+                    Cancel
+                  </button>
+                )}
+                <button onClick={() => save.mutate()} disabled={!form.name.trim() || save.isPending} style={{ flex: 2, padding: '10px 0', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !form.name.trim() ? 0.5 : 1 }}>
                   {save.isPending ? 'Saving…' : editId ? 'Save Changes' : 'Add Team'}
                 </button>
               </div>
@@ -3443,40 +3758,38 @@ const TeamsTab: React.FC<{
         </Card>
       )}
 
-      {/* Team list */}
       {teams.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--muted-foreground)' }}>
-          <div style={{ fontSize: 40, marginBottom: 8 }}>🛡️</div>
-          <p style={{ fontWeight: 600 }}>No teams yet</p>
-          {canTeams && <p style={{ fontSize: 13 }}>Add two teams to get started</p>}
-        </div>
+        <p style={{ textAlign: 'center', color: 'var(--muted-foreground)', padding: 40 }}>No teams yet. {canTeams ? 'Add a team above.' : ''}</p>
       ) : (
-        <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))' }}>
-          {teams.map(team => {
-            const color = team.color_tag ?? '#3b82f6';
-            return (
-              <Card key={team.id} style={{ borderLeft: `4px solid ${color}` }}>
-                <div style={{ padding: '16px 18px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <div style={{ width: 36, height: 36, borderRadius: '50%', background: color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 800, fontSize: 16 }}>{team.name[0]}</div>
-                      <div>
-                        <div style={{ fontWeight: 800, fontSize: 16 }}>{team.name}</div>
-                        {team.captain_name && <div style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>⭐ {team.captain_name}</div>}
-                      </div>
-                    </div>
-                    {canTeams && (
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <IconBtn icon={<Edit2 size={13} />} onClick={() => startEdit(team)} title="Edit" />
-                        <IconBtn icon={<Trash2 size={13} />} onClick={() => del.mutate(team.id)} color="#ef4444" title="Delete" />
+        teams.map(team => {
+          const color = team.color_tag ?? '#3b82f6';
+          return (
+            <Card key={team.id} style={{ borderLeft: `4px solid ${color}` }}>
+              <div style={{ padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div style={{ width: 40, height: 40, borderRadius: 12, background: color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: 18, fontWeight: 800 }}>
+                    {team.name[0]}
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: 16 }}>{team.name}</div>
+                    {team.captain_name && <div style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>Captain: {team.captain_name}</div>}
+                    {game.game_type === 'cricket' && (
+                      <div style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+                        Wickets: {team.wickets ?? 0} · Overs: {team.overs ?? 0}
                       </div>
                     )}
                   </div>
                 </div>
-              </Card>
-            );
-          })}
-        </div>
+                {canTeams && (
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <IconBtn icon={<Edit2 size={14} />} onClick={() => { setEditId(team.id); setForm({ name: team.name, captain_name: team.captain_name ?? '', color_tag: team.color_tag ?? TEAM_COLORS[0] }); }} title="Edit" />
+                    <IconBtn icon={<Trash2 size={14} />} onClick={() => del.mutate(team.id)} color="#ef4444" title="Delete" />
+                  </div>
+                )}
+              </div>
+            </Card>
+          );
+        })
       )}
     </div>
   );
@@ -3489,18 +3802,20 @@ const PlayersTab: React.FC<{
   canTeams: boolean; userId: string; qc: ReturnType<typeof useQueryClient>;
 }> = ({ game, teams, members, canTeams, userId, qc }) => {
   const [drafts, setDrafts] = React.useState<Record<string, { member_name: string; role: string; jersey_number: string }>>({});
-  const [editId, setEditId] = React.useState<string | null>(null);
-  const [editDraft, setEditDraft] = React.useState({ member_name: '', role: '', jersey_number: '' });
-  const [subId, setSubId] = React.useState<string | null>(null);
-  const [subName, setSubName] = React.useState('');
+  const [editingId, setEditingId] = React.useState<string | null>(null);
+  const [editDraft, setEditDraft] = React.useState({ member_name: '', role: 'player', jersey_number: '' });
 
   const getDraft = (teamId: string) => drafts[teamId] ?? { member_name: '', role: 'player', jersey_number: '' };
 
   const addMember = useMutation({
     mutationFn: async ({ teamId }: { teamId: string }) => {
       const d = getDraft(teamId);
-      if (!d.member_name.trim()) throw new Error('Player name required');
-      const { error } = await supabase.from('game_team_members').insert({ game_id: game.id, team_id: teamId, member_name: d.member_name.trim(), role: d.role || 'player', jersey_number: d.jersey_number || null, created_by: userId });
+      if (!d.member_name.trim()) throw new Error('Enter player name');
+      const { error } = await supabase.from('game_team_members').insert({
+        game_id: game.id, team_id: teamId,
+        member_name: d.member_name.trim(), role: d.role,
+        jersey_number: d.jersey_number.trim() || null, created_by: userId,
+      });
       if (error) throw error;
     },
     onSuccess: (_, { teamId }) => {
@@ -3512,11 +3827,18 @@ const PlayersTab: React.FC<{
   });
 
   const updateMember = useMutation({
-    mutationFn: async (id: string) => {
-      const { error } = await supabase.from('game_team_members').update({ member_name: editDraft.member_name, role: editDraft.role, jersey_number: editDraft.jersey_number || null }).eq('id', id);
+    mutationFn: async () => {
+      if (!editingId) return;
+      const { error } = await supabase.from('game_team_members').update({
+        member_name: editDraft.member_name.trim(), role: editDraft.role, jersey_number: editDraft.jersey_number.trim() || null,
+      }).eq('id', editingId);
       if (error) throw error;
     },
-    onSuccess: () => { setEditId(null); qc.invalidateQueries({ queryKey: ['game-team-members', game.id] }); toast.success('Updated'); },
+    onSuccess: () => {
+      setEditingId(null);
+      qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
+      toast.success('Player updated');
+    },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
@@ -3525,106 +3847,83 @@ const PlayersTab: React.FC<{
       const { error } = await supabase.from('game_team_members').delete().eq('id', id);
       if (error) throw error;
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['game-team-members', game.id] }); toast.success('Player removed'); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
-  });
-
-  const substitute = useMutation({
-    mutationFn: async (member: MemberRow) => {
-      if (!subName.trim()) throw new Error('Enter replacement name');
-      await supabase.from('game_team_members').insert({ game_id: member.game_id, team_id: member.team_id, member_name: subName.trim(), role: member.role, jersey_number: member.jersey_number, created_by: userId });
-      await supabase.from('game_team_members').delete().eq('id', member.id);
-      await supabase.from('game_substitutions').insert({ game_id: member.game_id, team_id: member.team_id, player_out_name: member.member_name, player_in_name: subName.trim(), created_by: userId });
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
+      toast.success('Player removed');
     },
-    onSuccess: () => { setSubId(null); setSubName(''); qc.invalidateQueries({ queryKey: ['game-team-members', game.id] }); toast.success('Substitution done'); },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
-
-  if (teams.length === 0) return (
-    <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--muted-foreground)' }}>
-      <div style={{ fontSize: 40, marginBottom: 8 }}>👤</div>
-      <p style={{ fontWeight: 600 }}>Add teams first</p>
-      <p style={{ fontSize: 13 }}>Go to Teams tab to create teams</p>
-    </div>
-  );
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {teams.map(team => {
         const color = team.color_tag ?? '#3b82f6';
         const teamMembers = members.filter(m => m.team_id === team.id);
         const draft = getDraft(team.id);
+        const isFull = !!(game.max_players_per_team && teamMembers.length >= game.max_players_per_team);
 
         return (
-          <Card key={team.id}>
-            {/* Team header */}
-            <div style={{ padding: '14px 18px', background: `${color}10`, borderBottom: '1.5px solid var(--border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <div style={{ width: 32, height: 32, borderRadius: '50%', background: color, display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontWeight: 800, fontSize: 14 }}>{team.name[0]}</div>
+          <Card key={team.id} style={{ borderLeft: `4px solid ${color}` }}>
+            <div style={{ padding: '16px 20px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
                 <div>
-                  <div style={{ fontWeight: 800, fontSize: 15, color }}>{team.name}</div>
-                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{teamMembers.length} player{teamMembers.length !== 1 ? 's' : ''}{game.max_players_per_team ? ` / ${game.max_players_per_team}` : ''}</div>
+                  <h3 style={{ margin: 0, fontWeight: 800, fontSize: 16, color }}>{team.name}</h3>
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted-foreground)' }}>
+                    {teamMembers.length}{game.max_players_per_team ? `/${game.max_players_per_team}` : ''} players
+                  </p>
                 </div>
               </div>
-            </div>
 
-            <div style={{ padding: '14px 18px' }}>
-              {/* Player list */}
-              {teamMembers.length === 0 ? (
-                <p style={{ color: 'var(--muted-foreground)', fontSize: 13, margin: '0 0 12px' }}>No players added yet</p>
-              ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 14 }}>
-                  {teamMembers.map(member => {
-                    const isCap = member.member_name === team.captain_name || member.role === 'captain';
-                    return (
-                      <div key={member.id}>
-                        {editId === member.id ? (
-                          <div style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--muted)', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                            <Input style={{ flex: 1, minWidth: 100 }} value={editDraft.member_name} onChange={e => setEditDraft(d => ({ ...d, member_name: e.target.value }))} placeholder="Name" />
-                            <Input style={{ width: 100 }} value={editDraft.role} onChange={e => setEditDraft(d => ({ ...d, role: e.target.value }))} placeholder="Role" />
-                            <Input style={{ width: 80 }} value={editDraft.jersey_number} onChange={e => setEditDraft(d => ({ ...d, jersey_number: e.target.value }))} placeholder="#" />
-                            <button onClick={() => updateMember.mutate(member.id)} style={{ padding: '6px 12px', borderRadius: 8, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>Save</button>
-                            <button onClick={() => setEditId(null)} style={{ padding: '6px 10px', borderRadius: 8, border: '1.5px solid var(--border)', background: 'var(--background)', cursor: 'pointer', fontSize: 13 }}>✕</button>
-                          </div>
-                        ) : subId === member.id ? (
-                          <div style={{ padding: '10px 12px', borderRadius: 10, background: '#f97316' + '10', border: '1.5px solid #f9731630', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                            <span style={{ fontSize: 13, color: '#ef4444', fontWeight: 600, flex: 1 }}>OUT: {member.member_name}</span>
-                            <Input style={{ flex: 1, minWidth: 120 }} value={subName} onChange={e => setSubName(e.target.value)} placeholder="IN: Replacement name" />
-                            <button onClick={() => substitute.mutate(member)} style={{ padding: '6px 12px', borderRadius: 8, background: '#f97316', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>Confirm</button>
-                            <button onClick={() => { setSubId(null); setSubName(''); }} style={{ padding: '6px 10px', borderRadius: 8, border: '1.5px solid var(--border)', background: 'var(--background)', cursor: 'pointer', fontSize: 13 }}>✕</button>
-                          </div>
-                        ) : (
-                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', borderRadius: 10, background: 'var(--muted)', gap: 8 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <div style={{ width: 28, height: 28, borderRadius: '50%', background: color + '20', border: `1.5px solid ${color}40`, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color }}>
-                                {member.jersey_number ?? '#'}
-                              </div>
-                              <div>
-                                <span style={{ fontWeight: 600, fontSize: 14 }}>{member.member_name}</span>
-                                {isCap && <span style={{ marginLeft: 6, fontSize: 11, color: '#eab308' }}>⭐ Captain</span>}
-                                <span style={{ marginLeft: 6, fontSize: 11, color: 'var(--muted-foreground)' }}>{member.role}</span>
-                              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+                {teamMembers.length === 0 && (
+                  <p style={{ fontSize: 13, color: 'var(--muted-foreground)', fontStyle: 'italic' }}>No players yet</p>
+                )}
+                {teamMembers.map(m => {
+                  const isEditing = editingId === m.id;
+                  const roleIcons: Record<string, string> = { captain: '⭐', vice_captain: '🥈', wicket_keeper: '🧤', substitute: '🔄', player: '👤' };
+                  return (
+                    <div key={m.id} style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {isEditing ? (
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          <Input style={{ flex: 2, minWidth: 100 }} value={editDraft.member_name} onChange={e => setEditDraft(d => ({ ...d, member_name: e.target.value }))} placeholder="Name" />
+                          <select style={{ ...selectStyle, flex: 1, minWidth: 80 }} value={editDraft.role} onChange={e => setEditDraft(d => ({ ...d, role: e.target.value }))}>
+                            <option value="player">Player</option>
+                            <option value="captain">Captain</option>
+                            <option value="vice_captain">Vice Captain</option>
+                            <option value="wicket_keeper">WK</option>
+                            <option value="substitute">Sub</option>
+                          </select>
+                          <Input style={{ width: 60 }} value={editDraft.jersey_number} onChange={e => setEditDraft(d => ({ ...d, jersey_number: e.target.value }))} placeholder="#" />
+                          <button onClick={() => updateMember.mutate()} style={{ padding: '8px 12px', borderRadius: 8, background: '#22c55e', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>Save</button>
+                          <button onClick={() => setEditingId(null)} style={{ padding: '8px 12px', borderRadius: 8, background: 'var(--background)', border: '1.5px solid var(--border)', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>Cancel</button>
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <span style={{ fontSize: 16 }}>{roleIcons[m.role] ?? '👤'}</span>
+                            <div>
+                              <span style={{ fontWeight: 700, fontSize: 14 }}>{m.member_name}</span>
+                              {m.jersey_number && <span style={{ fontSize: 12, color: 'var(--muted-foreground)', marginLeft: 6 }}>#{m.jersey_number}</span>}
+                              <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{m.role.replace('_', ' ')}</div>
                             </div>
-                            {canTeams && (
-                              <div style={{ display: 'flex', gap: 5 }}>
-                                <IconBtn icon={<Edit2 size={12} />} onClick={() => { setEditId(member.id); setEditDraft({ member_name: member.member_name, role: member.role, jersey_number: member.jersey_number ?? '' }); }} size={28} />
-                                <IconBtn icon={<UserX size={12} />} onClick={() => { setSubId(member.id); setSubName(''); }} title="Substitute" size={28} color="#f97316" />
-                                <IconBtn icon={<Trash2 size={12} />} onClick={() => deleteMember.mutate(member.id)} color="#ef4444" size={28} />
-                              </div>
-                            )}
                           </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
+                          {canTeams && (
+                            <div style={{ display: 'flex', gap: 4 }}>
+                              <IconBtn icon={<Edit2 size={12} />} onClick={() => { setEditingId(m.id); setEditDraft({ member_name: m.member_name, role: m.role, jersey_number: m.jersey_number ?? '' }); }} title="Edit" size={28} />
+                              <IconBtn icon={<Trash2 size={12} />} onClick={() => deleteMember.mutate(m.id)} color="#ef4444" title="Remove" size={28} />
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
 
-              {/* Add player form */}
-              {canTeams && (!game.max_players_per_team || teamMembers.length < game.max_players_per_team) && (
+              {canTeams && !isFull && (
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <Input style={{ flex: 2, minWidth: 120 }} placeholder="Player name" value={draft.member_name} onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), member_name: e.target.value } }))} />
-                  <select style={{ flex: 1, minWidth: 90, height: 40, borderRadius: 8, border: '1.5px solid var(--border)', background: 'var(--background)', padding: '0 8px', fontSize: 13 }} value={draft.role} onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), role: e.target.value } }))}>
+                  <select style={{ ...selectStyle, flex: 1, minWidth: 90 }} value={draft.role} onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), role: e.target.value } }))}>
                     <option value="player">Player</option>
                     <option value="captain">Captain</option>
                     <option value="vice_captain">Vice Captain</option>
@@ -3637,13 +3936,16 @@ const PlayersTab: React.FC<{
                   </button>
                 </div>
               )}
-              {game.max_players_per_team && teamMembers.length >= game.max_players_per_team && canTeams && (
-                <p style={{ fontSize: 12, color: '#f59e0b', fontWeight: 600 }}>⚠️ Team is full ({game.max_players_per_team} players)</p>
+              {isFull && canTeams && (
+                <p style={{ fontSize: 12, color: '#f59e0b', fontWeight: 600 }}>⚠️ Team is full ({game.max_players_per_team} players max)</p>
               )}
             </div>
           </Card>
         );
       })}
+      {teams.length === 0 && (
+        <p style={{ textAlign: 'center', color: 'var(--muted-foreground)', padding: 40 }}>Add teams first before adding players.</p>
+      )}
     </div>
   );
 };
@@ -3661,10 +3963,16 @@ const CommentaryTab: React.FC<{
   const post = useMutation({
     mutationFn: async () => {
       if (!text.trim()) throw new Error('Write something first');
-      const { error } = await supabase.from('game_commentary').insert({ game_id: game.id, commentary: text.trim(), team_id: teamId || null, created_by: userId });
+      const { error } = await supabase.from('game_commentary').insert({
+        game_id: game.id, commentary: text.trim(), team_id: teamId || null, created_by: userId,
+      });
       if (error) throw error;
     },
-    onSuccess: () => { setText(''); qc.invalidateQueries({ queryKey: ['game-commentary', game.id] }); toast.success('Posted!'); },
+    onSuccess: () => {
+      setText(''); setTeamId('');
+      qc.invalidateQueries({ queryKey: ['game-commentary', game.id] });
+      toast.success('Posted!');
+    },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
@@ -3676,7 +3984,7 @@ const CommentaryTab: React.FC<{
             <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>🎙️ Post Live Commentary</h3>
             <Textarea rows={3} placeholder="Ravi makes an amazing raid! Crowd is going wild…" value={text} onChange={e => setText(e.target.value)} />
             <div style={{ display: 'flex', gap: 8, marginTop: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
-              <select style={{ height: 38, borderRadius: 8, border: '1.5px solid var(--border)', background: 'var(--background)', padding: '0 10px', fontSize: 13 }} value={teamId} onChange={e => setTeamId(e.target.value)}>
+              <select style={{ ...selectStyle, flex: '0 0 auto', width: 'auto', minWidth: 140 }} value={teamId} onChange={e => setTeamId(e.target.value)}>
                 <option value="">Whole match</option>
                 {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
@@ -3718,6 +4026,215 @@ const CommentaryTab: React.FC<{
   );
 };
 
+// ─── PermissionsTab ───────────────────────────────────────────────────────────
+
+const PermissionsTab: React.FC<{
+  game: GameRow; permissions: PermissionRow[]; villageMembers: VillageMember[];
+  userId: string; isAdminLevel: boolean; qc: ReturnType<typeof useQueryClient>;
+}> = ({ game, permissions, villageMembers, qc }) => {
+  const [search, setSearch] = React.useState('');
+  const [form, setForm] = React.useState<{
+    user_id: string; can_manage_game: boolean; can_manage_teams: boolean;
+    can_update_scores: boolean; can_add_commentary: boolean;
+    can_upload_memories: boolean; can_control_timer: boolean;
+  }>({
+    user_id: '', can_manage_game: false, can_manage_teams: false,
+    can_update_scores: true, can_add_commentary: true,
+    can_upload_memories: false, can_control_timer: false,
+  });
+  const [editingPermId, setEditingPermId] = React.useState<string | null>(null);
+
+  const filteredMembers = villageMembers.filter(m =>
+    (m.full_name ?? '').toLowerCase().includes(search.toLowerCase()) &&
+    !permissions.some(p => p.user_id === m.user_id)
+  );
+
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!form.user_id) throw new Error('Select a user');
+      if (editingPermId) {
+        const { error } = await supabase.from('game_permissions').update({
+          can_manage_game: form.can_manage_game,
+          can_manage_teams: form.can_manage_teams,
+          can_update_scores: form.can_update_scores,
+          can_add_commentary: form.can_add_commentary,
+          can_upload_memories: form.can_upload_memories,
+          can_control_timer: form.can_control_timer,
+        }).eq('id', editingPermId);
+        if (error) throw error;
+      } else {
+        const { error } = await supabase.from('game_permissions').insert({
+          game_id: game.id,
+          user_id: form.user_id,
+          can_manage_game: form.can_manage_game,
+          can_manage_teams: form.can_manage_teams,
+          can_update_scores: form.can_update_scores,
+          can_add_commentary: form.can_add_commentary,
+          can_upload_memories: form.can_upload_memories,
+          can_control_timer: form.can_control_timer,
+        });
+        if (error) throw error;
+      }
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['game-permissions', game.id] });
+      toast.success(editingPermId ? 'Permission updated' : 'Permission assigned');
+      setForm({ user_id: '', can_manage_game: false, can_manage_teams: false, can_update_scores: true, can_add_commentary: true, can_upload_memories: false, can_control_timer: false });
+      setEditingPermId(null);
+      setSearch('');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+  });
+
+  const revoke = useMutation({
+    mutationFn: async (permId: string) => {
+      const { error } = await supabase.from('game_permissions').delete().eq('id', permId);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['game-permissions', game.id] });
+      toast.success('Permission revoked');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+  });
+
+  const startEdit = (perm: PermissionRow) => {
+    setEditingPermId(perm.id);
+    setForm({
+      user_id: perm.user_id,
+      can_manage_game: perm.can_manage_game,
+      can_manage_teams: perm.can_manage_teams,
+      can_update_scores: perm.can_update_scores,
+      can_add_commentary: perm.can_add_commentary,
+      can_upload_memories: perm.can_upload_memories,
+      can_control_timer: perm.can_control_timer ?? false,
+    });
+  };
+
+  const permMemberName = (userId: string) =>
+    villageMembers.find(m => m.user_id === userId)?.full_name ?? userId;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Info */}
+      <div style={{ padding: '12px 16px', borderRadius: 12, background: '#3b82f610', border: '1.5px solid #3b82f630', fontSize: 13 }}>
+        <Shield size={14} style={{ display: 'inline', marginRight: 6, color: '#3b82f6' }} />
+        Admins always have full access. Here you can grant specific permissions to regular village members for this match.
+      </div>
+
+      {/* Assign form */}
+      <Card>
+        <div style={{ padding: '16px 20px' }}>
+          <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>
+            {editingPermId ? '✏️ Edit Permission' : '🔑 Assign Permission'}
+          </h3>
+
+          {!editingPermId && (
+            <div style={{ marginBottom: 14 }}>
+              <Input
+                placeholder="Search village member…"
+                value={search}
+                onChange={e => { setSearch(e.target.value); setForm(f => ({ ...f, user_id: '' })); }}
+              />
+              {search && filteredMembers.length > 0 && (
+                <div style={{ marginTop: 4, border: '1.5px solid var(--border)', borderRadius: 10, overflow: 'hidden', maxHeight: 200, overflowY: 'auto' }}>
+                  {filteredMembers.slice(0, 8).map(m => (
+                    <div
+                      key={m.user_id}
+                      onClick={() => { setForm(f => ({ ...f, user_id: m.user_id })); setSearch(m.full_name ?? m.user_id); }}
+                      style={{
+                        padding: '10px 14px', cursor: 'pointer', fontSize: 14, fontWeight: form.user_id === m.user_id ? 700 : 400,
+                        background: form.user_id === m.user_id ? 'var(--primary)' : 'var(--background)',
+                        color: form.user_id === m.user_id ? 'var(--primary-foreground)' : 'var(--foreground)',
+                      }}
+                    >
+                      {m.full_name ?? m.user_id}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {form.user_id && (
+                <p style={{ margin: '6px 0 0', fontSize: 12, color: '#22c55e', fontWeight: 600 }}>
+                  ✓ Selected: {permMemberName(form.user_id)}
+                </p>
+              )}
+            </div>
+          )}
+
+          {editingPermId && (
+            <p style={{ margin: '0 0 14px', fontSize: 13, fontWeight: 600, color: 'var(--muted-foreground)' }}>
+              Editing permissions for: <strong style={{ color: 'var(--foreground)' }}>{permMemberName(form.user_id)}</strong>
+            </p>
+          )}
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 8, marginBottom: 14 }}>
+            {PERMISSION_LABELS.map(({ key, label }) => (
+              <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, border: '1.5px solid var(--border)', cursor: 'pointer', background: (form as Record<string, unknown>)[key] ? '#22c55e15' : 'var(--background)', borderColor: (form as Record<string, unknown>)[key] ? '#22c55e' : 'var(--border)', fontSize: 13, fontWeight: 600, transition: 'all .15s' }}>
+                <input
+                  type="checkbox"
+                  checked={(form as Record<string, unknown>)[key] as boolean}
+                  onChange={e => setForm(f => ({ ...f, [key]: e.target.checked }))}
+                  style={{ width: 16, height: 16 }}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', gap: 8 }}>
+            {editingPermId && (
+              <button onClick={() => { setEditingPermId(null); setForm({ user_id: '', can_manage_game: false, can_manage_teams: false, can_update_scores: true, can_add_commentary: true, can_upload_memories: false, can_control_timer: false }); }} style={{ flex: 1, padding: '10px 0', borderRadius: 10, border: '1.5px solid var(--border)', background: 'var(--background)', fontWeight: 700, cursor: 'pointer' }}>
+                Cancel
+              </button>
+            )}
+            <button
+              onClick={() => save.mutate()}
+              disabled={!form.user_id || save.isPending}
+              style={{ flex: 2, padding: '10px 0', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !form.user_id ? 0.5 : 1 }}
+            >
+              {save.isPending ? 'Saving…' : editingPermId ? 'Save Changes' : 'Assign Permission'}
+            </button>
+          </div>
+        </div>
+      </Card>
+
+      {/* Existing permissions */}
+      <Card>
+        <div style={{ padding: '16px 20px' }}>
+          <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>👥 Assigned Staff</h3>
+          {permissions.length === 0 ? (
+            <p style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>No special permissions assigned yet.</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {permissions.map(perm => {
+                const memberName = permMemberName(perm.user_id);
+                const grantedLabels = PERMISSION_LABELS.filter(({ key }) => (perm as Record<string, unknown>)[key]).map(({ label }) => label);
+                return (
+                  <div key={perm.id} style={{ padding: '12px 14px', borderRadius: 12, background: 'var(--muted)', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>{memberName}</div>
+                      <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                        {grantedLabels.length > 0
+                          ? grantedLabels.map(l => <Badge key={l} color="#22c55e" style={{ fontSize: 10 }}>{l}</Badge>)
+                          : <span style={{ fontSize: 12, color: 'var(--muted-foreground)', fontStyle: 'italic' }}>View only</span>
+                        }
+                      </div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                      <IconBtn icon={<Edit2 size={12} />} onClick={() => startEdit(perm)} title="Edit" size={28} />
+                      <IconBtn icon={<Trash2 size={12} />} onClick={() => revoke.mutate(perm.id)} color="#ef4444" title="Revoke" size={28} />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+};
+
 // ─── ResultTab ────────────────────────────────────────────────────────────────
 
 const ResultTab: React.FC<{
@@ -3727,12 +4244,13 @@ const ResultTab: React.FC<{
     (teams.find(t => t.id === teamId)?.score_adjustment ?? 0) +
     scores.filter(s => s.team_id === teamId).reduce((sum, s) => sum + Number(s.points || 0), 0);
 
-  const winner = game.winner_team_id ? teams.find(t => t.id === game.winner_team_id) : teams.reduce<TeamRow | null>((best, t) => !best || getTotal(t.id) > getTotal(best.id) ? t : best, null);
+  const winner = game.winner_team_id
+    ? teams.find(t => t.id === game.winner_team_id)
+    : teams.reduce<TeamRow | null>((best, t) => !best || getTotal(t.id) > getTotal(best.id) ? t : best, null);
   const winnerColor = winner?.color_tag ?? '#eab308';
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 560, margin: '0 auto' }}>
-      {/* Winner banner */}
       {winner && (
         <div style={{
           padding: '32px 20px', borderRadius: 20, textAlign: 'center',
@@ -3746,7 +4264,6 @@ const ResultTab: React.FC<{
         </div>
       )}
 
-      {/* Final scores */}
       <Card>
         <div style={{ padding: '18px 20px' }}>
           <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>📊 Final Scores</h3>
@@ -3766,6 +4283,11 @@ const ResultTab: React.FC<{
                       <span style={{ fontWeight: 700, fontSize: 14 }}>{team.name} {isWinner ? '🏆' : ''}</span>
                       <span style={{ fontWeight: 800, fontSize: 18, color }}>{total}</span>
                     </div>
+                    {game.game_type === 'cricket' && (
+                      <div style={{ fontSize: 12, color: 'var(--muted-foreground)', marginBottom: 4 }}>
+                        {team.wickets ?? 0} wickets · {team.overs ?? 0} overs
+                      </div>
+                    )}
                     <div style={{ height: 6, borderRadius: 4, background: 'var(--muted)', overflow: 'hidden' }}>
                       <div style={{ height: '100%', width: `${Math.round(total / maxT * 100)}%`, background: color, borderRadius: 4 }} />
                     </div>
@@ -3777,12 +4299,14 @@ const ResultTab: React.FC<{
         </div>
       </Card>
 
-      {/* Match summary */}
       <Card>
         <div style={{ padding: '18px 20px' }}>
           <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>📋 Match Summary</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--muted-foreground)' }}>Game Type</span><span style={{ fontWeight: 600 }}>{gameEmoji(game.game_type)} {GAME_TYPES.find(g => g.value === game.game_type)?.label ?? game.game_type}</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+              <span style={{ color: 'var(--muted-foreground)' }}>Game Type</span>
+              <span style={{ fontWeight: 600 }}>{gameEmoji(game.game_type)} {GAME_TYPES.find(g => g.value === game.game_type)?.label ?? game.game_type}</span>
+            </div>
             {game.venue && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--muted-foreground)' }}>Venue</span><span style={{ fontWeight: 600 }}>{game.venue}</span></div>}
             {game.festival_date && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--muted-foreground)' }}>Date</span><span style={{ fontWeight: 600 }}>{new Date(game.festival_date).toLocaleDateString('en-IN')}</span></div>}
             <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--muted-foreground)' }}>Total Events</span><span style={{ fontWeight: 600 }}>{scores.length}</span></div>
