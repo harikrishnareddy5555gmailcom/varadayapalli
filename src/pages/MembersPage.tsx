@@ -52,7 +52,7 @@ const MembersPage: React.FC = () => {
       const { data: superAdminIds } = await (supabase as any).rpc('get_super_admin_ids');
       const superAdminSet = new Set((superAdminIds ?? []) as string[]);
 
-      // Filter out super admins from the public members list
+      // Filter out protected accounts from the public members list
       return ((profiles ?? []) as Member[]).filter(p => !superAdminSet.has(p.user_id));
     },
   });

@@ -13,6 +13,7 @@ import { useTheme } from '@/contexts/ThemeContext';
 import varadayapalliLogo from '@/assets/varadayapalli-logo.png';
 import { cn } from '@/lib/utils';
 import NotificationsBell from '@/components/NotificationsBell';
+import VillageStatusBar from '@/components/VillageStatusBar';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 
 interface NavItem {
@@ -243,6 +244,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         )}
           style={{ position: 'relative', zIndex: 1 }}
         >
+          <VillageStatusBar />
           {children}
         </main>
       </div>

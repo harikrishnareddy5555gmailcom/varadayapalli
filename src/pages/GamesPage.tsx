@@ -1,2240 +1,3 @@
-﻿// import React from 'react';
-// import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-// import { Calendar, Camera, Clock3, Eye, ImagePlus, MessageSquareText, Pause, Pencil, Play, Plus, Radio, Shield, Square, Trash2, Trophy, Users } from 'lucide-react';
-// import {
-//   AlertDialog,
-//   AlertDialogAction,
-//   AlertDialogCancel,
-//   AlertDialogContent,
-//   AlertDialogDescription,
-//   AlertDialogFooter,
-//   AlertDialogHeader,
-//   AlertDialogTitle,
-// } from '@/components/ui/alert-dialog';
-// import { Badge } from '@/components/ui/badge';
-// import { Button } from '@/components/ui/button';
-// import { Card, CardContent } from '@/components/ui/card';
-// import { Input } from '@/components/ui/input';
-// import { Label } from '@/components/ui/label';
-// import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
-// import { Textarea } from '@/components/ui/textarea';
-// import { useAuth } from '@/contexts/AuthContext';
-// import { useVillage } from '@/contexts/VillageContext';
-// import { formatIndiaDate, formatIndiaDateTime, formatIndiaTime } from '@/lib/dateTime';
-// import { cn } from '@/lib/utils';
-// import { uploadFile } from '@/services/storageService';
-// import { supabase } from '@/services/supabaseService';
-// import { toast } from 'sonner';
-
-// type GameRow = {
-//   id: string;
-//   title: string;
-//   description: string | null;
-//   festival_date: string | null;
-//   venue: string | null;
-//   game_type: string;
-//   scoring_mode: string;
-//   target_score: number | null;
-//   match_duration_minutes: number | null;
-//   overs_limit: number | null;
-//   max_players_per_team?: number | null;
-//   rules_summary: string | null;
-//   status: 'planned' | 'ongoing' | 'completed';
-//   winner_team_id: string | null;
-// };
-
-// type TeamRow = {
-//   id: string;
-//   game_id: string;
-//   name: string;
-//   captain_name: string | null;
-//   color_tag: string | null;
-//   score_adjustment: number;
-//   wickets: number;
-//   overs: number;
-//   is_winner: boolean;
-// };
-
-// type MemberRow = {
-//   id: string;
-//   game_id: string;
-//   team_id: string;
-//   member_name: string;
-//   role: string;
-//   jersey_number: string | null;
-//   is_playing?: boolean;
-// };
-
-// type SubstitutionRow = {
-//   id: string;
-//   game_id: string;
-//   team_id: string;
-//   player_out_name: string;
-//   player_in_name: string;
-//   note: string | null;
-//   created_at: string;
-// };
-
-// type ScoreRow = {
-//   id: string;
-//   game_id: string;
-//   team_id: string | null;
-//   points: number;
-//   description: string | null;
-//   score_type: string;
-//   over_marker: string | null;
-//   timestamp: string;
-// };
-
-// type CommentaryRow = {
-//   id: string;
-//   game_id: string;
-//   team_id: string | null;
-//   commentary: string;
-//   over_marker: string | null;
-//   created_by: string;
-//   created_at: string;
-// };
-
-// type CricketStateRow = {
-//   id: string;
-//   game_id: string;
-//   batting_team_id: string | null;
-//   bowling_team_id: string | null;
-//   striker_member_id: string | null;
-//   non_striker_member_id: string | null;
-//   bowler_member_id: string | null;
-//   current_over: number;
-//   current_ball_in_over: number;
-//   last_wicket_type: string | null;
-//   last_out_member_id: string | null;
-//   updated_at: string;
-// };
-
-// type CricketPlayerStatsRow = {
-//   id: string;
-//   game_id: string;
-//   member_id: string;
-//   team_id: string;
-//   runs_scored: number;
-//   balls_faced: number;
-//   fours: number;
-//   sixes: number;
-//   is_out: boolean;
-//   wicket_type: string | null;
-//   dismissed_by_member_id: string | null;
-//   overs_bowled_balls: number;
-//   maidens: number;
-//   runs_conceded: number;
-//   wickets_taken: number;
-//   wides: number;
-//   no_balls: number;
-//   run_outs_involved: number;
-//   updated_at: string;
-// };
-
-// type GameMemoryRow = {
-//   id: string;
-//   game_id: string;
-//   user_id: string;
-//   image_url: string | null;
-//   description: string | null;
-//   created_at: string;
-// };
-
-// type PermissionRow = {
-//   id: string;
-//   game_id: string;
-//   user_id: string;
-//   can_manage_game: boolean;
-//   can_manage_teams: boolean;
-//   can_update_scores: boolean;
-//   can_add_commentary: boolean;
-//   can_upload_memories: boolean;
-//   can_control_timer?: boolean;
-// };
-
-// type VillageMember = {
-//   user_id: string;
-//   full_name: string | null;
-// };
-
-// type TimerRow = {
-//   id: string;
-//   game_id: string;
-//   start_time: string | null;
-//   end_time: string | null;
-//   duration: string | null;
-//   is_active: boolean;
-//   paused_elapsed_seconds?: number | null;
-//   timer_mode?: 'countdown' | 'running' | null;
-// };
-
-// const blankGame = {
-//   title: '',
-//   description: '',
-//   festival_date: '',
-//   venue: '',
-//   game_type: 'custom',
-//   scoring_mode: 'points',
-//   target_score: '',
-//   match_duration_minutes: '',
-//   overs_limit: '',
-//   max_players_per_team: '',
-//   rules_summary: '',
-// };
-
-// const toGameForm = (game: GameRow) => ({
-//   title: game.title ?? '',
-//   description: game.description ?? '',
-//   festival_date: game.festival_date ? new Date(game.festival_date).toISOString().slice(0, 10) : '',
-//   venue: game.venue ?? '',
-//   game_type: game.game_type ?? 'custom',
-//   scoring_mode: game.scoring_mode ?? 'points',
-//   target_score: game.target_score?.toString() ?? '',
-//   match_duration_minutes: game.match_duration_minutes?.toString() ?? '',
-//   overs_limit: game.overs_limit?.toString() ?? '',
-//   max_players_per_team: game.max_players_per_team?.toString() ?? '',
-//   rules_summary: game.rules_summary ?? '',
-// });
-
-// const blankTeam = { name: '', captain_name: '', color_tag: '#16a34a' };
-// const blankScore = { team_id: '', points: '', score_type: 'points', over_marker: '', description: '' };
-// const blankCommentary = { team_id: '', over_marker: '', commentary: '' };
-// const blankCricketSetup = {
-//   batting_team_id: '',
-//   bowling_team_id: '',
-//   striker_member_id: '',
-//   non_striker_member_id: '',
-//   bowler_member_id: '',
-//   wicket_type: 'bowled',
-//   out_player_id: '',
-//   notes: '',
-// };
-// const emptyPermissionForm = { user_id: '', can_manage_game: false, can_manage_teams: false, can_update_scores: true, can_add_commentary: true, can_upload_memories: false, can_control_timer: false };
-// const LIVE_SECOND = 1000;
-
-// const suggestedTeamLimits: Record<string, string> = {
-//   kabaddi: '7',
-//   cricket: '11',
-//   volleyball: '6',
-//   tug_of_war: '8',
-//   kho_kho: '9',
-// };
-
-// const permissionLabels = [
-//   { key: 'can_manage_game', label: 'Manage game' },
-//   { key: 'can_manage_teams', label: 'Teams' },
-//   { key: 'can_update_scores', label: 'Scores' },
-//   { key: 'can_control_timer', label: 'Timer' },
-//   { key: 'can_add_commentary', label: 'Commentary' },
-//   { key: 'can_upload_memories', label: 'Memories' },
-// ] as const;
-
-// async function invokeGameMemoryDelete(memoryId: string) {
-//   const { data: sessionData } = await supabase.auth.getSession();
-//   const token = sessionData?.session?.access_token;
-//   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-//   const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-//   const res = await fetch(`${supabaseUrl}/functions/v1/game-memory-delete`, {
-//     method: 'POST',
-//     headers: {
-//       'Content-Type': 'application/json',
-//       apikey: anonKey,
-//       Authorization: `Bearer ${token ?? anonKey}`,
-//     },
-//     body: JSON.stringify({ memoryId }),
-//   });
-
-//   const data = await res.json();
-//   if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
-//   if (data?.error) throw new Error(data.error);
-// }
-
-// const GamesPage: React.FC = () => {
-//   const { user, role } = useAuth();
-//   const { currentVillage } = useVillage();
-//   const qc = useQueryClient();
-//   const villageId = currentVillage?.id ?? null;
-//   const isAdminLevel = role === 'super_admin' || role === 'admin';
-
-//   const [showCreateGame, setShowCreateGame] = React.useState(false);
-//   const [selectedGameId, setSelectedGameId] = React.useState<string | null>(null);
-//   const [editingGameId, setEditingGameId] = React.useState<string | null>(null);
-//   const [deleteGameId, setDeleteGameId] = React.useState<string | null>(null);
-//   const [statusFilter, setStatusFilter] = React.useState<'all' | 'ongoing' | 'planned' | 'completed'>('ongoing');
-//   const [gameForm, setGameForm] = React.useState(blankGame);
-//   const [teamForm, setTeamForm] = React.useState(blankTeam);
-//   const [editingTeamId, setEditingTeamId] = React.useState<string | null>(null);
-//   const [scoreForm, setScoreForm] = React.useState(blankScore);
-//   const [commentaryForm, setCommentaryForm] = React.useState(blankCommentary);
-//   const [permissionForm, setPermissionForm] = React.useState(emptyPermissionForm);
-//   const [permissionSearch, setPermissionSearch] = React.useState('');
-//   const [memberDrafts, setMemberDrafts] = React.useState<Record<string, { member_name: string; role: string; jersey_number: string }>>({});
-//   const [memberEditDrafts, setMemberEditDrafts] = React.useState<Record<string, { member_name: string; role: string; jersey_number: string }>>({});
-//   const [editingMemberId, setEditingMemberId] = React.useState<string | null>(null);
-//   const [replacementDrafts, setReplacementDrafts] = React.useState<Record<string, { player_in_name: string; note: string }>>({});
-//   const [cricketSetup, setCricketSetup] = React.useState(blankCricketSetup);
-//   const [overDrafts, setOverDrafts] = React.useState<Record<string, string>>({});
-//   const [memoryDescription, setMemoryDescription] = React.useState('');
-//   const [memoryFile, setMemoryFile] = React.useState<File | null>(null);
-//   const [now, setNow] = React.useState(() => Date.now());
-
-//   const gamesQuery = useQuery({
-//     queryKey: ['games', villageId],
-//     enabled: !!villageId,
-//     queryFn: async () => {
-//       const { data, error } = await supabase
-//         .from('games')
-//         .select('*')
-//         .eq('village_id', villageId)
-//         .order('festival_date', { ascending: false, nullsFirst: false })
-//         .order('created_at', { ascending: false });
-//       if (error) throw error;
-//       return (data ?? []) as GameRow[];
-//     },
-//   });
-
-//   const games = gamesQuery.data ?? [];
-//   React.useEffect(() => {
-//     const interval = window.setInterval(() => setNow(Date.now()), LIVE_SECOND);
-//     return () => window.clearInterval(interval);
-//   }, []);
-
-//   React.useEffect(() => {
-//     if (!games.length) {
-//       setSelectedGameId(null);
-//       return;
-//     }
-//     setSelectedGameId((current) => (current && games.some((game) => game.id === current) ? current : games[0].id));
-//   }, [games]);
-
-//   const selectedGame = games.find((game) => game.id === selectedGameId) ?? null;
-
-//   const gameIds = React.useMemo(() => games.map((game) => game.id), [games]);
-
-//   const allTeamsQuery = useQuery({
-//     queryKey: ['game-teams-all', gameIds],
-//     enabled: gameIds.length > 0,
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('game_teams').select('*').in('game_id', gameIds).order('created_at', { ascending: true });
-//       if (error) throw error;
-//       return (data ?? []) as TeamRow[];
-//     },
-//   });
-
-//   const allScoresQuery = useQuery({
-//     queryKey: ['game-scores-all', gameIds],
-//     enabled: gameIds.length > 0,
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('scores').select('*').in('game_id', gameIds).order('timestamp', { ascending: false });
-//       if (error) throw error;
-//       return (data ?? []) as ScoreRow[];
-//     },
-//   });
-
-//   const timersQuery = useQuery({
-//     queryKey: ['game-timers-all', gameIds],
-//     enabled: gameIds.length > 0,
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('game_timers').select('*').in('game_id', gameIds);
-//       if (error) throw error;
-//       return (data ?? []) as TimerRow[];
-//     },
-//   });
-
-//   const teamsQuery = useQuery({
-//     queryKey: ['game-teams', selectedGameId],
-//     enabled: !!selectedGameId,
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('game_teams').select('*').eq('game_id', selectedGameId).order('created_at', { ascending: true });
-//       if (error) throw error;
-//       return (data ?? []) as TeamRow[];
-//     },
-//   });
-
-//   const membersQuery = useQuery({
-//     queryKey: ['game-team-members', selectedGameId],
-//     enabled: !!selectedGameId,
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('game_team_members').select('*').eq('game_id', selectedGameId).order('created_at', { ascending: true });
-//       if (error) throw error;
-//       return (data ?? []) as MemberRow[];
-//     },
-//   });
-
-//   const scoresQuery = useQuery({
-//     queryKey: ['game-scores', selectedGameId],
-//     enabled: !!selectedGameId,
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('scores').select('*').eq('game_id', selectedGameId).order('timestamp', { ascending: false });
-//       if (error) throw error;
-//       return (data ?? []) as ScoreRow[];
-//     },
-//   });
-
-//   const commentaryQuery = useQuery({
-//     queryKey: ['game-commentary', selectedGameId],
-//     enabled: !!selectedGameId,
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('game_commentary').select('*').eq('game_id', selectedGameId).order('created_at', { ascending: false });
-//       if (error) throw error;
-//       return (data ?? []) as CommentaryRow[];
-//     },
-//   });
-
-//   const substitutionsQuery = useQuery({
-//     queryKey: ['game-substitutions', selectedGameId],
-//     enabled: !!selectedGameId,
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('game_substitutions').select('*').eq('game_id', selectedGameId).order('created_at', { ascending: false });
-//       if (error) throw error;
-//       return (data ?? []) as SubstitutionRow[];
-//     },
-//   });
-
-//   const permissionsQuery = useQuery({
-//     queryKey: ['game-permissions', selectedGameId],
-//     enabled: !!selectedGameId,
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('game_permissions').select('*').eq('game_id', selectedGameId);
-//       if (error) throw error;
-//       return (data ?? []) as PermissionRow[];
-//     },
-//   });
-
-//   const memoriesQuery = useQuery({
-//     queryKey: ['game-memories', selectedGameId],
-//     enabled: !!selectedGameId,
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('game_memories').select('*').eq('game_id', selectedGameId).order('created_at', { ascending: false });
-//       if (error) throw error;
-//       return (data ?? []) as GameMemoryRow[];
-//     },
-//   });
-
-//   const cricketStateQuery = useQuery({
-//     queryKey: ['game-cricket-state', selectedGameId],
-//     enabled: !!selectedGameId && selectedGame?.game_type === 'cricket',
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('game_cricket_states').select('*').eq('game_id', selectedGameId).maybeSingle();
-//       if (error) throw error;
-//       return (data ?? null) as CricketStateRow | null;
-//     },
-//   });
-
-//   const cricketStatsQuery = useQuery({
-//     queryKey: ['game-cricket-player-stats', selectedGameId],
-//     enabled: !!selectedGameId && selectedGame?.game_type === 'cricket',
-//     queryFn: async () => {
-//       const { data, error } = await supabase.from('game_cricket_player_stats').select('*').eq('game_id', selectedGameId);
-//       if (error) throw error;
-//       return (data ?? []) as CricketPlayerStatsRow[];
-//     },
-//   });
-
-//   const villageMembersQuery = useQuery({
-//     queryKey: ['game-village-members', villageId],
-//     enabled: !!villageId,
-//     queryFn: async () => {
-//       const { data, error } = await supabase
-//         .from('profiles')
-//         .select('user_id, full_name')
-//         .eq('village_id', villageId)
-//         .eq('status', 'active')
-//         .order('full_name', { ascending: true });
-//       if (error) throw error;
-//       return (data ?? []) as VillageMember[];
-//     },
-//   });
-
-//   const teams = teamsQuery.data ?? [];
-//   const allTeams = allTeamsQuery.data ?? [];
-//   const members = membersQuery.data ?? [];
-//   const scores = scoresQuery.data ?? [];
-//   const allScores = allScoresQuery.data ?? [];
-//   const commentary = commentaryQuery.data ?? [];
-//   const substitutions = substitutionsQuery.data ?? [];
-//   const permissions = permissionsQuery.data ?? [];
-//   const memories = memoriesQuery.data ?? [];
-//   const cricketState = cricketStateQuery.data ?? null;
-//   const cricketPlayerStats = cricketStatsQuery.data ?? [];
-//   const villageMembers = villageMembersQuery.data ?? [];
-//   const timers = timersQuery.data ?? [];
-
-//   const myPermission = permissions.find((permission) => permission.user_id === user?.id);
-//   const canManageGame = isAdminLevel || !!myPermission?.can_manage_game;
-//   const canManageTeams = canManageGame || !!myPermission?.can_manage_teams;
-//   const canUpdateScores = canManageGame || !!myPermission?.can_update_scores;
-//   const canAddCommentary = canManageGame || !!myPermission?.can_add_commentary;
-//   const canUploadMemories = canManageGame || !!myPermission?.can_upload_memories;
-//   const canControlTimer = canManageGame || !!myPermission?.can_control_timer || canUpdateScores;
-//   const canAssignPermissions = isAdminLevel;
-
-//   const selectedTimer = timers.find((timer) => timer.game_id === selectedGameId) ?? null;
-
-//   const getTeamName = (teamId: string | null) => teams.find((team) => team.id === teamId)?.name ?? 'Match update';
-//   const getTeamMembers = (teamId: string) => members.filter((member) => member.team_id === teamId);
-//   const getPlayingMembers = (teamId: string) => members.filter((member) => member.team_id === teamId && member.is_playing !== false);
-//   const getOppositeTeams = (teamId: string) => teams.filter((team) => team.id !== teamId).map((team) => team.name).join(' / ') || 'Opponent not set';
-//   const getMemberName = (memberId: string | null) => members.find((member) => member.id === memberId)?.member_name ?? 'Not set';
-//   const getCricketStats = (memberId: string | null) => cricketPlayerStats.find((entry) => entry.member_id === memberId) ?? null;
-//   const getTeamTotal = (teamId: string) =>
-//     (teams.find((team) => team.id === teamId)?.score_adjustment ?? 0) +
-//     scores.filter((score) => score.team_id === teamId).reduce((sum, score) => sum + Number(score.points || 0), 0);
-//   const currentOverBallLabel = cricketState ? `${cricketState.current_over}.${cricketState.current_ball_in_over}` : '0.0';
-
-//   const getTimerSeconds = React.useCallback((game: GameRow, timer: TimerRow | null) => {
-//     if (!timer) return game.match_duration_minutes ? game.match_duration_minutes * 60 : null;
-//     const baseElapsed = timer.paused_elapsed_seconds ?? 0;
-//     const liveElapsed = timer.is_active && timer.start_time ? Math.max(0, Math.floor((now - new Date(timer.start_time).getTime()) / 1000)) : 0;
-//     const totalElapsed = baseElapsed + liveElapsed;
-//     const mode = timer.timer_mode ?? (game.match_duration_minutes ? 'countdown' : 'running');
-//     if (mode === 'running') return totalElapsed;
-//     const totalDuration = game.match_duration_minutes ? game.match_duration_minutes * 60 : 0;
-//     return Math.max(0, totalDuration - totalElapsed);
-//   }, [now]);
-
-//   const formatSeconds = (seconds: number | null) => {
-//     if (seconds === null) return 'No timer';
-//     const safe = Math.max(0, seconds);
-//     const mins = Math.floor(safe / 60);
-//     const secs = safe % 60;
-//     return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-//   };
-
-//   const teamsForGame = (gameId: string) => allTeams.filter((team) => team.game_id === gameId);
-//   const scoresForGame = (gameId: string) => allScores.filter((score) => score.game_id === gameId);
-//   const timerForGame = (gameId: string) => timers.find((timer) => timer.game_id === gameId) ?? null;
-//   const filteredGames = games.filter((game) => (statusFilter === 'all' ? true : game.status === statusFilter));
-
-//   const getGameScoreSummary = (gameId: string) => {
-//     const gameTeams = teamsForGame(gameId);
-//     if (!gameTeams.length) return 'Teams not added';
-//     return gameTeams
-//       .slice(0, 2)
-//       .map((team) => {
-//         const total = (team.score_adjustment ?? 0) + scoresForGame(gameId).filter((score) => score.team_id === team.id).reduce((sum, score) => sum + Number(score.points || 0), 0);
-//         return `${team.name} ${total}`;
-//       })
-//       .join('  |  ');
-//   };
-
-//   const getStatusBadgeClass = (status: GameRow['status']) => {
-//     if (status === 'ongoing') return 'bg-destructive/15 text-destructive border-destructive/20';
-//     if (status === 'completed') return 'bg-success/15 text-success border-success/20';
-//     return 'bg-muted text-muted-foreground border-border';
-//   };
-
-//   const leadingTeamId = selectedGame
-//     ? teams.reduce<string | null>((leader, team) => {
-//         if (!leader) return team.id;
-//         return getTeamTotal(team.id) > getTeamTotal(leader) ? team.id : leader;
-//       }, null)
-//     : null;
-
-//   const maxPlayersPerTeam = selectedGame?.max_players_per_team ?? null;
-//   const teamIsFull = (teamId: string) => (maxPlayersPerTeam ? getTeamMembers(teamId).length >= maxPlayersPerTeam : false);
-//   const filteredPermissionMembers = villageMembers.filter((member) => {
-//     if (member.user_id === user?.id) return false;
-//     const query = permissionSearch.trim().toLowerCase();
-//     if (!query) return true;
-//     return (member.full_name ?? '').toLowerCase().includes(query) || member.user_id.toLowerCase().includes(query);
-//   });
-//   const latestWicketEventByTeam = React.useMemo(() => {
-//     return teams.reduce<Record<string, ScoreRow | null>>((acc, team) => {
-//       acc[team.id] = scores.find((entry) => entry.team_id === team.id && entry.score_type === 'wicket') ?? null;
-//       return acc;
-//     }, {});
-//   }, [scores, teams]);
-
-//   React.useEffect(() => {
-//     if (selectedGame?.game_type !== 'cricket') {
-//       setCricketSetup(blankCricketSetup);
-//       return;
-//     }
-//     setCricketSetup((current) => ({
-//       ...current,
-//       batting_team_id: cricketState?.batting_team_id ?? '',
-//       bowling_team_id: cricketState?.bowling_team_id ?? '',
-//       striker_member_id: cricketState?.striker_member_id ?? '',
-//       non_striker_member_id: cricketState?.non_striker_member_id ?? '',
-//       bowler_member_id: cricketState?.bowler_member_id ?? '',
-//       out_player_id: cricketState?.last_out_member_id ?? current.out_player_id,
-//     }));
-//   }, [cricketState, selectedGame?.game_type]);
-
-//   const createGame = useMutation({
-//     mutationFn: async () => {
-//       if (!user?.id || !villageId) throw new Error('Village or user is missing');
-//       const { data, error } = await supabase.from('games').insert({
-//         village_id: villageId,
-//         created_by: user.id,
-//         title: gameForm.title.trim(),
-//         description: gameForm.description.trim() || null,
-//         festival_date: gameForm.festival_date ? new Date(`${gameForm.festival_date}T00:00:00`).toISOString() : null,
-//         venue: gameForm.venue.trim() || null,
-//         game_type: gameForm.game_type,
-//         scoring_mode: gameForm.scoring_mode,
-//         target_score: gameForm.target_score ? Number(gameForm.target_score) : null,
-//         match_duration_minutes: gameForm.match_duration_minutes ? Number(gameForm.match_duration_minutes) : null,
-//         overs_limit: gameForm.overs_limit ? Number(gameForm.overs_limit) : null,
-//         max_players_per_team: gameForm.max_players_per_team ? Number(gameForm.max_players_per_team) : null,
-//         rules_summary: gameForm.rules_summary.trim() || null,
-//       }).select('*').single();
-//       if (error) throw error;
-//       return data as GameRow;
-//     },
-//     onSuccess: (game) => {
-//       setShowCreateGame(false);
-//       setGameForm(blankGame);
-//       setSelectedGameId(game.id);
-//       qc.invalidateQueries({ queryKey: ['games'] });
-//       toast.success('Game created');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to create game'),
-//   });
-
-//   const updateGame = useMutation({
-//     mutationFn: async () => {
-//       if (!editingGameId) throw new Error('Choose a game to edit');
-//       const { error } = await supabase.from('games').update({
-//         title: gameForm.title.trim(),
-//         description: gameForm.description.trim() || null,
-//         festival_date: gameForm.festival_date ? new Date(`${gameForm.festival_date}T00:00:00`).toISOString() : null,
-//         venue: gameForm.venue.trim() || null,
-//         game_type: gameForm.game_type,
-//         scoring_mode: gameForm.scoring_mode,
-//         target_score: gameForm.target_score ? Number(gameForm.target_score) : null,
-//         match_duration_minutes: gameForm.match_duration_minutes ? Number(gameForm.match_duration_minutes) : null,
-//         overs_limit: gameForm.overs_limit ? Number(gameForm.overs_limit) : null,
-//         max_players_per_team: gameForm.max_players_per_team ? Number(gameForm.max_players_per_team) : null,
-//         rules_summary: gameForm.rules_summary.trim() || null,
-//       }).eq('id', editingGameId);
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       setShowCreateGame(false);
-//       setEditingGameId(null);
-//       setGameForm(blankGame);
-//       qc.invalidateQueries({ queryKey: ['games'] });
-//       toast.success('Game updated');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to update game'),
-//   });
-
-//   const createTeam = useMutation({
-//     mutationFn: async () => {
-//       if (!selectedGameId || !user?.id) throw new Error('Select a game first');
-//       const { error } = await supabase.from('game_teams').insert({
-//         game_id: selectedGameId,
-//         name: teamForm.name.trim(),
-//         captain_name: teamForm.captain_name.trim() || null,
-//         color_tag: teamForm.color_tag || null,
-//         created_by: user.id,
-//       });
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       setTeamForm(blankTeam);
-//       qc.invalidateQueries({ queryKey: ['game-teams', selectedGameId] });
-//       toast.success('Team added');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to add team'),
-//   });
-
-//   const updateTeam = useMutation({
-//     mutationFn: async () => {
-//       if (!editingTeamId) throw new Error('Choose a team');
-//       const { error } = await supabase.from('game_teams').update({
-//         name: teamForm.name.trim(),
-//         captain_name: teamForm.captain_name.trim() || null,
-//         color_tag: teamForm.color_tag || null,
-//       }).eq('id', editingTeamId);
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       setEditingTeamId(null);
-//       setTeamForm(blankTeam);
-//       qc.invalidateQueries({ queryKey: ['game-teams', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-teams-all'] });
-//       toast.success('Team updated');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to update team'),
-//   });
-
-//   const deleteTeam = useMutation({
-//     mutationFn: async (teamId: string) => {
-//       const results = await Promise.all([
-//         supabase.from('game_team_members').delete().eq('team_id', teamId),
-//         supabase.from('scores').delete().eq('team_id', teamId),
-//         supabase.from('game_commentary').delete().eq('team_id', teamId),
-//         supabase.from('game_substitutions').delete().eq('team_id', teamId),
-//       ]);
-//       const childError = results.find((result) => result.error)?.error;
-//       if (childError) throw childError;
-//       const { error } = await supabase.from('game_teams').delete().eq('id', teamId);
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-teams', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-teams-all'] });
-//       qc.invalidateQueries({ queryKey: ['game-team-members', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-scores', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-commentary', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-substitutions', selectedGameId] });
-//       toast.success('Team deleted');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to delete team'),
-//   });
-
-//   const addMember = useMutation({
-//     mutationFn: async ({ teamId, member }: { teamId: string; member: { member_name: string; role: string; jersey_number: string } }) => {
-//       if (!selectedGameId || !user?.id) throw new Error('Select a game first');
-//       if (teamIsFull(teamId)) throw new Error('Team has reached the player limit');
-//       const { error } = await supabase.from('game_team_members').insert({
-//         game_id: selectedGameId,
-//         team_id: teamId,
-//         member_name: member.member_name.trim(),
-//         role: member.role.trim() || 'player',
-//         jersey_number: member.jersey_number.trim() || null,
-//         created_by: user.id,
-//       });
-//       if (error) throw error;
-//     },
-//     onSuccess: (_, variables) => {
-//       qc.invalidateQueries({ queryKey: ['game-team-members', selectedGameId] });
-//       setMemberDrafts((current) => ({ ...current, [variables.teamId]: { member_name: '', role: 'player', jersey_number: '' } }));
-//       toast.success('Member added');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to add member'),
-//   });
-
-//   const updateMember = useMutation({
-//     mutationFn: async ({ memberId, member }: { memberId: string; member: { member_name: string; role: string; jersey_number: string } }) => {
-//       const { error } = await supabase.from('game_team_members').update({
-//         member_name: member.member_name.trim(),
-//         role: member.role.trim() || 'player',
-//         jersey_number: member.jersey_number.trim() || null,
-//       }).eq('id', memberId);
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       setEditingMemberId(null);
-//       qc.invalidateQueries({ queryKey: ['game-team-members', selectedGameId] });
-//       toast.success('Player updated');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to update player'),
-//   });
-
-//   const deleteMember = useMutation({
-//     mutationFn: async (memberId: string) => {
-//       const { error } = await supabase.from('game_team_members').delete().eq('id', memberId);
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-team-members', selectedGameId] });
-//       toast.success('Player removed');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to remove player'),
-//   });
-
-//   const substituteMember = useMutation({
-//     mutationFn: async ({ member, replacement }: { member: MemberRow; replacement: { player_in_name: string; note: string } }) => {
-//       if (!user?.id) throw new Error('Missing user');
-//       const trimmedName = replacement.player_in_name.trim();
-//       if (!trimmedName) throw new Error('Replacement player name is required');
-//       const replacementInsert = await supabase.from('game_team_members').insert({
-//         game_id: member.game_id,
-//         team_id: member.team_id,
-//         member_name: trimmedName,
-//         role: member.role,
-//         jersey_number: member.jersey_number,
-//         created_by: user.id,
-//       });
-//       if (replacementInsert.error) throw replacementInsert.error;
-
-//       const removeCurrent = await supabase.from('game_team_members').delete().eq('id', member.id);
-//       if (removeCurrent.error) throw removeCurrent.error;
-
-//       const substitutionLog = await supabase.from('game_substitutions').insert({
-//         game_id: member.game_id,
-//         team_id: member.team_id,
-//         player_out_name: member.member_name,
-//         player_in_name: trimmedName,
-//         note: replacement.note.trim() || null,
-//         created_by: user.id,
-//       });
-//       if (substitutionLog.error) throw substitutionLog.error;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-team-members', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-substitutions', selectedGameId] });
-//       toast.success('Substitution saved');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to substitute player'),
-//   });
-
-//   const addScore = useMutation({
-//     mutationFn: async () => {
-//       if (!selectedGameId || !user?.id) throw new Error('Select a game first');
-//       const { error } = await supabase.from('scores').insert({
-//         game_id: selectedGameId,
-//         team_id: scoreForm.team_id || null,
-//         points: Number(scoreForm.points || 0),
-//         description: scoreForm.description.trim() || null,
-//         created_by: user.id,
-//         score_type: scoreForm.score_type,
-//         over_marker: scoreForm.over_marker.trim() || null,
-//       });
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       setScoreForm(blankScore);
-//       qc.invalidateQueries({ queryKey: ['game-scores', selectedGameId] });
-//       toast.success('Score updated');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to save score'),
-//   });
-
-//   const updateTeamOvers = useMutation({
-//     mutationFn: async ({ teamId, overs }: { teamId: string; overs: number }) => {
-//       const { error } = await supabase
-//         .from('game_teams')
-//         .update({ overs: Math.max(0, Number(overs.toFixed(1))) })
-//         .eq('id', teamId);
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-teams', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-teams-all'] });
-//       toast.success('Overs updated');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to update overs'),
-//   });
-
-//   const updatePlayerStatus = useMutation({
-//     mutationFn: async ({ memberId, isPlaying }: { memberId: string; isPlaying: boolean }) => {
-//       const { error } = await supabase.from('game_team_members').update({ is_playing: isPlaying }).eq('id', memberId);
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-team-members', selectedGameId] });
-//       toast.success('Player status updated');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to update player status'),
-//   });
-
-//   const saveCricketSetup = useMutation({
-//     mutationFn: async () => {
-//       if (!selectedGameId || selectedGame?.game_type !== 'cricket') throw new Error('Select a cricket game first');
-//       if (!cricketSetup.batting_team_id || !cricketSetup.bowling_team_id) throw new Error('Choose batting and bowling teams');
-//       const { error } = await supabase.from('game_cricket_states').upsert({
-//         game_id: selectedGameId,
-//         batting_team_id: cricketSetup.batting_team_id || null,
-//         bowling_team_id: cricketSetup.bowling_team_id || null,
-//         striker_member_id: cricketSetup.striker_member_id || null,
-//         non_striker_member_id: cricketSetup.non_striker_member_id || null,
-//         bowler_member_id: cricketSetup.bowler_member_id || null,
-//         last_wicket_type: cricketState?.last_wicket_type ?? null,
-//         last_out_member_id: cricketState?.last_out_member_id ?? null,
-//         current_over: cricketState?.current_over ?? 0,
-//         current_ball_in_over: cricketState?.current_ball_in_over ?? 0,
-//       }, { onConflict: 'game_id' });
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-cricket-state', selectedGameId] });
-//       toast.success('Cricket setup saved');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to save cricket setup'),
-//   });
-
-//   const swapBatters = useMutation({
-//     mutationFn: async () => {
-//       if (!cricketState) throw new Error('Cricket state is missing');
-//       const { error } = await supabase
-//         .from('game_cricket_states')
-//         .update({
-//           striker_member_id: cricketState.non_striker_member_id,
-//           non_striker_member_id: cricketState.striker_member_id,
-//         })
-//         .eq('id', cricketState.id);
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-cricket-state', selectedGameId] });
-//       toast.success('Batters swapped');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to swap batters'),
-//   });
-
-//   const recordCricketBall = useMutation({
-//     mutationFn: async ({
-//       runs,
-//       extraType,
-//       wicketType,
-//       outPlayerId,
-//       notes,
-//     }: {
-//       runs: number;
-//       extraType?: 'wide' | 'no_ball' | null;
-//       wicketType?: string | null;
-//       outPlayerId?: string | null;
-//       notes?: string;
-//     }) => {
-//       if (!selectedGameId || !user?.id || selectedGame?.game_type !== 'cricket') throw new Error('Select a cricket game first');
-//       if (!cricketState?.batting_team_id || !cricketState?.bowling_team_id) throw new Error('Set batting and bowling teams first');
-
-//       const isLegalBall = !extraType;
-//       const currentOver = cricketState.current_over ?? 0;
-//       const currentBall = cricketState.current_ball_in_over ?? 0;
-//       const nextBallCount = isLegalBall ? currentBall + 1 : currentBall;
-//       const completedOver = nextBallCount >= 6;
-//       const nextOver = completedOver ? currentOver + 1 : currentOver;
-//       const nextBall = completedOver ? 0 : nextBallCount;
-//       const marker = `${currentOver}.${isLegalBall ? currentBall + 1 : currentBall}`;
-//       const battingTeam = teams.find((team) => team.id === cricketState.batting_team_id);
-//       const strikerStats = getCricketStats(cricketState.striker_member_id);
-//       const bowlerStats = getCricketStats(cricketState.bowler_member_id);
-//       const descriptionParts = [
-//         notes?.trim(),
-//         wicketType ? `Wicket: ${wicketType.replace('_', ' ')}` : null,
-//         outPlayerId ? `Out: ${getMemberName(outPlayerId)}` : null,
-//         extraType ? `Extra: ${extraType.replace('_', ' ')}` : null,
-//       ].filter(Boolean);
-
-//       const scoreInsert = await supabase.from('scores').insert({
-//         game_id: selectedGameId,
-//         team_id: cricketState.batting_team_id,
-//         points: runs,
-//         description: descriptionParts.join(' · ') || `${runs} run${runs === 1 ? '' : 's'}`,
-//         created_by: user.id,
-//         score_type: wicketType ? 'wicket' : extraType ? 'bonus' : 'points',
-//         over_marker: marker,
-//       });
-//       if (scoreInsert.error) throw scoreInsert.error;
-
-//       const statOps: PromiseLike<{ error: { message?: string } | null }>[] = [];
-
-//       if (cricketState.striker_member_id) {
-//         statOps.push(
-//           supabase.from('game_cricket_player_stats').upsert({
-//             game_id: selectedGameId,
-//             member_id: cricketState.striker_member_id,
-//             team_id: cricketState.batting_team_id,
-//             runs_scored: (strikerStats?.runs_scored ?? 0) + (extraType ? 0 : runs),
-//             balls_faced: (strikerStats?.balls_faced ?? 0) + (isLegalBall ? 1 : 0),
-//             fours: (strikerStats?.fours ?? 0) + (runs === 4 && !extraType ? 1 : 0),
-//             sixes: (strikerStats?.sixes ?? 0) + (runs === 6 && !extraType ? 1 : 0),
-//             is_out: wicketType ? (outPlayerId ? cricketState.striker_member_id === outPlayerId : true) : (strikerStats?.is_out ?? false),
-//             wicket_type: wicketType && (!outPlayerId || cricketState.striker_member_id === outPlayerId) ? wicketType : (strikerStats?.wicket_type ?? null),
-//             dismissed_by_member_id: wicketType && wicketType !== 'run_out' ? cricketState.bowler_member_id : (strikerStats?.dismissed_by_member_id ?? null),
-//             overs_bowled_balls: strikerStats?.overs_bowled_balls ?? 0,
-//             maidens: strikerStats?.maidens ?? 0,
-//             runs_conceded: strikerStats?.runs_conceded ?? 0,
-//             wickets_taken: strikerStats?.wickets_taken ?? 0,
-//             wides: strikerStats?.wides ?? 0,
-//             no_balls: strikerStats?.no_balls ?? 0,
-//             run_outs_involved: strikerStats?.run_outs_involved ?? 0,
-//           }, { onConflict: 'game_id,member_id' }),
-//         );
-//       }
-
-//       if (cricketState.bowler_member_id) {
-//         statOps.push(
-//           supabase.from('game_cricket_player_stats').upsert({
-//             game_id: selectedGameId,
-//             member_id: cricketState.bowler_member_id,
-//             team_id: cricketState.bowling_team_id,
-//             runs_scored: bowlerStats?.runs_scored ?? 0,
-//             balls_faced: bowlerStats?.balls_faced ?? 0,
-//             fours: bowlerStats?.fours ?? 0,
-//             sixes: bowlerStats?.sixes ?? 0,
-//             is_out: bowlerStats?.is_out ?? false,
-//             wicket_type: bowlerStats?.wicket_type ?? null,
-//             dismissed_by_member_id: bowlerStats?.dismissed_by_member_id ?? null,
-//             overs_bowled_balls: (bowlerStats?.overs_bowled_balls ?? 0) + (isLegalBall ? 1 : 0),
-//             maidens: bowlerStats?.maidens ?? 0,
-//             runs_conceded: (bowlerStats?.runs_conceded ?? 0) + runs,
-//             wickets_taken: (bowlerStats?.wickets_taken ?? 0) + (wicketType && wicketType !== 'run_out' ? 1 : 0),
-//             wides: (bowlerStats?.wides ?? 0) + (extraType === 'wide' ? 1 : 0),
-//             no_balls: (bowlerStats?.no_balls ?? 0) + (extraType === 'no_ball' ? 1 : 0),
-//             run_outs_involved: (bowlerStats?.run_outs_involved ?? 0) + (wicketType === 'run_out' ? 1 : 0),
-//           }, { onConflict: 'game_id,member_id' }),
-//         );
-//       }
-
-//       if (battingTeam) {
-//         const updatedTeam = await supabase
-//           .from('game_teams')
-//           .update({
-//             overs: nextOver + nextBall / 10,
-//             wickets: (battingTeam.wickets ?? 0) + (wicketType ? 1 : 0),
-//           })
-//           .eq('id', battingTeam.id);
-//         if (updatedTeam.error) throw updatedTeam.error;
-//       }
-
-//       let nextStrikerMemberId = cricketState.striker_member_id;
-//       let nextNonStrikerMemberId = cricketState.non_striker_member_id;
-
-//       if (wicketType && outPlayerId) {
-//         if (outPlayerId === cricketState.striker_member_id) nextStrikerMemberId = null;
-//         if (outPlayerId === cricketState.non_striker_member_id) nextNonStrikerMemberId = null;
-//       } else {
-//         if (runs % 2 === 1) {
-//           nextStrikerMemberId = cricketState.non_striker_member_id;
-//           nextNonStrikerMemberId = cricketState.striker_member_id;
-//         }
-//         if (completedOver) {
-//           const swapHold = nextStrikerMemberId;
-//           nextStrikerMemberId = nextNonStrikerMemberId;
-//           nextNonStrikerMemberId = swapHold;
-//         }
-//       }
-
-//       const stateUpdate = await supabase
-//         .from('game_cricket_states')
-//         .update({
-//           current_over: nextOver,
-//           current_ball_in_over: nextBall,
-//           last_wicket_type: wicketType ?? cricketState.last_wicket_type,
-//           last_out_member_id: outPlayerId ?? cricketState.last_out_member_id,
-//           striker_member_id: nextStrikerMemberId,
-//           non_striker_member_id: nextNonStrikerMemberId,
-//         })
-//         .eq('id', cricketState.id);
-//       if (stateUpdate.error) throw stateUpdate.error;
-
-//       if (wicketType && outPlayerId) {
-//         const memberOutUpdate = await supabase.from('game_team_members').update({ is_playing: false }).eq('id', outPlayerId);
-//         if (memberOutUpdate.error) throw memberOutUpdate.error;
-//       }
-
-//       const statResults = await Promise.all(statOps);
-//       const statError = statResults.find((result) => result.error)?.error;
-//       if (statError) throw statError;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-scores', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-scores-all'] });
-//       qc.invalidateQueries({ queryKey: ['game-teams', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-teams-all'] });
-//       qc.invalidateQueries({ queryKey: ['game-cricket-state', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-cricket-player-stats', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-team-members', selectedGameId] });
-//       setCricketSetup((current) => ({ ...current, wicket_type: 'bowled', out_player_id: '', notes: '' }));
-//       toast.success('Ball recorded');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to record ball'),
-//   });
-
-//   const quickScore = useMutation({
-//     mutationFn: async ({ team, points, scoreType, description, wicketDelta = 0 }: { team: TeamRow; points: number; scoreType: string; description: string; wicketDelta?: number }) => {
-//       if (!selectedGameId || !user?.id) throw new Error('Select a game first');
-//       const updates: { wickets?: number } = {};
-//       if (wicketDelta !== 0) {
-//         updates.wickets = Math.max(0, (team.wickets ?? 0) + wicketDelta);
-//       }
-
-//       if (Object.keys(updates).length > 0) {
-//         const teamUpdate = await supabase.from('game_teams').update(updates).eq('id', team.id);
-//         if (teamUpdate.error) throw teamUpdate.error;
-//       }
-
-//       const scoreInsert = await supabase.from('scores').insert({
-//         game_id: selectedGameId,
-//         team_id: team.id,
-//         points,
-//         description,
-//         created_by: user.id,
-//         score_type: scoreType,
-//       });
-//       if (scoreInsert.error) throw scoreInsert.error;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-teams', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-teams-all'] });
-//       qc.invalidateQueries({ queryKey: ['game-scores', selectedGameId] });
-//       qc.invalidateQueries({ queryKey: ['game-scores-all'] });
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to update score'),
-//   });
-
-//   const addMemory = useMutation({
-//     mutationFn: async () => {
-//       if (!selectedGameId || !user?.id) throw new Error('Select a game first');
-//       if (!memoryFile) throw new Error('Choose a memory photo first');
-//       const uploadedUrl = await uploadFile(memoryFile);
-//       const { error } = await supabase.from('game_memories').insert({
-//         game_id: selectedGameId,
-//         user_id: user.id,
-//         image_url: uploadedUrl,
-//         description: memoryDescription.trim() || null,
-//       });
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       setMemoryDescription('');
-//       setMemoryFile(null);
-//       qc.invalidateQueries({ queryKey: ['game-memories', selectedGameId] });
-//       toast.success('Memory uploaded');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to upload memory'),
-//   });
-
-//   const deleteMemory = useMutation({
-//     mutationFn: async (memoryId: string) => {
-//       await invokeGameMemoryDelete(memoryId);
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-memories', selectedGameId] });
-//       toast.success('Memory deleted from Cloudinary and database');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to delete memory'),
-//   });
-
-//   const addCommentary = useMutation({
-//     mutationFn: async () => {
-//       if (!selectedGameId || !user?.id) throw new Error('Select a game first');
-//       const { error } = await supabase.from('game_commentary').insert({
-//         game_id: selectedGameId,
-//         team_id: commentaryForm.team_id || null,
-//         commentary: commentaryForm.commentary.trim(),
-//         over_marker: commentaryForm.over_marker.trim() || null,
-//         created_by: user.id,
-//       });
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       setCommentaryForm(blankCommentary);
-//       qc.invalidateQueries({ queryKey: ['game-commentary', selectedGameId] });
-//       toast.success('Commentary posted');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to post commentary'),
-//   });
-
-//   const updateStatus = useMutation({
-//     mutationFn: async ({ gameId, status }: { gameId: string; status: GameRow['status'] }) => {
-//       const { error } = await supabase.from('games').update({ status }).eq('id', gameId);
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['games'] });
-//       toast.success('Game updated');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to update game'),
-//   });
-
-//   const markWinner = useMutation({
-//     mutationFn: async (teamId: string) => {
-//       if (!selectedGameId) throw new Error('Select a game first');
-//       const [gameResult, ...teamResults] = await Promise.all([
-//         supabase.from('games').update({ winner_team_id: teamId, status: 'completed' }).eq('id', selectedGameId),
-//         ...teams.map((team) => supabase.from('game_teams').update({ is_winner: team.id === teamId }).eq('id', team.id)),
-//       ]);
-//       if (gameResult.error) throw gameResult.error;
-//       const teamError = teamResults.find((result) => result.error)?.error;
-//       if (teamError) throw teamError;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['games'] });
-//       qc.invalidateQueries({ queryKey: ['game-teams', selectedGameId] });
-//       toast.success('Winner saved');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to save winner'),
-//   });
-
-//   const savePermission = useMutation({
-//     mutationFn: async () => {
-//       if (!selectedGameId || !user?.id || !permissionForm.user_id) throw new Error('Choose a user first');
-//       const { error } = await supabase.from('game_permissions').upsert({
-//         game_id: selectedGameId,
-//         user_id: permissionForm.user_id,
-//         granted_by: user.id,
-//         can_manage_game: permissionForm.can_manage_game,
-//         can_manage_teams: permissionForm.can_manage_teams,
-//         can_update_scores: permissionForm.can_update_scores,
-//         can_control_timer: permissionForm.can_control_timer,
-//         can_add_commentary: permissionForm.can_add_commentary,
-//         can_upload_memories: permissionForm.can_upload_memories,
-//       }, { onConflict: 'game_id,user_id' });
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       setPermissionForm(emptyPermissionForm);
-//       qc.invalidateQueries({ queryKey: ['game-permissions', selectedGameId] });
-//       toast.success('Permission updated');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to save permission'),
-//   });
-
-//   React.useEffect(() => {
-//     if (!villageId) return undefined;
-
-//     const channel = supabase
-//       .channel(`games-live-${villageId}`)
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'games' }, () => qc.invalidateQueries({ queryKey: ['games'] }))
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_teams' }, () => {
-//         qc.invalidateQueries({ queryKey: ['game-teams'] });
-//         qc.invalidateQueries({ queryKey: ['game-teams-all'] });
-//       })
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'scores' }, () => {
-//         qc.invalidateQueries({ queryKey: ['game-scores'] });
-//         qc.invalidateQueries({ queryKey: ['game-scores-all'] });
-//       })
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_commentary' }, () => qc.invalidateQueries({ queryKey: ['game-commentary'] }))
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_memories' }, () => qc.invalidateQueries({ queryKey: ['game-memories'] }))
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_cricket_states' }, () => qc.invalidateQueries({ queryKey: ['game-cricket-state'] }))
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_cricket_player_stats' }, () => qc.invalidateQueries({ queryKey: ['game-cricket-player-stats'] }))
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_team_members' }, () => qc.invalidateQueries({ queryKey: ['game-team-members'] }))
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_substitutions' }, () => qc.invalidateQueries({ queryKey: ['game-substitutions'] }))
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_permissions' }, () => qc.invalidateQueries({ queryKey: ['game-permissions'] }))
-//       .on('postgres_changes', { event: '*', schema: 'public', table: 'game_timers' }, () => qc.invalidateQueries({ queryKey: ['game-timers-all'] }))
-//       .subscribe();
-
-//     return () => {
-//       supabase.removeChannel(channel);
-//     };
-//   }, [qc, villageId]);
-
-//   const upsertTimer = useMutation({
-//     mutationFn: async (action: 'start' | 'pause' | 'reset') => {
-//       if (!selectedGameId) throw new Error('Select a game first');
-
-//       const currentTimer = timers.find((timer) => timer.game_id === selectedGameId) ?? null;
-//       const elapsed = currentTimer?.paused_elapsed_seconds ?? 0;
-//       const liveElapsed = currentTimer?.is_active && currentTimer.start_time
-//         ? Math.max(0, Math.floor((Date.now() - new Date(currentTimer.start_time).getTime()) / 1000))
-//         : 0;
-
-//       if (action === 'reset') {
-//         if (!currentTimer) return;
-//         const { error } = await supabase
-//           .from('game_timers')
-//           .update({ is_active: false, start_time: null, end_time: null, paused_elapsed_seconds: 0, timer_mode: selectedGame?.match_duration_minutes ? 'countdown' : 'running' })
-//           .eq('id', currentTimer.id);
-//         if (error) throw error;
-//         return;
-//       }
-
-//       if (action === 'pause' && currentTimer) {
-//         const { error } = await supabase
-//           .from('game_timers')
-//           .update({ is_active: false, end_time: new Date().toISOString(), paused_elapsed_seconds: elapsed + liveElapsed })
-//           .eq('id', currentTimer.id);
-//         if (error) throw error;
-//         return;
-//       }
-
-//       if (currentTimer) {
-//         const { error } = await supabase
-//           .from('game_timers')
-//           .update({
-//             is_active: true,
-//             start_time: new Date().toISOString(),
-//             end_time: null,
-//             timer_mode: currentTimer.timer_mode ?? (selectedGame?.match_duration_minutes ? 'countdown' : 'running'),
-//           })
-//           .eq('id', currentTimer.id);
-//         if (error) throw error;
-//         return;
-//       }
-
-//       const { error } = await supabase.from('game_timers').insert({
-//         game_id: selectedGameId,
-//         start_time: new Date().toISOString(),
-//         is_active: true,
-//         paused_elapsed_seconds: 0,
-//         timer_mode: selectedGame?.match_duration_minutes ? 'countdown' : 'running',
-//       });
-//       if (error) throw error;
-//     },
-//     onSuccess: () => {
-//       qc.invalidateQueries({ queryKey: ['game-timers-all'] });
-//       toast.success('Timer updated');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to update timer'),
-//   });
-
-//   const deleteGame = useMutation({
-//     mutationFn: async (gameId: string) => {
-//       const { data: gameMemories, error: memoriesError } = await supabase
-//         .from('game_memories')
-//         .select('id')
-//         .eq('game_id', gameId);
-
-//       if (memoriesError) throw memoriesError;
-
-//       for (const memory of gameMemories ?? []) {
-//         await invokeGameMemoryDelete(memory.id);
-//       }
-
-//       const childDeletes = await Promise.all([
-//         supabase.from('game_team_members').delete().eq('game_id', gameId),
-//         supabase.from('game_substitutions').delete().eq('game_id', gameId),
-//         supabase.from('game_cricket_player_stats').delete().eq('game_id', gameId),
-//         supabase.from('game_cricket_states').delete().eq('game_id', gameId),
-//         supabase.from('scores').delete().eq('game_id', gameId),
-//         supabase.from('game_commentary').delete().eq('game_id', gameId),
-//         supabase.from('game_permissions').delete().eq('game_id', gameId),
-//         supabase.from('game_timers').delete().eq('game_id', gameId),
-//         supabase.from('game_teams').delete().eq('game_id', gameId),
-//       ]);
-
-//       const childError = childDeletes.find((result) => result.error)?.error;
-//       if (childError) throw childError;
-
-//       const { error } = await supabase.from('games').delete().eq('id', gameId);
-//       if (error) throw error;
-//     },
-//     onSuccess: (_, gameId) => {
-//       setDeleteGameId(null);
-//       if (selectedGameId === gameId) {
-//         const fallbackGame = filteredGames.find((game) => game.id !== gameId) ?? games.find((game) => game.id !== gameId) ?? null;
-//         setSelectedGameId(fallbackGame?.id ?? null);
-//       }
-//       qc.invalidateQueries({ queryKey: ['games'] });
-//       qc.invalidateQueries({ queryKey: ['game-teams'] });
-//       qc.invalidateQueries({ queryKey: ['game-team-members'] });
-//       qc.invalidateQueries({ queryKey: ['game-substitutions'] });
-//       qc.invalidateQueries({ queryKey: ['game-cricket-player-stats'] });
-//       qc.invalidateQueries({ queryKey: ['game-cricket-state'] });
-//       qc.invalidateQueries({ queryKey: ['game-scores'] });
-//       qc.invalidateQueries({ queryKey: ['game-commentary'] });
-//       qc.invalidateQueries({ queryKey: ['game-memories'] });
-//       qc.invalidateQueries({ queryKey: ['game-permissions'] });
-//       qc.invalidateQueries({ queryKey: ['game-timers-all'] });
-//       toast.success('Game deleted');
-//     },
-//     onError: (error) => toast.error(error instanceof Error ? error.message : 'Failed to delete game'),
-//   });
-
-//   if (!currentVillage) {
-//     return <div className="p-6 text-sm text-muted-foreground">Select a village first.</div>;
-//   }
-
-//   return (
-//     <div className="mx-auto max-w-7xl px-4 py-6">
-//       <div className="mb-6 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-//         <div className="flex items-start gap-3">
-//           <div className="flex h-12 w-12 items-center justify-center rounded-3xl bg-gradient-to-br from-warning/25 via-warning/15 to-primary/15 shadow-sm">
-//             <Trophy size={22} className="text-warning" />
-//           </div>
-//           <div>
-//             <h1 className="text-2xl font-bold text-foreground">Village Festival Games</h1>
-//             <p className="text-sm text-muted-foreground">Sports control room for festival matches, live scores, commentary, timers, and village viewing.</p>
-//           </div>
-//         </div>
-//         {isAdminLevel && (
-//           <Button className="btn-primary-gradient" onClick={() => {
-//             if (showCreateGame && !editingGameId) {
-//               setShowCreateGame(false);
-//               setGameForm(blankGame);
-//               return;
-//             }
-//             setEditingGameId(null);
-//             setGameForm(blankGame);
-//             setShowCreateGame(true);
-//           }}>
-//             <Plus size={14} className="mr-1.5" />
-//             {showCreateGame && !editingGameId ? 'Close Form' : 'Create Game'}
-//           </Button>
-//         )}
-//       </div>
-
-//       <div className="mb-6 grid gap-4 md:grid-cols-4">
-//         <div className="rounded-3xl border bg-card p-4">
-//           <p className="text-xs uppercase tracking-wide text-muted-foreground">Live Games</p>
-//           <p className="mt-2 text-2xl font-semibold">{games.filter((game) => game.status === 'ongoing').length}</p>
-//         </div>
-//         <div className="rounded-3xl border bg-card p-4">
-//           <p className="text-xs uppercase tracking-wide text-muted-foreground">Upcoming</p>
-//           <p className="mt-2 text-2xl font-semibold">{games.filter((game) => game.status === 'planned').length}</p>
-//         </div>
-//         <div className="rounded-3xl border bg-card p-4">
-//           <p className="text-xs uppercase tracking-wide text-muted-foreground">Completed</p>
-//           <p className="mt-2 text-2xl font-semibold">{games.filter((game) => game.status === 'completed').length}</p>
-//         </div>
-//         <div className="rounded-3xl border bg-card p-4">
-//           <p className="text-xs uppercase tracking-wide text-muted-foreground">Festival Coverage</p>
-//           <p className="mt-2 text-sm text-muted-foreground">Multiple matches can run in parallel with live viewing from home.</p>
-//         </div>
-//       </div>
-
-//       <div className="mb-6 flex flex-wrap gap-2">
-//         {[
-//           { value: 'ongoing', label: 'Live Games' },
-//           { value: 'planned', label: 'Upcoming Games' },
-//           { value: 'completed', label: 'Completed Games' },
-//           { value: 'all', label: 'All Games' },
-//         ].map((filter) => (
-//           <button
-//             key={filter.value}
-//             type="button"
-//             onClick={() => setStatusFilter(filter.value as 'all' | 'ongoing' | 'planned' | 'completed')}
-//             className={cn(
-//               'rounded-full border px-4 py-2 text-sm transition-colors',
-//               statusFilter === filter.value ? 'border-primary bg-primary text-primary-foreground' : 'border-border bg-card text-muted-foreground',
-//             )}
-//           >
-//             {filter.label}
-//           </button>
-//         ))}
-//       </div>
-
-//       {showCreateGame && isAdminLevel && (
-//         <div className="mb-6 rounded-3xl border bg-card p-5">
-//           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-//             <div><Label>Game title</Label><Input className="mt-1.5" value={gameForm.title} onChange={(event) => setGameForm((current) => ({ ...current, title: event.target.value }))} /></div>
-//             <div><Label>Festival date</Label><Input className="mt-1.5" type="date" value={gameForm.festival_date} onChange={(event) => setGameForm((current) => ({ ...current, festival_date: event.target.value }))} /></div>
-//             <div><Label>Game type</Label><select className="mt-1.5 h-10 w-full rounded-md border bg-background px-3 text-sm" value={gameForm.game_type} onChange={(event) => setGameForm((current) => ({ ...current, game_type: event.target.value, max_players_per_team: current.max_players_per_team || suggestedTeamLimits[event.target.value] || '' }))}><option value="kabaddi">Kabaddi</option><option value="cricket">Cricket</option><option value="volleyball">Volleyball</option><option value="tug_of_war">Tug of War</option><option value="running">Running</option><option value="custom">Custom</option></select></div>
-//             <div><Label>Scoring mode</Label><select className="mt-1.5 h-10 w-full rounded-md border bg-background px-3 text-sm" value={gameForm.scoring_mode} onChange={(event) => setGameForm((current) => ({ ...current, scoring_mode: event.target.value }))}><option value="points">Target points</option><option value="time">Timed match</option><option value="overs">Overs based</option></select></div>
-//             <div><Label>Target score</Label><Input className="mt-1.5" type="number" value={gameForm.target_score} onChange={(event) => setGameForm((current) => ({ ...current, target_score: event.target.value }))} /></div>
-//             <div><Label>Duration in minutes</Label><Input className="mt-1.5" type="number" value={gameForm.match_duration_minutes} onChange={(event) => setGameForm((current) => ({ ...current, match_duration_minutes: event.target.value }))} /></div>
-//             <div><Label>Overs limit</Label><Input className="mt-1.5" type="number" value={gameForm.overs_limit} onChange={(event) => setGameForm((current) => ({ ...current, overs_limit: event.target.value }))} /></div>
-//             <div><Label>Max players / team</Label><Input className="mt-1.5" type="number" value={gameForm.max_players_per_team} onChange={(event) => setGameForm((current) => ({ ...current, max_players_per_team: event.target.value }))} /></div>
-//             <div><Label>Venue</Label><Input className="mt-1.5" value={gameForm.venue} onChange={(event) => setGameForm((current) => ({ ...current, venue: event.target.value }))} /></div>
-//           </div>
-//           <div className="mt-3"><Label>Description</Label><Textarea className="mt-1.5" rows={2} value={gameForm.description} onChange={(event) => setGameForm((current) => ({ ...current, description: event.target.value }))} /></div>
-//           <div className="mt-3"><Label>Rules and notes</Label><Textarea className="mt-1.5" rows={2} value={gameForm.rules_summary} onChange={(event) => setGameForm((current) => ({ ...current, rules_summary: event.target.value }))} /></div>
-//           <div className="mt-4 flex justify-end gap-2">
-//             <Button variant="outline" onClick={() => { setShowCreateGame(false); setEditingGameId(null); setGameForm(blankGame); }}>Cancel</Button>
-//             <Button className="btn-primary-gradient" onClick={() => (editingGameId ? updateGame.mutate() : createGame.mutate())} loading={createGame.isPending || updateGame.isPending} loadingText={editingGameId ? 'Saving...' : 'Creating...'} disabled={!gameForm.title.trim()}>{editingGameId ? 'Save Changes' : 'Create Game'}</Button>
-//           </div>
-//         </div>
-//       )}
-
-//       <div className="grid gap-6 lg:grid-cols-[340px_minmax(0,1fr)]">
-//         <aside className="rounded-3xl border bg-card p-4">
-//           <div className="mb-3 flex items-center justify-between">
-//             <h2 className="font-semibold">Games Board</h2>
-//             <span className="text-xs text-muted-foreground">{filteredGames.length} shown</span>
-//           </div>
-//           <div className="space-y-3">
-//             {gamesQuery.isLoading && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">Loading games...</div>}
-//             {!gamesQuery.isLoading && filteredGames.length === 0 && <div className="rounded-2xl border border-dashed p-6 text-center text-sm text-muted-foreground">No games in this filter yet.</div>}
-//             {filteredGames.map((game) => (
-//               <button key={game.id} type="button" onClick={() => setSelectedGameId(game.id)} className={cn('w-full rounded-3xl border p-4 text-left transition-all hover:-translate-y-0.5 hover:shadow-md', selectedGameId === game.id ? 'border-primary bg-primary/5 shadow-sm' : 'border-border bg-background')}>
-//                 <div className="mb-3 flex items-start justify-between gap-3">
-//                   <div>
-//                     <div className="flex items-center gap-2">
-//                       {game.status === 'ongoing' && <Radio size={12} className="text-destructive" />}
-//                       <p className="font-semibold">{game.title}</p>
-//                     </div>
-//                     <p className="text-xs text-muted-foreground capitalize">{game.game_type} Â· {game.scoring_mode}</p>
-//                   </div>
-//                   <Badge variant="outline" className={cn('capitalize', getStatusBadgeClass(game.status))}>{game.status === 'ongoing' ? 'LIVE' : game.status}</Badge>
-//                 </div>
-//                 <div className="rounded-2xl bg-muted/30 px-3 py-3">
-//                   <p className="text-xs font-medium text-foreground leading-relaxed">{getGameScoreSummary(game.id)}</p>
-//                 </div>
-//                 <div className="mt-3 flex items-center justify-between text-xs text-muted-foreground">
-//                   <span>{game.festival_date ? formatIndiaDate(game.festival_date) : 'No date'}{game.venue ? ` Â· ${game.venue}` : ''}</span>
-//                   <span className="font-medium">{formatSeconds(getTimerSeconds(game, timerForGame(game.id)))}</span>
-//                 </div>
-//                 <div className="mt-2 flex items-center justify-between text-xs">
-//                   <span className="text-muted-foreground">{teamsForGame(game.id).map((team) => team.name).join(' vs ') || 'Teams pending'}</span>
-//                   <span className="font-medium text-primary">{selectedGameId === game.id ? 'Viewing' : 'View Match'}</span>
-//                 </div>
-//               </button>
-//             ))}
-//           </div>
-//         </aside>
-
-//         <section className="rounded-3xl border bg-card p-5">
-//           {!selectedGame && <div className="rounded-2xl border border-dashed p-10 text-center text-sm text-muted-foreground">Select a game to manage it.</div>}
-//           {selectedGame && (
-//             <>
-//               <div className="mb-5 flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-//                 <div>
-//                   <div className="flex items-center gap-2"><h2 className="text-2xl font-bold">{selectedGame.title}</h2><Badge variant="outline" className={cn('capitalize', getStatusBadgeClass(selectedGame.status))}>{selectedGame.status === 'ongoing' ? 'LIVE' : selectedGame.status}</Badge></div>
-//                   <p className="mt-1 text-sm text-muted-foreground">{selectedGame.description || 'Live village match control room.'}</p>
-//                   <div className="mt-2 flex flex-wrap gap-2 text-xs text-muted-foreground">
-//                     <span className="rounded-full bg-muted px-2.5 py-1">{selectedGame.festival_date ? formatIndiaDate(selectedGame.festival_date) : 'Date not set'}</span>
-//                     {selectedGame.venue && <span className="rounded-full bg-muted px-2.5 py-1">{selectedGame.venue}</span>}
-//                     {selectedGame.target_score && <span className="rounded-full bg-muted px-2.5 py-1">Target {selectedGame.target_score}</span>}
-//                     {selectedGame.match_duration_minutes && <span className="rounded-full bg-muted px-2.5 py-1">{selectedGame.match_duration_minutes} min</span>}
-//                     {selectedGame.overs_limit && <span className="rounded-full bg-muted px-2.5 py-1">{selectedGame.overs_limit} overs</span>}
-//                   </div>
-//                 </div>
-//                 {canManageGame && (
-//                   <div className="flex flex-wrap gap-2">
-//                     {selectedGame.status === 'planned' && <Button size="sm" className="btn-primary-gradient" onClick={() => updateStatus.mutate({ gameId: selectedGame.id, status: 'ongoing' })} loading={updateStatus.isPending} loadingText="Starting..."><Play size={13} className="mr-1.5" />Start</Button>}
-//                     {selectedGame.status !== 'completed' && <Button size="sm" variant="outline" onClick={() => updateStatus.mutate({ gameId: selectedGame.id, status: 'completed' })} loading={updateStatus.isPending} loadingText="Saving...">Complete</Button>}
-//                     {isAdminLevel && <Button size="sm" variant="outline" onClick={() => { setEditingGameId(selectedGame.id); setGameForm(toGameForm(selectedGame)); setShowCreateGame(true); }}><Pencil size={13} className="mr-1.5" />Edit</Button>}
-//                     {isAdminLevel && <Button size="sm" variant="destructive" onClick={() => setDeleteGameId(selectedGame.id)}><Trash2 size={13} className="mr-1.5" />Delete</Button>}
-//                   </div>
-//                 )}
-//               </div>
-
-//               <div className="mb-5 grid gap-4 md:grid-cols-3">
-//                 <div className="rounded-2xl border bg-background p-4"><p className="text-xs uppercase tracking-wide text-muted-foreground">Teams</p><p className="mt-2 text-2xl font-semibold">{teams.length}</p><p className="mt-1 text-xs text-muted-foreground">Store rosters and manage parallel matches.</p></div>
-//                 <div className="rounded-2xl border bg-background p-4"><p className="text-xs uppercase tracking-wide text-muted-foreground">Score Events</p><p className="mt-2 text-2xl font-semibold">{scores.length}</p><p className="mt-1 text-xs text-muted-foreground">Save runs, raids, wickets, bonuses, and notes.</p></div>
-//                 <div className="rounded-2xl border bg-background p-4"><p className="text-xs uppercase tracking-wide text-muted-foreground">Live Timer</p><p className="mt-2 text-2xl font-semibold">{formatSeconds(getTimerSeconds(selectedGame, selectedTimer))}</p><p className="mt-1 text-xs text-muted-foreground">{selectedTimer?.is_active ? 'Timer is running now' : 'Ready for the next whistle.'}</p></div>
-//               </div>
-
-//               {selectedGame.status === 'completed' && selectedGame.winner_team_id && (
-//                 <div className="mb-5 rounded-2xl border border-warning/30 bg-warning/10 p-4">
-//                   <p className="text-sm font-semibold text-foreground">ðŸ† Winner {getTeamName(selectedGame.winner_team_id)}</p>
-//                   <p className="mt-1 text-xs text-muted-foreground">Match completed and result locked for viewers.</p>
-//                 </div>
-//               )}
-
-//               <div className="mb-5 rounded-2xl border bg-background p-4">
-//                 <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-//                   <div>
-//                     <p className="text-xs uppercase tracking-wide text-muted-foreground">Match Controls</p>
-//                     <p className="mt-1 text-sm text-muted-foreground">Use timer and live status controls while the match is happening on the ground.</p>
-//                   </div>
-//                   <div className="flex flex-wrap gap-2">
-//                     {canControlTimer && (
-//                       <>
-//                         <Button size="sm" variant="outline" onClick={() => upsertTimer.mutate('start')} loading={upsertTimer.isPending} loadingText="Saving...">
-//                           {selectedTimer?.is_active ? <Play size={13} className="mr-1.5" /> : <Clock3 size={13} className="mr-1.5" />}
-//                           {selectedTimer ? (selectedTimer.is_active ? 'Restart' : 'Resume') : 'Start Timer'}
-//                         </Button>
-//                         {selectedTimer && <Button size="sm" variant="outline" onClick={() => upsertTimer.mutate('pause')} loading={upsertTimer.isPending} loadingText="Saving..."><Pause size={13} className="mr-1.5" />Pause</Button>}
-//                         {selectedTimer && <Button size="sm" variant="outline" onClick={() => upsertTimer.mutate('reset')} loading={upsertTimer.isPending} loadingText="Saving..."><Square size={13} className="mr-1.5" />Reset</Button>}
-//                       </>
-//                     )}
-//                     <div className="rounded-full border px-3 py-2 text-xs text-muted-foreground"><Eye size={12} className="mr-1 inline-block" />Villagers can watch live updates here</div>
-//                   </div>
-//                 </div>
-//               </div>
-
-//               <Tabs defaultValue="overview">
-//                 <TabsList className="flex h-auto w-full flex-wrap justify-start gap-2 rounded-2xl bg-muted/50 p-2">
-//                   <TabsTrigger className="min-w-[110px] flex-1 sm:flex-none" value="overview">Overview</TabsTrigger>
-//                   <TabsTrigger className="min-w-[110px] flex-1 sm:flex-none" value="live">Live</TabsTrigger>
-//                   <TabsTrigger className="min-w-[110px] flex-1 sm:flex-none" value="commentary">Commentary</TabsTrigger>
-//                   <TabsTrigger className="min-w-[110px] flex-1 sm:flex-none" value="memories">Memories</TabsTrigger>
-//                   {canAssignPermissions && <TabsTrigger className="min-w-[110px] flex-1 sm:flex-none" value="permissions">Permissions</TabsTrigger>}
-//                 </TabsList>
-
-//                 <TabsContent value="overview" className="mt-5 space-y-5">
-//                   <div className="rounded-2xl border bg-background p-4">
-//                     <h3 className="font-semibold">Match plan</h3>
-//                     <p className="mt-2 text-sm text-muted-foreground">{selectedGame.rules_summary || 'No special rules added yet.'}</p>
-//                   </div>
-
-//                   <div className="rounded-2xl border bg-background p-4">
-//                     <h3 className="font-semibold">Match Staff</h3>
-//                     <div className="mt-3 flex flex-wrap gap-2">
-//                       {permissions.length === 0 && <p className="text-sm text-muted-foreground">No moderators assigned yet. Admin can assign live roles.</p>}
-//                       {permissions.map((permission) => {
-//                         const labels = permissionLabels.filter((item) => permission[item.key]).map((item) => item.label);
-//                         return <div key={permission.id} className="rounded-full border px-3 py-2 text-sm">{(villageMembers.find((member) => member.user_id === permission.user_id)?.full_name) || 'Assigned staff'}<span className="text-xs text-muted-foreground"> Â· {labels.join(', ') || 'View only'}</span></div>;
-//                       })}
-//                     </div>
-//                   </div>
-
-//                   {canManageTeams && (
-//                     <div className="rounded-2xl border p-4">
-//                       <div className="mb-3 flex items-center gap-2"><Users size={16} className="text-primary" /><h3 className="font-semibold">{editingTeamId ? 'Edit team' : 'Add team'}</h3></div>
-//                       <div className="grid gap-3 md:grid-cols-3">
-//                         <Input placeholder="Team name" value={teamForm.name} onChange={(event) => setTeamForm((current) => ({ ...current, name: event.target.value }))} />
-//                         <Input placeholder="Captain name" value={teamForm.captain_name} onChange={(event) => setTeamForm((current) => ({ ...current, captain_name: event.target.value }))} />
-//                         <Input type="color" value={teamForm.color_tag} onChange={(event) => setTeamForm((current) => ({ ...current, color_tag: event.target.value }))} />
-//                       </div>
-//                       <div className="mt-3 flex justify-end gap-2">
-//                         {editingTeamId && <Button variant="outline" onClick={() => { setEditingTeamId(null); setTeamForm(blankTeam); }}>Cancel</Button>}
-//                         <Button onClick={() => (editingTeamId ? updateTeam.mutate() : createTeam.mutate())} loading={createTeam.isPending || updateTeam.isPending} loadingText="Saving..." disabled={!teamForm.name.trim()}>{editingTeamId ? 'Save Team' : 'Add Team'}</Button>
-//                       </div>
-//                     </div>
-//                   )}
-
-//                   <div className="grid gap-4 xl:grid-cols-2">
-//                     {teams.map((team) => {
-//                       const membersForTeam = getTeamMembers(team.id);
-//                       const draft = memberDrafts[team.id] ?? { member_name: '', role: 'player', jersey_number: '' };
-//                       return (
-//                         <div key={team.id} className="rounded-2xl border p-4">
-//                           <div className="mb-3 flex items-start justify-between gap-3">
-//                             <div>
-//                               <div className="flex items-center gap-2"><span className="inline-block h-3 w-3 rounded-full" style={{ backgroundColor: team.color_tag ?? '#16a34a' }} /><p className="font-semibold">{team.name}</p></div>
-//                               <p className="text-xs text-muted-foreground">Captain: {team.captain_name || 'Not set'} Â· Score {getTeamTotal(team.id)}{maxPlayersPerTeam ? ` Â· ${membersForTeam.length}/${maxPlayersPerTeam} players` : ''}</p>
-//                             </div>
-//                             <div className="flex flex-wrap gap-2">
-//                               {canManageTeams && <Button size="sm" variant="outline" onClick={() => { setEditingTeamId(team.id); setTeamForm({ name: team.name, captain_name: team.captain_name ?? '', color_tag: team.color_tag ?? '#16a34a' }); }}>Edit Team</Button>}
-//                               {canManageTeams && <Button size="sm" variant="outline" onClick={() => deleteTeam.mutate(team.id)} loading={deleteTeam.isPending} loadingText="Deleting...">Delete Team</Button>}
-//                               {canManageGame && <Button size="sm" variant="outline" onClick={() => markWinner.mutate(team.id)} loading={markWinner.isPending} loadingText="Saving...">{team.is_winner ? 'Winner' : 'Mark Winner'}</Button>}
-//                             </div>
-//                           </div>
-//                           <div className="space-y-2">
-//                             {membersForTeam.length === 0 && <p className="text-sm text-muted-foreground">No members yet.</p>}
-//                             {membersForTeam.map((member) => {
-//                               const draft = memberEditDrafts[member.id] ?? { member_name: member.member_name, role: member.role, jersey_number: member.jersey_number ?? '' };
-//                               const replacement = replacementDrafts[member.id] ?? { player_in_name: '', note: '' };
-//                               return (
-//                                 <div key={member.id} className="rounded-xl bg-muted/30 px-3 py-3 text-sm">
-//                                   {editingMemberId === member.id ? (
-//                                     <div className="space-y-2">
-//                                       <div className="grid gap-2 md:grid-cols-3">
-//                                         <Input value={draft.member_name} onChange={(event) => setMemberEditDrafts((current) => ({ ...current, [member.id]: { ...draft, member_name: event.target.value } }))} />
-//                                         <Input value={draft.role} onChange={(event) => setMemberEditDrafts((current) => ({ ...current, [member.id]: { ...draft, role: event.target.value } }))} />
-//                                         <Input value={draft.jersey_number} onChange={(event) => setMemberEditDrafts((current) => ({ ...current, [member.id]: { ...draft, jersey_number: event.target.value } }))} />
-//                                       </div>
-//                                       <div className="flex flex-wrap gap-2">
-//                                         <Button size="sm" onClick={() => updateMember.mutate({ memberId: member.id, member: draft })} loading={updateMember.isPending} loadingText="Saving...">Save</Button>
-//                                         <Button size="sm" variant="outline" onClick={() => setEditingMemberId(null)}>Cancel</Button>
-//                                       </div>
-//                                     </div>
-//                                   ) : (
-//                                     <>
-//                                       <div className="flex items-start justify-between gap-3">
-//                                         <div>{member.member_name}<span className="text-xs text-muted-foreground"> · {member.role}{member.jersey_number ? ` · #${member.jersey_number}` : ''}{team.captain_name === member.member_name ? ' · Captain' : ''}{member.is_playing === false ? ' · Out' : ' · Playing'}</span></div>
-//                                         {canManageTeams && <div className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => { setEditingMemberId(member.id); setMemberEditDrafts((current) => ({ ...current, [member.id]: draft })); }}>Edit</Button><Button size="sm" variant="outline" onClick={() => deleteMember.mutate(member.id)} loading={deleteMember.isPending} loadingText="Removing...">Delete</Button></div>}
-//                                       </div>
-//                                       {canManageTeams && (
-//                                         <div className="mt-3 flex flex-wrap gap-2">
-//                                           <Button size="sm" variant="outline" onClick={() => updatePlayerStatus.mutate({ memberId: member.id, isPlaying: !(member.is_playing !== false) })} loading={updatePlayerStatus.isPending} loadingText="Saving...">
-//                                             {member.is_playing === false ? 'Mark Playing' : 'Mark Out'}
-//                                           </Button>
-//                                         </div>
-//                                       )}
-//                                       {canManageTeams && (
-//                                         <div className="mt-3 rounded-xl border border-dashed p-3">
-//                                           <p className="mb-2 text-xs font-medium text-muted-foreground">Substitute player</p>
-//                                           <div className="grid gap-2 md:grid-cols-[1fr_1fr_auto]">
-//                                             <Input placeholder="IN: Player name" value={replacement.player_in_name} onChange={(event) => setReplacementDrafts((current) => ({ ...current, [member.id]: { ...replacement, player_in_name: event.target.value } }))} />
-//                                             <Input placeholder="Reason / note" value={replacement.note} onChange={(event) => setReplacementDrafts((current) => ({ ...current, [member.id]: { ...replacement, note: event.target.value } }))} />
-//                                             <Button size="sm" onClick={() => substituteMember.mutate({ member, replacement })} loading={substituteMember.isPending} loadingText="Saving..." disabled={!replacement.player_in_name.trim()}>Replace</Button>
-//                                           </div>
-//                                         </div>
-//                                       )}
-//                                     </>
-//                                   )}
-//                                 </div>
-//                               );
-//                             })}
-//                           </div>
-//                           {canManageTeams && (
-//                             <div className="mt-3 rounded-2xl border border-dashed p-3">
-//                               <div className="grid gap-2 md:grid-cols-3">
-//                                 <Input placeholder="Member name" value={draft.member_name} onChange={(event) => setMemberDrafts((current) => ({ ...current, [team.id]: { ...draft, member_name: event.target.value } }))} />
-//                                 <Input placeholder="Role" value={draft.role} onChange={(event) => setMemberDrafts((current) => ({ ...current, [team.id]: { ...draft, role: event.target.value } }))} />
-//                                 <Input placeholder="Jersey no." value={draft.jersey_number} onChange={(event) => setMemberDrafts((current) => ({ ...current, [team.id]: { ...draft, jersey_number: event.target.value } }))} />
-//                               </div>
-//                               <div className="mt-2 flex justify-end">
-//                                 <Button size="sm" onClick={() => addMember.mutate({ teamId: team.id, member: draft })} loading={addMember.isPending} loadingText="Adding..." disabled={!draft.member_name.trim() || teamIsFull(team.id)}>{teamIsFull(team.id) ? 'Team Full' : 'Add Member'}</Button>
-//                               </div>
-//                             </div>
-//                           )}
-//                         </div>
-//                       );
-//                     })}
-//                   </div>
-//                 </TabsContent>
-
-//                 <TabsContent value="live" className="mt-5 space-y-5">
-//                   {selectedGame.game_type === 'cricket' && (
-//                     <div className="grid gap-4 xl:grid-cols-[1.05fr_0.95fr]">
-//                       <div className="rounded-3xl border bg-background p-4">
-//                         <div className="mb-4 flex items-center justify-between gap-3">
-//                           <div>
-//                             <p className="text-xs uppercase tracking-wide text-muted-foreground">Cricket Control Room</p>
-//                             <p className="mt-1 text-lg font-semibold">Ball-by-ball live setup</p>
-//                           </div>
-//                           <Badge variant="outline" className="bg-primary/10 text-primary">Over {currentOverBallLabel}</Badge>
-//                         </div>
-
-//                         <div className="grid gap-3 md:grid-cols-2">
-//                           <div>
-//                             <Label>Batting team</Label>
-//                             <select className="mt-1.5 h-11 w-full rounded-xl border bg-background px-3 text-sm" value={cricketSetup.batting_team_id} onChange={(event) => setCricketSetup((current) => ({ ...current, batting_team_id: event.target.value }))}>
-//                               <option value="">Select batting team</option>
-//                               {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
-//                             </select>
-//                           </div>
-//                           <div>
-//                             <Label>Bowling team</Label>
-//                             <select className="mt-1.5 h-11 w-full rounded-xl border bg-background px-3 text-sm" value={cricketSetup.bowling_team_id} onChange={(event) => setCricketSetup((current) => ({ ...current, bowling_team_id: event.target.value }))}>
-//                               <option value="">Select bowling team</option>
-//                               {teams.filter((team) => team.id !== cricketSetup.batting_team_id).map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
-//                             </select>
-//                           </div>
-//                           <div>
-//                             <Label>Striker</Label>
-//                             <select className="mt-1.5 h-11 w-full rounded-xl border bg-background px-3 text-sm" value={cricketSetup.striker_member_id} onChange={(event) => setCricketSetup((current) => ({ ...current, striker_member_id: event.target.value }))}>
-//                               <option value="">Select striker</option>
-//                               {getPlayingMembers(cricketSetup.batting_team_id).map((member) => <option key={member.id} value={member.id}>{member.member_name}</option>)}
-//                             </select>
-//                           </div>
-//                           <div>
-//                             <Label>Non-striker</Label>
-//                             <select className="mt-1.5 h-11 w-full rounded-xl border bg-background px-3 text-sm" value={cricketSetup.non_striker_member_id} onChange={(event) => setCricketSetup((current) => ({ ...current, non_striker_member_id: event.target.value }))}>
-//                               <option value="">Select non-striker</option>
-//                               {getPlayingMembers(cricketSetup.batting_team_id).filter((member) => member.id !== cricketSetup.striker_member_id).map((member) => <option key={member.id} value={member.id}>{member.member_name}</option>)}
-//                             </select>
-//                           </div>
-//                           <div>
-//                             <Label>Current bowler</Label>
-//                             <select className="mt-1.5 h-11 w-full rounded-xl border bg-background px-3 text-sm" value={cricketSetup.bowler_member_id} onChange={(event) => setCricketSetup((current) => ({ ...current, bowler_member_id: event.target.value }))}>
-//                               <option value="">Select bowler</option>
-//                               {getPlayingMembers(cricketSetup.bowling_team_id).map((member) => <option key={member.id} value={member.id}>{member.member_name}</option>)}
-//                             </select>
-//                           </div>
-//                           <div className="flex items-end gap-2">
-//                             <Button className="flex-1" onClick={() => saveCricketSetup.mutate()} loading={saveCricketSetup.isPending} loadingText="Saving...">Save Setup</Button>
-//                             <Button variant="outline" onClick={() => swapBatters.mutate()} loading={swapBatters.isPending} loadingText="Swapping..." disabled={!cricketState?.striker_member_id || !cricketState?.non_striker_member_id}>Swap Batters</Button>
-//                           </div>
-//                         </div>
-//                       </div>
-
-//                       <div className="rounded-3xl border bg-background p-4">
-//                         <p className="text-xs uppercase tracking-wide text-muted-foreground">Live Cricket Summary</p>
-//                         <div className="mt-3 grid gap-3 sm:grid-cols-3">
-//                           <div className="rounded-2xl border bg-muted/20 p-3">
-//                             <p className="text-xs text-muted-foreground">Striker</p>
-//                             <p className="mt-1 font-semibold">{getMemberName(cricketState?.striker_member_id ?? null)}</p>
-//                             <p className="mt-1 text-xs text-muted-foreground">{getCricketStats(cricketState?.striker_member_id ?? null)?.runs_scored ?? 0} runs · {getCricketStats(cricketState?.striker_member_id ?? null)?.balls_faced ?? 0} balls</p>
-//                           </div>
-//                           <div className="rounded-2xl border bg-muted/20 p-3">
-//                             <p className="text-xs text-muted-foreground">Non-striker</p>
-//                             <p className="mt-1 font-semibold">{getMemberName(cricketState?.non_striker_member_id ?? null)}</p>
-//                             <p className="mt-1 text-xs text-muted-foreground">{getCricketStats(cricketState?.non_striker_member_id ?? null)?.runs_scored ?? 0} runs · {getCricketStats(cricketState?.non_striker_member_id ?? null)?.balls_faced ?? 0} balls</p>
-//                           </div>
-//                           <div className="rounded-2xl border bg-muted/20 p-3">
-//                             <p className="text-xs text-muted-foreground">Bowler</p>
-//                             <p className="mt-1 font-semibold">{getMemberName(cricketState?.bowler_member_id ?? null)}</p>
-//                             <p className="mt-1 text-xs text-muted-foreground">{getCricketStats(cricketState?.bowler_member_id ?? null)?.wickets_taken ?? 0} wickets · {getCricketStats(cricketState?.bowler_member_id ?? null)?.runs_conceded ?? 0} runs</p>
-//                           </div>
-//                         </div>
-//                         <div className="mt-3 grid gap-3 sm:grid-cols-2">
-//                           <div className="rounded-2xl border bg-muted/20 p-3">
-//                             <p className="text-xs text-muted-foreground">Batting</p>
-//                             <p className="mt-1 font-semibold">{getTeamName(cricketState?.batting_team_id ?? null)}</p>
-//                           </div>
-//                           <div className="rounded-2xl border bg-muted/20 p-3">
-//                             <p className="text-xs text-muted-foreground">Bowling</p>
-//                             <p className="mt-1 font-semibold">{getTeamName(cricketState?.bowling_team_id ?? null)}</p>
-//                           </div>
-//                         </div>
-//                         <div className="mt-3 rounded-2xl border bg-muted/20 p-3">
-//                           <p className="text-xs text-muted-foreground">Last wicket</p>
-//                           <p className="mt-1 text-sm font-medium">{cricketState?.last_wicket_type ? `${cricketState.last_wicket_type.replace('_', ' ')} · ${getMemberName(cricketState.last_out_member_id)}` : 'No wicket yet'}</p>
-//                         </div>
-//                       </div>
-//                     </div>
-//                   )}
-
-//                   {teams.length >= 2 && (
-//                     <div className="rounded-3xl border bg-background p-4">
-//                       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-//                         <div>
-//                           <p className="text-xs uppercase tracking-wide text-muted-foreground">Current Matchup</p>
-//                           <p className="mt-1 text-lg font-semibold">{teams.slice(0, 2).map((team) => team.name).join(' vs ')}</p>
-//                         </div>
-//                         <div className="flex flex-wrap gap-2 text-xs">
-//                           {teams.slice(0, 2).map((team) => (
-//                             <span key={`${team.id}-opponent`} className="rounded-full border px-3 py-2 text-muted-foreground">
-//                               {team.name} facing {getOppositeTeams(team.id)}
-//                             </span>
-//                           ))}
-//                         </div>
-//                       </div>
-//                     </div>
-//                   )}
-//                   <div className="grid gap-4 xl:grid-cols-[1.15fr_0.85fr]">
-//                     <div className="space-y-4">
-//                       <Card className="overflow-hidden rounded-3xl border">
-//                         <CardContent className="p-0">
-//                           <div className="grid gap-0 md:grid-cols-[1fr_auto_1fr]">
-//                             {teams.slice(0, 2).map((team, index) => (
-//                               <div
-//                                 key={team.id}
-//                                 className={cn(
-//                                   'p-6',
-//                                   leadingTeamId === team.id ? 'bg-primary/8' : 'bg-background',
-//                                   index === 0 ? 'border-b md:border-b-0 md:border-r' : '',
-//                                 )}
-//                               >
-//                                 <div className="flex items-start justify-between gap-3">
-//                                   <div>
-//                                     <div className="flex items-center gap-2">
-//                                       <span className="inline-block h-3 w-3 rounded-full" style={{ backgroundColor: team.color_tag ?? '#16a34a' }} />
-//                                       <p className="text-lg font-semibold">{team.name}</p>
-//                                     </div>
-//                                     <p className="mt-2 text-xs uppercase tracking-wide text-muted-foreground">Opposite: {getOppositeTeams(team.id)}</p>
-//                                     <p className="mt-4 text-sm text-muted-foreground">Score</p>
-//                                     <p className="text-5xl font-bold tracking-tight">{getTeamTotal(team.id)}</p>
-//                                     <p className="mt-2 text-xs text-muted-foreground">{team.wickets ?? 0} wickets · {team.overs ?? 0} overs</p>
-//                                     {selectedGame.game_type === 'cricket' && (
-//                                       <div className="mt-3 rounded-2xl border bg-muted/25 p-3">
-//                                         <div className="flex flex-wrap items-center justify-between gap-2">
-//                                           <div>
-//                                             <p className="text-xs uppercase tracking-wide text-muted-foreground">Overs Control</p>
-//                                             <p className="text-sm font-medium">{team.overs ?? 0} / {selectedGame.overs_limit ?? 'No limit'} overs</p>
-//                                           </div>
-//                                           {canUpdateScores && (
-//                                             <div className="flex flex-wrap gap-2">
-//                                               {[0.1, 0.5, 1].map((step) => (
-//                                                 <Button key={`${team.id}-${step}`} size="sm" variant="outline" onClick={() => updateTeamOvers.mutate({ teamId: team.id, overs: (team.overs ?? 0) + step })} loading={updateTeamOvers.isPending} loadingText="Saving...">
-//                                                   +{step} over
-//                                                 </Button>
-//                                               ))}
-//                                               <Button size="sm" variant="outline" onClick={() => updateTeamOvers.mutate({ teamId: team.id, overs: Math.max(0, (team.overs ?? 0) - 0.1) })} loading={updateTeamOvers.isPending} loadingText="Saving...">
-//                                                 -0.1
-//                                               </Button>
-//                                             </div>
-//                                           )}
-//                                         </div>
-//                                         {canUpdateScores && (
-//                                           <div className="mt-3 grid gap-2 sm:grid-cols-[1fr_auto]">
-//                                             <Input placeholder="Set overs manually" value={overDrafts[team.id] ?? String(team.overs ?? 0)} onChange={(event) => setOverDrafts((current) => ({ ...current, [team.id]: event.target.value }))} />
-//                                             <Button size="sm" onClick={() => updateTeamOvers.mutate({ teamId: team.id, overs: Number(overDrafts[team.id] ?? team.overs ?? 0) })} loading={updateTeamOvers.isPending} loadingText="Saving...">
-//                                               Update Overs
-//                                             </Button>
-//                                           </div>
-//                                         )}
-//                                       </div>
-//                                     )}
-//                                     {selectedGame.game_type === 'cricket' && (
-//                                       <div className="mt-3 rounded-2xl border bg-muted/25 p-3">
-//                                         <p className="text-xs uppercase tracking-wide text-muted-foreground">Wicket Status</p>
-//                                         <p className="mt-1 text-sm font-medium">Last out: {latestWicketEventByTeam[team.id]?.description || 'No wicket update yet'}</p>
-//                                         <p className="mt-2 text-xs text-muted-foreground">Still in: {getPlayingMembers(team.id).map((member) => member.member_name).join(', ') || 'No active players marked'}</p>
-//                                       </div>
-//                                     )}
-//                                     {canUpdateScores && (
-//                                       <div className="mt-4 flex flex-wrap gap-2">
-//                                         {(selectedGame.game_type === 'cricket' ? [
-//                                           { label: '+1', points: 1, type: 'points', description: 'Single run' },
-//                                           { label: '+2', points: 2, type: 'points', description: 'Two runs' },
-//                                           { label: '+4', points: 4, type: 'points', description: 'Four' },
-//                                           { label: '+6', points: 6, type: 'points', description: 'Six' },
-//                                           { label: 'Wicket', points: 0, type: 'wicket', description: 'Wicket fell', wicketDelta: 1 },
-//                                           { label: '-1', points: -1, type: 'note', description: 'Correction' },
-//                                         ] : [
-//                                           { label: '+1', points: 1, type: 'points', description: 'Point added' },
-//                                           { label: '+2', points: 2, type: 'points', description: 'Two points added' },
-//                                           { label: 'Bonus', points: 1, type: 'bonus', description: 'Bonus point' },
-//                                           { label: '-1', points: -1, type: 'note', description: 'Point correction' },
-//                                         ]).map((action) => (
-//                                           <Button
-//                                             key={`${team.id}-${action.label}`}
-//                                             size="sm"
-//                                             variant="outline"
-//                                             onClick={() => quickScore.mutate({ team, points: action.points, scoreType: action.type, description: action.description, wicketDelta: action.wicketDelta ?? 0 })}
-//                                             loading={quickScore.isPending}
-//                                             loadingText="Saving..."
-//                                           >
-//                                             {action.label}
-//                                           </Button>
-//                                         ))}
-//                                       </div>
-//                                     )}
-//                                   </div>
-//                                   <div className="flex flex-col items-end gap-2">
-//                                     {leadingTeamId === team.id && <Badge className="bg-primary text-primary-foreground">Leading</Badge>}
-//                                     {selectedGame.winner_team_id === team.id && <Badge className="bg-success text-success-foreground">Winner</Badge>}
-//                                   </div>
-//                                 </div>
-//                               </div>
-//                             ))}
-//                             {teams.length >= 2 && (
-//                               <div className="flex items-center justify-center bg-muted/40 px-6 py-8 text-center">
-//                                 <div>
-//                                   <p className="text-xs uppercase tracking-[0.3em] text-muted-foreground">Match</p>
-//                                   <p className="mt-2 text-3xl font-bold">VS</p>
-//                                   <p className="mt-2 text-xs text-muted-foreground">{formatSeconds(getTimerSeconds(selectedGame, selectedTimer))}</p>
-//                                 </div>
-//                               </div>
-//                             )}
-//                           </div>
-//                         </CardContent>
-//                       </Card>
-
-//                       {teams.length > 2 && (
-//                         <div className="grid gap-4 md:grid-cols-2">
-//                           {teams.slice(2).map((team) => (
-//                             <Card key={team.id} className={cn('rounded-2xl', leadingTeamId === team.id ? 'border-primary/40 bg-primary/5' : '')}>
-//                               <CardContent className="p-5">
-//                                 <div className="flex items-start justify-between gap-3">
-//                                   <div>
-//                                     <p className="font-semibold">{team.name}</p>
-//                                     <p className="mt-2 text-3xl font-bold">{getTeamTotal(team.id)}</p>
-//                                     <p className="text-xs text-muted-foreground">Score: {getTeamTotal(team.id)}</p>
-//                                   </div>
-//                                   {leadingTeamId === team.id && <Badge className="bg-primary text-primary-foreground">Leading</Badge>}
-//                                 </div>
-//                               </CardContent>
-//                             </Card>
-//                           ))}
-//                         </div>
-//                       )}
-//                     </div>
-
-//                     <div className="rounded-3xl border bg-background p-4 shadow-sm">
-//                       {selectedGame.game_type === 'cricket' && (
-//                         <div className="mb-4 rounded-2xl border bg-muted/20 p-4">
-//                           <div className="mb-3 flex items-center justify-between gap-3">
-//                             <div>
-//                               <p className="text-xs uppercase tracking-wide text-muted-foreground">Ball Entry</p>
-//                               <p className="mt-1 text-sm font-medium">Easy buttons for each delivery</p>
-//                             </div>
-//                             <Badge variant="outline">Over {currentOverBallLabel}</Badge>
-//                           </div>
-//                           <div className="grid gap-2 sm:grid-cols-4">
-//                             {[0, 1, 2, 3, 4, 6].map((runs) => (
-//                               <Button key={`ball-${runs}`} variant="outline" onClick={() => recordCricketBall.mutate({ runs, notes: `${runs} run${runs === 1 ? '' : 's'}` })} loading={recordCricketBall.isPending} loadingText="Saving..." disabled={!cricketState?.batting_team_id || !cricketState?.bowling_team_id}>
-//                                 {runs}
-//                               </Button>
-//                             ))}
-//                             <Button variant="outline" onClick={() => recordCricketBall.mutate({ runs: 1, extraType: 'wide', notes: 'Wide ball' })} loading={recordCricketBall.isPending} loadingText="Saving..." disabled={!cricketState?.batting_team_id}>Wide</Button>
-//                             <Button variant="outline" onClick={() => recordCricketBall.mutate({ runs: 1, extraType: 'no_ball', notes: 'No ball' })} loading={recordCricketBall.isPending} loadingText="Saving..." disabled={!cricketState?.batting_team_id}>No Ball</Button>
-//                           </div>
-//                           <div className="mt-3 grid gap-3 md:grid-cols-3">
-//                             <div>
-//                               <Label>Wicket type</Label>
-//                               <select className="mt-1.5 h-11 w-full rounded-xl border bg-background px-3 text-sm" value={cricketSetup.wicket_type} onChange={(event) => setCricketSetup((current) => ({ ...current, wicket_type: event.target.value }))}>
-//                                 <option value="bowled">Bowled</option>
-//                                 <option value="caught">Caught</option>
-//                                 <option value="lbw">LBW</option>
-//                                 <option value="run_out">Run out</option>
-//                                 <option value="stumped">Stumped</option>
-//                                 <option value="hit_wicket">Hit wicket</option>
-//                               </select>
-//                             </div>
-//                             <div>
-//                               <Label>Out player</Label>
-//                               <select className="mt-1.5 h-11 w-full rounded-xl border bg-background px-3 text-sm" value={cricketSetup.out_player_id} onChange={(event) => setCricketSetup((current) => ({ ...current, out_player_id: event.target.value }))}>
-//                                 <option value="">Select batter out</option>
-//                                 {getPlayingMembers(cricketSetup.batting_team_id || cricketState?.batting_team_id || '').map((member) => <option key={member.id} value={member.id}>{member.member_name}</option>)}
-//                               </select>
-//                             </div>
-//                             <div>
-//                               <Label>Ball note</Label>
-//                               <Input className="mt-1.5 h-11 rounded-xl" placeholder="Caught at deep midwicket" value={cricketSetup.notes} onChange={(event) => setCricketSetup((current) => ({ ...current, notes: event.target.value }))} />
-//                             </div>
-//                           </div>
-//                           <div className="mt-3 flex flex-wrap gap-2">
-//                             <Button variant="destructive" onClick={() => recordCricketBall.mutate({ runs: 0, wicketType: cricketSetup.wicket_type, outPlayerId: cricketSetup.out_player_id || null, notes: cricketSetup.notes })} loading={recordCricketBall.isPending} loadingText="Saving..." disabled={!cricketSetup.out_player_id}>
-//                               Record Wicket
-//                             </Button>
-//                           </div>
-//                         </div>
-//                       )}
-
-//                       <div className="mb-4 flex items-center gap-2"><Calendar size={16} className="text-primary" /><h3 className="font-semibold">Detailed score control</h3></div>
-//                       {canUpdateScores ? (
-//                         <>
-//                           <div className="space-y-3">
-//                             <div className="grid gap-3 sm:grid-cols-2">
-//                               <div className="rounded-2xl border bg-muted/20 p-3">
-//                                 <p className="text-xs uppercase tracking-wide text-muted-foreground">Step 1</p>
-//                                 <p className="mt-1 text-sm font-medium">Choose the team</p>
-//                               </div>
-//                               <div className="rounded-2xl border bg-muted/20 p-3">
-//                                 <p className="text-xs uppercase tracking-wide text-muted-foreground">Step 2</p>
-//                                 <p className="mt-1 text-sm font-medium">Add the score type and match note</p>
-//                               </div>
-//                             </div>
-
-//                             <select className="h-11 w-full rounded-xl border bg-background px-3 text-sm" value={scoreForm.team_id} onChange={(event) => setScoreForm((current) => ({ ...current, team_id: event.target.value }))}>
-//                               <option value="">Select team</option>
-//                               {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
-//                             </select>
-
-//                             <div className="grid gap-2 sm:grid-cols-3">
-//                               {(selectedGame.game_type === 'cricket'
-//                                 ? [
-//                                     { label: 'Single', points: '1', score_type: 'points', description: 'Single run' },
-//                                     { label: 'Boundary', points: '4', score_type: 'points', description: 'Four runs' },
-//                                     { label: 'Six', points: '6', score_type: 'points', description: 'Six runs' },
-//                                     { label: 'Wicket', points: '0', score_type: 'wicket', description: 'Player out' },
-//                                     { label: 'Over End', points: '0', score_type: 'over', description: 'Over completed' },
-//                                     { label: 'Correction', points: '-1', score_type: 'note', description: 'Score correction' },
-//                                   ]
-//                                 : [
-//                                     { label: '+1 Point', points: '1', score_type: 'points', description: 'Point added' },
-//                                     { label: '+2 Points', points: '2', score_type: 'points', description: 'Two points added' },
-//                                     { label: 'Bonus', points: '1', score_type: 'bonus', description: 'Bonus point' },
-//                                     { label: 'Raid Out', points: '0', score_type: 'wicket', description: 'Player out' },
-//                                     { label: 'Play Note', points: '0', score_type: 'note', description: 'Match note' },
-//                                     { label: 'Correction', points: '-1', score_type: 'note', description: 'Score correction' },
-//                                   ]).map((template) => (
-//                                 <button
-//                                   key={template.label}
-//                                   type="button"
-//                                   onClick={() => setScoreForm((current) => ({ ...current, points: template.points, score_type: template.score_type, description: template.description }))}
-//                                   className="rounded-2xl border bg-card px-3 py-3 text-left text-sm transition-colors hover:border-primary hover:bg-primary/5"
-//                                 >
-//                                   <p className="font-medium">{template.label}</p>
-//                                   <p className="mt-1 text-xs text-muted-foreground">{template.description}</p>
-//                                 </button>
-//                               ))}
-//                             </div>
-
-//                             <div className="grid gap-3 md:grid-cols-2">
-//                               <Input className="h-11 rounded-xl" type="number" placeholder="Points / runs" value={scoreForm.points} onChange={(event) => setScoreForm((current) => ({ ...current, points: event.target.value }))} />
-//                               <select className="h-11 w-full rounded-xl border bg-background px-3 text-sm" value={scoreForm.score_type} onChange={(event) => setScoreForm((current) => ({ ...current, score_type: event.target.value }))}>
-//                                 <option value="points">Points</option>
-//                                 <option value="bonus">Bonus</option>
-//                                 <option value="wicket">Wicket</option>
-//                                 <option value="over">Over</option>
-//                                 <option value="note">Note</option>
-//                               </select>
-//                             </div>
-//                             <Input className="h-11 rounded-xl" placeholder="Over / raid / ball marker" value={scoreForm.over_marker} onChange={(event) => setScoreForm((current) => ({ ...current, over_marker: event.target.value }))} />
-//                             <div className="rounded-2xl border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">Use quick buttons for simple scoring. Use this form when you want wicket player details, over markers, or correction notes.</div>
-//                             <Textarea className="rounded-2xl" rows={4} placeholder="Describe what happened in this play. Example: Ravi out bowled by Mahesh, 4th over. Or: Tigers got bonus point on raid." value={scoreForm.description} onChange={(event) => setScoreForm((current) => ({ ...current, description: event.target.value }))} />
-//                           </div>
-//                           <div className="mt-4 rounded-2xl border bg-muted/20 p-3">
-//                             <p className="text-xs uppercase tracking-wide text-muted-foreground">Preview</p>
-//                             <p className="mt-1 text-sm font-medium">
-//                               {scoreForm.team_id ? getTeamName(scoreForm.team_id) : 'Choose a team'} · {scoreForm.points || '0'} · {scoreForm.score_type}
-//                             </p>
-//                             <p className="mt-1 text-xs text-muted-foreground">
-//                               {scoreForm.description || 'Add a note so villagers understand what happened.'}
-//                             </p>
-//                           </div>
-//                           <div className="mt-3 flex justify-end">
-//                             <Button className="min-w-[160px]" onClick={() => addScore.mutate()} loading={addScore.isPending} loadingText="Saving..." disabled={!scoreForm.team_id || scoreForm.points === ''}>Save Score Event</Button>
-//                           </div>
-//                         </>
-//                       ) : <p className="text-sm text-muted-foreground">You have view-only access for live scoring on this game.</p>}
-
-//                       <div className="mt-5 border-t pt-4">
-//                         <h4 className="mb-2 font-medium">Recent events</h4>
-//                         <div className="space-y-2">
-//                           {scores.length === 0 && <p className="text-sm text-muted-foreground">No score events yet.</p>}
-//                           {scores.slice(0, 8).map((entry) => (
-//                             <div key={entry.id} className="rounded-2xl border bg-muted/20 px-4 py-3">
-//                               <div className="flex items-center justify-between gap-3 text-sm"><span className="font-medium">{getTeamName(entry.team_id)}</span><span className="text-xs text-muted-foreground">{formatIndiaTime(entry.timestamp)}</span></div>
-//                               <div className="mt-2 flex flex-wrap gap-2">
-//                                 <Badge variant="outline" className="bg-background">{entry.points !== 0 ? `${entry.points > 0 ? '+' : ''}${entry.points}` : '0'}</Badge>
-//                                 <Badge variant="outline" className="bg-background capitalize">{entry.score_type}</Badge>
-//                                 {entry.over_marker && <Badge variant="outline" className="bg-background">{entry.over_marker}</Badge>}
-//                               </div>
-//                               {entry.description && <p className="mt-1 text-sm">{entry.description}</p>}
-//                               {entry.score_type === 'wicket' && <p className="mt-1 text-xs text-destructive">Wicket update: {entry.description || 'Player out'}</p>}
-//                             </div>
-//                           ))}
-//                         </div>
-//                       </div>
-
-//                       <div className="mt-5 border-t pt-4">
-//                         <h4 className="mb-2 font-medium">Substitutions</h4>
-//                         <div className="space-y-2">
-//                           {substitutions.length === 0 && <p className="text-sm text-muted-foreground">No substitutions yet.</p>}
-//                           {substitutions.slice(0, 6).map((entry) => (
-//                             <div key={entry.id} className="rounded-2xl border bg-muted/20 px-4 py-3">
-//                               <div className="flex items-center justify-between gap-3 text-sm">
-//                                 <span className="font-medium">{teams.find((team) => team.id === entry.team_id)?.name ?? 'Team'}</span>
-//                                 <span className="text-xs text-muted-foreground">{formatIndiaTime(entry.created_at)}</span>
-//                               </div>
-//                               <p className="mt-1 text-sm">OUT: {entry.player_out_name} · IN: {entry.player_in_name}</p>
-//                               {entry.note && <p className="mt-1 text-xs text-muted-foreground">{entry.note}</p>}
-//                             </div>
-//                           ))}
-//                         </div>
-//                       </div>
-//                     </div>
-//                   </div>
-
-//                   {selectedGame.game_type === 'cricket' && (
-//                     <div className="grid gap-4 xl:grid-cols-2">
-//                       <div className="rounded-3xl border bg-background p-4">
-//                         <h3 className="font-semibold">Batting Card</h3>
-//                         <div className="mt-3 space-y-2">
-//                           {getTeamMembers(cricketState?.batting_team_id ?? '').length === 0 && <p className="text-sm text-muted-foreground">Choose batting team to see batter stats.</p>}
-//                           {getTeamMembers(cricketState?.batting_team_id ?? '').map((member) => {
-//                             const stats = getCricketStats(member.id);
-//                             return (
-//                               <div key={`bat-${member.id}`} className="rounded-2xl border bg-muted/20 px-4 py-3">
-//                                 <div className="flex items-center justify-between gap-3">
-//                                   <div>
-//                                     <p className="font-medium">{member.member_name}</p>
-//                                     <p className="text-xs text-muted-foreground">{member.id === cricketState?.striker_member_id ? 'Striker' : member.id === cricketState?.non_striker_member_id ? 'Non-striker' : member.is_playing === false ? 'Out' : 'Waiting'}</p>
-//                                   </div>
-//                                   <div className="text-right text-sm">
-//                                     <p>{stats?.runs_scored ?? 0} ({stats?.balls_faced ?? 0})</p>
-//                                     <p className="text-xs text-muted-foreground">4s {stats?.fours ?? 0} · 6s {stats?.sixes ?? 0}</p>
-//                                   </div>
-//                                 </div>
-//                               </div>
-//                             );
-//                           })}
-//                         </div>
-//                       </div>
-
-//                       <div className="rounded-3xl border bg-background p-4">
-//                         <h3 className="font-semibold">Bowling Card</h3>
-//                         <div className="mt-3 space-y-2">
-//                           {getTeamMembers(cricketState?.bowling_team_id ?? '').length === 0 && <p className="text-sm text-muted-foreground">Choose bowling team to see bowler stats.</p>}
-//                           {getTeamMembers(cricketState?.bowling_team_id ?? '').map((member) => {
-//                             const stats = getCricketStats(member.id);
-//                             return (
-//                               <div key={`bowl-${member.id}`} className="rounded-2xl border bg-muted/20 px-4 py-3">
-//                                 <div className="flex items-center justify-between gap-3">
-//                                   <div>
-//                                     <p className="font-medium">{member.member_name}</p>
-//                                     <p className="text-xs text-muted-foreground">{member.id === cricketState?.bowler_member_id ? 'Current bowler' : 'Bowler squad'}</p>
-//                                   </div>
-//                                   <div className="text-right text-sm">
-//                                     <p>{Math.floor((stats?.overs_bowled_balls ?? 0) / 6)}.{(stats?.overs_bowled_balls ?? 0) % 6} overs</p>
-//                                     <p className="text-xs text-muted-foreground">{stats?.wickets_taken ?? 0} wickets · {stats?.runs_conceded ?? 0} runs</p>
-//                                   </div>
-//                                 </div>
-//                               </div>
-//                             );
-//                           })}
-//                         </div>
-//                       </div>
-//                     </div>
-//                   )}
-//                 </TabsContent>
-
-//                 <TabsContent value="memories" className="mt-5 space-y-5">
-//                   <div className="grid gap-5 xl:grid-cols-[0.95fr_1.05fr]">
-//                     <div className="rounded-2xl border p-4">
-//                       <div className="mb-3 flex items-center gap-2"><ImagePlus size={16} className="text-primary" /><h3 className="font-semibold">Festival memories</h3></div>
-//                       {canUploadMemories ? (
-//                         <>
-//                           <div className="space-y-3">
-//                             <Input type="file" accept="image/*" onChange={(event) => setMemoryFile(event.target.files?.[0] ?? null)} />
-//                             <Textarea rows={3} placeholder="Add a small note like: Finals opening moment, crowd support, winning raid..." value={memoryDescription} onChange={(event) => setMemoryDescription(event.target.value)} />
-//                           </div>
-//                           <div className="mt-3 flex justify-end">
-//                             <Button onClick={() => addMemory.mutate()} loading={addMemory.isPending} loadingText="Uploading..." disabled={!memoryFile}>Upload Memory</Button>
-//                           </div>
-//                         </>
-//                       ) : (
-//                         <p className="text-sm text-muted-foreground">You can view memories for this match. Only admins or assigned memory moderators can upload.</p>
-//                       )}
-//                     </div>
-
-//                     <div className="rounded-2xl border p-4">
-//                       <div className="mb-3 flex items-center gap-2"><Camera size={16} className="text-primary" /><h3 className="font-semibold">Match gallery</h3></div>
-//                       <div className="grid gap-3 sm:grid-cols-2">
-//                         {memories.length === 0 && <p className="text-sm text-muted-foreground">No memories uploaded yet.</p>}
-//                         {memories.map((memory) => (
-//                           <div key={memory.id} className="overflow-hidden rounded-2xl border bg-background">
-//                             {memory.image_url ? (
-//                               <img src={memory.image_url} alt={memory.description || 'Game memory'} className="h-48 w-full object-cover" />
-//                             ) : (
-//                               <div className="flex h-48 items-center justify-center bg-muted/20 text-sm text-muted-foreground">No image</div>
-//                             )}
-//                             <div className="p-3">
-//                               <p className="text-sm font-medium">{memory.description || 'Festival moment'}</p>
-//                               <p className="mt-1 text-xs text-muted-foreground">{formatIndiaDateTime(memory.created_at)}</p>
-//                               {canUploadMemories && (
-//                                 <div className="mt-3 flex justify-end">
-//                                   <Button size="sm" variant="outline" onClick={() => deleteMemory.mutate(memory.id)} loading={deleteMemory.isPending} loadingText="Deleting...">
-//                                     Delete Memory
-//                                   </Button>
-//                                 </div>
-//                               )}
-//                             </div>
-//                           </div>
-//                         ))}
-//                       </div>
-//                     </div>
-//                   </div>
-//                 </TabsContent>
-//                 <TabsContent value="commentary" className="mt-5 space-y-5">
-//                   {canAddCommentary && (
-//                     <div className="rounded-2xl border p-4">
-//                       <div className="mb-3 flex items-center gap-2"><MessageSquareText size={16} className="text-primary" /><h3 className="font-semibold">Post live commentary</h3></div>
-//                       <div className="grid gap-3 md:grid-cols-[1fr_180px]">
-//                         <Textarea rows={3} placeholder="Crowd is cheering, second innings started..." value={commentaryForm.commentary} onChange={(event) => setCommentaryForm((current) => ({ ...current, commentary: event.target.value }))} />
-//                         <div className="space-y-3">
-//                           <select className="h-10 w-full rounded-md border bg-background px-3 text-sm" value={commentaryForm.team_id} onChange={(event) => setCommentaryForm((current) => ({ ...current, team_id: event.target.value }))}>
-//                             <option value="">Whole match</option>
-//                             {teams.map((team) => <option key={team.id} value={team.id}>{team.name}</option>)}
-//                           </select>
-//                           <Input placeholder="Over / minute" value={commentaryForm.over_marker} onChange={(event) => setCommentaryForm((current) => ({ ...current, over_marker: event.target.value }))} />
-//                           <Button className="w-full" onClick={() => addCommentary.mutate()} loading={addCommentary.isPending} loadingText="Posting..." disabled={!commentaryForm.commentary.trim()}>Post Update</Button>
-//                         </div>
-//                       </div>
-//                     </div>
-//                   )}
-
-//                   <div className="rounded-2xl border p-4">
-//                     <h3 className="mb-3 font-semibold">Viewer feed</h3>
-//                       <div className="space-y-3">
-//                         {commentary.length === 0 && <p className="text-sm text-muted-foreground">No commentary yet.</p>}
-//                       {commentary.map((entry) => (
-//                         <div key={entry.id} className="rounded-2xl border bg-background px-4 py-3">
-//                           <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><span className="rounded-full bg-muted px-2 py-1">{formatIndiaDateTime(entry.created_at)}</span><span className="rounded-full bg-primary/10 px-2 py-1 text-primary">{(villageMembers.find((member) => member.user_id === entry.created_by)?.full_name) || 'Moderator'}</span>{entry.team_id && <span className="rounded-full bg-muted px-2 py-1">{getTeamName(entry.team_id)}</span>}{entry.over_marker && <span className="rounded-full bg-muted px-2 py-1">{entry.over_marker}</span>}</div>
-//                           <p className="text-sm leading-relaxed">{entry.commentary}</p>
-//                         </div>
-//                       ))}
-//                     </div>
-//                   </div>
-//                 </TabsContent>
-
-//                 {canAssignPermissions && (
-//                   <TabsContent value="permissions" className="mt-5 space-y-5">
-//                     <div className="rounded-2xl border p-4">
-//                       <div className="mb-3 flex items-center gap-2"><Shield size={16} className="text-primary" /><h3 className="font-semibold">Per-game permissions</h3></div>
-//                       <div className="mb-3">
-//                         <Input
-//                           placeholder="Search user by name"
-//                           value={permissionSearch}
-//                           onChange={(event) => setPermissionSearch(event.target.value)}
-//                         />
-//                       </div>
-//                       <div className="grid gap-3 lg:grid-cols-[1fr_repeat(6,auto)]">
-//                         <select className="h-10 rounded-md border bg-background px-3 text-sm" value={permissionForm.user_id} onChange={(event) => setPermissionForm((current) => ({ ...current, user_id: event.target.value }))}>
-//                           <option value="">Choose user</option>
-//                           {filteredPermissionMembers.map((member) => <option key={member.user_id} value={member.user_id}>{member.full_name || member.user_id}</option>)}
-//                         </select>
-//                         {permissionLabels.map((permission) => (
-//                           <label key={permission.key} className="flex items-center gap-2 rounded-xl border px-3 py-2 text-sm">
-//                             <input type="checkbox" checked={permissionForm[permission.key]} onChange={(event) => setPermissionForm((current) => ({ ...current, [permission.key]: event.target.checked }))} />
-//                             <span>{permission.label}</span>
-//                           </label>
-//                         ))}
-//                       </div>
-//                       <div className="mt-3 flex justify-end">
-//                         <Button onClick={() => savePermission.mutate()} loading={savePermission.isPending} loadingText="Saving..." disabled={!permissionForm.user_id}>Save Permission</Button>
-//                       </div>
-//                     </div>
-
-//                     <div className="rounded-2xl border p-4">
-//                       <h3 className="mb-3 font-semibold">Assigned match staff</h3>
-//                       <div className="space-y-2">
-//                         {permissions.length === 0 && <p className="text-sm text-muted-foreground">No special permissions assigned yet.</p>}
-//                         {permissions.map((permission) => {
-//                           const member = villageMembers.find((profile) => profile.user_id === permission.user_id);
-//                           const labels = permissionLabels.filter((item) => permission[item.key]).map((item) => item.label);
-//                           return <div key={permission.id} className="rounded-xl bg-muted/30 px-3 py-3"><p className="font-medium">{member?.full_name || permission.user_id}</p><p className="mt-1 text-xs text-muted-foreground">{labels.join(' Â· ') || 'View only'}</p></div>;
-//                         })}
-//                       </div>
-//                     </div>
-//                   </TabsContent>
-//                 )}
-//               </Tabs>
-//             </>
-//           )}
-//         </section>
-//       </div>
-
-//       <AlertDialog open={!!deleteGameId} onOpenChange={(open) => !open && setDeleteGameId(null)}>
-//         <AlertDialogContent>
-//           <AlertDialogHeader>
-//             <AlertDialogTitle>Delete Game?</AlertDialogTitle>
-//             <AlertDialogDescription>Are you sure you want to delete this game? This will remove the game, teams, players, scores, commentary, memories, permissions, and timer data.</AlertDialogDescription>
-//           </AlertDialogHeader>
-//           <AlertDialogFooter>
-//             <AlertDialogCancel disabled={deleteGame.isPending}>Cancel</AlertDialogCancel>
-//             <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={(event) => { event.preventDefault(); if (deleteGameId) deleteGame.mutate(deleteGameId); }}>
-//               {deleteGame.isPending ? 'Deleting...' : 'Delete Game'}
-//             </AlertDialogAction>
-//           </AlertDialogFooter>
-//         </AlertDialogContent>
-//       </AlertDialog>
-//     </div>
-//   );
-// };
-
-// export default GamesPage;
-
 import React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -2252,6 +15,12 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
 import { supabase } from '@/services/supabaseService';
 import { toast } from 'sonner';
+import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
+import { CricketMatchPage } from '@/components/games/cricket/CricketMatchPage';
+import { CricketBallEditDraft } from '@/components/games/cricket/types';
+import { KabaddiMatchPage } from '@/components/games/kabaddi/KabaddiMatchPage';
+import { compressImage } from '@/lib/imageCompression';
+import { uploadFile } from '@/services/storageService';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -2278,7 +47,7 @@ type MemberRow = {
 type ScoreRow = {
   id: string; game_id: string; team_id: string | null; points: number;
   description: string | null; score_type: string; over_marker: string | null;
-  timestamp: string;
+  batter_name?: string | null; bowler_name?: string | null; timestamp: string;
 };
 
 type CommentaryRow = {
@@ -2292,6 +61,14 @@ type CricketStateRow = {
   non_striker_member_id: string | null; bowler_member_id: string | null;
   current_over: number; current_ball_in_over: number;
   last_wicket_type: string | null; last_out_member_id: string | null; updated_at: string;
+};
+
+type CricketPlayerStatsRow = {
+  id: string; game_id: string; member_id: string; team_id: string;
+  runs_scored: number; balls_faced: number; fours: number; sixes: number;
+  is_out: boolean; wicket_type: string | null; dismissed_by_member_id: string | null;
+  overs_bowled_balls: number; maidens: number; runs_conceded: number; wickets_taken: number;
+  wides: number; no_balls: number; run_outs_involved: number; updated_at: string;
 };
 
 type TimerRow = {
@@ -2309,6 +86,11 @@ type PermissionRow = {
 
 type VillageMember = { user_id: string; full_name: string | null };
 
+type GameMemoryRow = {
+  id: string; game_id: string; user_id: string;
+  image_url: string | null; description: string | null; created_at: string;
+};
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const GAME_TYPES = [
@@ -2321,7 +103,7 @@ const GAME_TYPES = [
 ];
 
 const TEAM_COLORS = [
-  '#ef4444','#f97316','#eab308','#22c55e','#3b82f6','#8b5cf6','#ec4899','#14b8a6',
+  '#ef4444', '#f97316', '#eab308', '#22c55e', '#3b82f6', '#8b5cf6', '#ec4899', '#14b8a6',
 ];
 
 const SCORE_ACTIONS: Record<string, { label: string; points: number; type: string; color: string }[]> = {
@@ -2340,6 +122,8 @@ const SCORE_ACTIONS: Record<string, { label: string; points: number; type: strin
     { label: '6 Six!', points: 6, type: 'six', color: '#8b5cf6' },
     { label: 'Wide +1', points: 1, type: 'wide', color: '#f97316' },
     { label: 'No Ball', points: 1, type: 'no_ball', color: '#eab308' },
+    { label: 'Bye', points: 1, type: 'bye', color: '#14b8a6' },
+    { label: 'Leg Bye', points: 1, type: 'leg_bye', color: '#06b6d4' },
   ],
   volleyball: [
     { label: '+1 Point', points: 1, type: 'point', color: '#3b82f6' },
@@ -2362,6 +146,57 @@ const SCORE_ACTIONS: Record<string, { label: string; points: number; type: strin
 };
 
 const WICKET_TYPES = ['bowled', 'caught', 'lbw', 'run_out', 'stumped', 'hit_wicket', 'retired_hurt'];
+
+const DB_SCORE_TYPES = new Set(['points', 'bonus', 'wicket', 'over', 'note']);
+
+function normalizeScoreType(type: string): string {
+  if (DB_SCORE_TYPES.has(type)) return type;
+  if (type === 'bonus') return 'bonus';
+  if (type === 'wicket') return 'wicket';
+  return 'points';
+}
+
+function getActionDescription(type: string, points: number): string | undefined {
+  for (const actions of Object.values(SCORE_ACTIONS)) {
+    const action = actions.find((entry) => entry.type === type && entry.points === points);
+    if (action) return action.label;
+  }
+  return undefined;
+}
+
+function formatOvers(over: number, ball: number): string {
+  return `${over}.${ball}`;
+}
+
+function formatOversFromBalls(balls: number): string {
+  return `${Math.floor(balls / 6)}.${balls % 6}`;
+}
+
+function isLegalCricketDelivery(type: string): boolean {
+  return type !== 'wide' && type !== 'no_ball';
+}
+
+function isCricketExtra(type: string): boolean {
+  return type === 'wide' || type === 'no_ball' || type === 'bye' || type === 'leg_bye';
+}
+
+function cricketEventCode(score: ScoreRow): string {
+  const label = (score.description ?? '').toLowerCase();
+  if (score.score_type === 'wicket' || label.includes('wicket')) return 'W';
+  if (label.includes('wide')) return 'Wd';
+  if (label.includes('no ball')) return 'Nb';
+  if (label.includes('leg bye')) return 'Lb';
+  if (label.includes('bye')) return 'B';
+  if (label.includes('six')) return '6';
+  if (label.includes('boundary') || label.includes('four')) return '4';
+  return String(score.points ?? 0);
+}
+
+function cricketRunRate(totalRuns: number, over: number, ball: number): string {
+  const balls = over * 6 + ball;
+  if (balls <= 0) return '0.00';
+  return ((totalRuns * 6) / balls).toFixed(2);
+}
 
 const PERMISSION_LABELS = [
   { key: 'can_manage_game' as const, label: '🎮 Manage Game' },
@@ -2444,7 +279,7 @@ const selectStyle: React.CSSProperties = {
 type Screen =
   | { type: 'dashboard' }
   | { type: 'create'; editing?: GameRow }
-  | { type: 'match'; gameId: string; tab: 'live' | 'teams' | 'players' | 'commentary' | 'permissions' | 'result' };
+  | { type: 'match'; gameId: string; tab: 'live' | 'teams' | 'players' | 'commentary' | 'memories' | 'permissions' | 'result' };
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
@@ -2555,6 +390,9 @@ const GamesPage: React.FC = () => {
   });
 
   const filteredGames = games.filter(g => statusFilter === 'all' ? true : g.status === statusFilter);
+  const isDeleteDialogOpen = !!deleteGameId;
+  const closeDeleteDialog = React.useCallback(() => setDeleteGameId(null), []);
+  useOverlayBackNavigation(isDeleteDialogOpen, closeDeleteDialog, 'delete-game-dialog');
 
   if (screen.type === 'create') {
     return (
@@ -2727,7 +565,7 @@ const GamesPage: React.FC = () => {
         </div>
       )}
 
-      <AlertDialog open={!!deleteGameId} onOpenChange={open => !open && setDeleteGameId(null)}>
+      <AlertDialog open={isDeleteDialogOpen} onOpenChange={open => !open && closeDeleteDialog()}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this game?</AlertDialogTitle>
@@ -2897,7 +735,7 @@ const GameCreateScreen: React.FC<{
 
 const MatchScreen: React.FC<{
   game: GameRow; tab: string;
-  onTabChange: (t: 'live' | 'teams' | 'players' | 'commentary' | 'permissions' | 'result') => void;
+  onTabChange: (t: 'live' | 'teams' | 'players' | 'commentary' | 'memories' | 'permissions' | 'result') => void;
   onBack: () => void; onEdit: () => void; onDelete: () => void;
   userId: string; isAdminLevel: boolean; now: number;
 }> = ({ game, tab, onTabChange, onBack, onEdit, onDelete, userId, isAdminLevel, now }) => {
@@ -2942,7 +780,7 @@ const MatchScreen: React.FC<{
   const timerQuery = useQuery({
     queryKey: ['game-timer', game.id],
     queryFn: async () => {
-      const { data, error } = await supabase.from('game_timers').select('*').eq('game_id', game.id).single();
+      const { data, error } = await supabase.from('game_timers').select('*').eq('game_id', game.id).maybeSingle();
       if (error && error.code !== 'PGRST116') throw error;
       return (data ?? null) as TimerRow | null;
     },
@@ -2957,13 +795,32 @@ const MatchScreen: React.FC<{
     },
   });
 
+  const memoriesQuery = useQuery({
+    queryKey: ['game-memories', game.id],
+    queryFn: async () => {
+      const { data, error } = await supabase.from('game_memories' as never).select('*').eq('game_id', game.id).order('created_at', { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as GameMemoryRow[];
+    },
+  });
+
   const cricketStateQuery = useQuery({
     queryKey: ['game-cricket-state', game.id],
     enabled: game.game_type === 'cricket',
     queryFn: async () => {
-      const { data, error } = await supabase.from('game_cricket_states').select('*').eq('game_id', game.id).single();
+      const { data, error } = await supabase.from('game_cricket_states').select('*').eq('game_id', game.id).maybeSingle();
       if (error && error.code !== 'PGRST116') throw error;
       return (data ?? null) as CricketStateRow | null;
+    },
+  });
+
+  const cricketPlayerStatsQuery = useQuery({
+    queryKey: ['game-cricket-player-stats', game.id],
+    enabled: game.game_type === 'cricket',
+    queryFn: async () => {
+      const { data, error } = await supabase.from('game_cricket_player_stats').select('*').eq('game_id', game.id);
+      if (error) throw error;
+      return (data ?? []) as CricketPlayerStatsRow[];
     },
   });
 
@@ -2982,13 +839,16 @@ const MatchScreen: React.FC<{
   const commentary = commentaryQuery.data ?? [];
   const timer = timerQuery.data ?? null;
   const permissions = permissionsQuery.data ?? [];
+  const memories = memoriesQuery.data ?? [];
   const cricketState = cricketStateQuery.data ?? null;
+  const cricketPlayerStats = cricketPlayerStatsQuery.data ?? [];
   const villageMembers = villageMembersQuery.data ?? [];
 
   const myPerm = permissions.find(p => p.user_id === userId);
   const canManage = isAdminLevel || !!myPerm?.can_manage_game;
   const canScores = canManage || !!myPerm?.can_update_scores;
   const canCommentary = canManage || !!myPerm?.can_add_commentary;
+  const canMemories = canManage || !!myPerm?.can_upload_memories || !!userId;
   const canTimer = canManage || !!myPerm?.can_control_timer || canScores;
   const canTeams = canManage || !!myPerm?.can_manage_teams;
 
@@ -3057,6 +917,7 @@ const MatchScreen: React.FC<{
     { key: 'teams', label: '🛡️ Teams' },
     { key: 'players', label: '👤 Players' },
     { key: 'commentary', label: '🎙️ Commentary' },
+    { key: 'memories', label: 'Memories' },
     ...(canManage ? [{ key: 'permissions', label: '🔑 Permissions' }] : []),
     ...(game.status === 'completed' ? [{ key: 'result', label: '🏆 Result' }] : []),
   ];
@@ -3129,7 +990,7 @@ const MatchScreen: React.FC<{
       </div>
 
       {tab === 'live' && (
-        <LiveTab game={game} teams={teams} scores={scores} timer={timer} timerSecs={timerSecs} members={members} cricketState={cricketState} canScores={canScores} userId={userId} qc={qc} now={now} />
+        <LiveTab game={game} teams={teams} scores={scores} timer={timer} timerSecs={timerSecs} members={members} cricketState={cricketState} cricketPlayerStats={cricketPlayerStats} commentary={commentary} villageMembers={villageMembers} canScores={canScores} canCommentary={canCommentary} userId={userId} qc={qc} now={now} />
       )}
       {tab === 'teams' && (
         <TeamsTab game={game} teams={teams} canTeams={canTeams} userId={userId} qc={qc} />
@@ -3139,6 +1000,9 @@ const MatchScreen: React.FC<{
       )}
       {tab === 'commentary' && (
         <CommentaryTab game={game} teams={teams} commentary={commentary} villageMembers={villageMembers} canCommentary={canCommentary} userId={userId} qc={qc} />
+      )}
+      {tab === 'memories' && (
+        <GameMemoriesTab game={game} memories={memories} villageMembers={villageMembers} canMemories={canMemories} canManage={canManage} userId={userId} qc={qc} />
       )}
       {tab === 'permissions' && canManage && (
         <PermissionsTab game={game} permissions={permissions} villageMembers={villageMembers} userId={userId} isAdminLevel={isAdminLevel} qc={qc} />
@@ -3155,14 +1019,21 @@ const MatchScreen: React.FC<{
 const LiveTab: React.FC<{
   game: GameRow; teams: TeamRow[]; scores: ScoreRow[]; timer: TimerRow | null;
   timerSecs: number | null; members: MemberRow[]; cricketState: CricketStateRow | null;
-  canScores: boolean; userId: string; qc: ReturnType<typeof useQueryClient>; now: number;
-}> = ({ game, teams, scores, timer, timerSecs, members, cricketState, canScores, userId, qc }) => {
+  cricketPlayerStats: CricketPlayerStatsRow[]; commentary: CommentaryRow[]; villageMembers: VillageMember[];
+  canScores: boolean; canCommentary: boolean; userId: string; qc: ReturnType<typeof useQueryClient>; now: number;
+}> = ({ game, teams, scores, timer, timerSecs, members, cricketState, cricketPlayerStats, commentary, villageMembers, canScores, canCommentary, userId, qc }) => {
 
   const [selectedTeamId, setSelectedTeamId] = React.useState<string>('');
   // Wicket dialog state
   const [wicketDialog, setWicketDialog] = React.useState(false);
   const [wicketType, setWicketType] = React.useState('bowled');
   const [outPlayerId, setOutPlayerId] = React.useState('');
+  const [nextBatsmanId, setNextBatsmanId] = React.useState('');
+  const [ballEditorOpen, setBallEditorOpen] = React.useState(false);
+  const [ballEditDraft, setBallEditDraft] = React.useState<CricketBallEditDraft | null>(null);
+  const isWicketDialogOpen = wicketDialog;
+  const closeWicketDialog = React.useCallback(() => setWicketDialog(false), []);
+  useOverlayBackNavigation(isWicketDialogOpen, closeWicketDialog, 'wicket-dialog');
   // Cricket setup state
   const [cricketSetup, setCricketSetup] = React.useState({
     batting_team_id: cricketState?.batting_team_id ?? '',
@@ -3171,6 +1042,7 @@ const LiveTab: React.FC<{
     non_striker_member_id: cricketState?.non_striker_member_id ?? '',
     bowler_member_id: cricketState?.bowler_member_id ?? '',
   });
+  const [commentaryText, setCommentaryText] = React.useState('');
 
   React.useEffect(() => {
     if (teams.length > 0 && !selectedTeamId) setSelectedTeamId(teams[0].id);
@@ -3196,7 +1068,177 @@ const LiveTab: React.FC<{
   const getTeamWickets = (teamId: string) =>
     scores.filter(s => s.team_id === teamId && s.score_type === 'wicket').length;
 
-  const getPlayingMembers = (teamId: string) => members.filter(m => m.team_id === teamId);
+  const getPlayingMembers = (teamId: string) => {
+    const outIds = new Set(
+      cricketPlayerStats
+        .filter((entry) => entry.is_out && members.some((member) => member.id === entry.member_id && member.team_id === teamId))
+        .map((entry) => entry.member_id)
+    );
+    return members.filter(m => m.team_id === teamId && !outIds.has(m.id));
+  };
+  const getAvailableBatters = (teamId: string) => {
+    return getPlayingMembers(teamId);
+  };
+
+  const patchCricketPlayerStats = async (memberId: string | null | undefined, teamId: string, patch: Partial<CricketPlayerStatsRow>) => {
+    if (!memberId) return;
+    const { data: existing, error: readError } = await supabase
+      .from('game_cricket_player_stats')
+      .select('*')
+      .eq('game_id', game.id)
+      .eq('member_id', memberId)
+      .maybeSingle();
+    if (readError) throw readError;
+
+    if (existing) {
+      const { error: updateError } = await supabase
+        .from('game_cricket_player_stats')
+        .update(patch)
+        .eq('id', existing.id);
+      if (updateError) throw updateError;
+      return;
+    }
+
+    const { error: insertError } = await supabase.from('game_cricket_player_stats').insert({
+      game_id: game.id,
+      member_id: memberId,
+      team_id: teamId,
+      runs_scored: 0,
+      balls_faced: 0,
+      fours: 0,
+      sixes: 0,
+      is_out: false,
+      wicket_type: null,
+      dismissed_by_member_id: null,
+      overs_bowled_balls: 0,
+      maidens: 0,
+      runs_conceded: 0,
+      wickets_taken: 0,
+      wides: 0,
+      no_balls: 0,
+      run_outs_involved: 0,
+      ...patch,
+    });
+    if (insertError) throw insertError;
+  };
+
+  const rebuildCricketDerivedData = async (overrideScores?: ScoreRow[]) => {
+    const orderedScores = overrideScores
+      ? [...overrideScores].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime())
+      : await (async () => {
+          const { data, error } = await supabase.from('scores').select('*').eq('game_id', game.id).order('timestamp', { ascending: true });
+          if (error) throw error;
+          return (data ?? []) as ScoreRow[];
+        })();
+
+    const wicketCounts = new Map<string, number>();
+    const playerStats = new Map<string, Partial<CricketPlayerStatsRow> & { team_id: string }>();
+    let legalBalls = 0;
+
+    for (const score of orderedScores) {
+      if (score.team_id) {
+        if (score.score_type === 'wicket') {
+          wicketCounts.set(score.team_id, (wicketCounts.get(score.team_id) ?? 0) + 1);
+        }
+      }
+
+      const batterMember = members.find((member) => member.member_name === score.batter_name && member.team_id === score.team_id);
+      if (batterMember && score.team_id) {
+        const current = playerStats.get(batterMember.id) ?? {
+          team_id: score.team_id,
+          runs_scored: 0,
+          balls_faced: 0,
+          fours: 0,
+          sixes: 0,
+          is_out: false,
+        };
+        if (isLegalCricketDelivery(score.description?.toLowerCase().includes('wide') ? 'wide' : score.description?.toLowerCase().includes('no ball') ? 'no_ball' : score.score_type)) {
+          current.balls_faced = (current.balls_faced ?? 0) + 1;
+        }
+        if (score.description?.toLowerCase().includes('four')) current.fours = (current.fours ?? 0) + 1;
+        if (score.description?.toLowerCase().includes('six')) current.sixes = (current.sixes ?? 0) + 1;
+        if (!isCricketExtra(score.description?.toLowerCase().includes('wide') ? 'wide' : score.description?.toLowerCase().includes('no ball') ? 'no_ball' : score.description?.toLowerCase().includes('leg bye') ? 'leg_bye' : score.description?.toLowerCase().includes('bye') ? 'bye' : score.score_type)) {
+          current.runs_scored = (current.runs_scored ?? 0) + Number(score.points ?? 0);
+        }
+        if (score.score_type === 'wicket') {
+          current.is_out = true;
+        }
+        playerStats.set(batterMember.id, current);
+      }
+
+      const bowlerMember = members.find((member) => member.member_name === score.bowler_name);
+      if (bowlerMember) {
+        const current = playerStats.get(bowlerMember.id) ?? {
+          team_id: bowlerMember.team_id,
+          overs_bowled_balls: 0,
+          runs_conceded: 0,
+          wickets_taken: 0,
+          wides: 0,
+          no_balls: 0,
+        };
+        const normalizedEventType =
+          score.description?.toLowerCase().includes('wide') ? 'wide'
+          : score.description?.toLowerCase().includes('no ball') ? 'no_ball'
+          : score.description?.toLowerCase().includes('leg bye') ? 'leg_bye'
+          : score.description?.toLowerCase().includes('bye') ? 'bye'
+          : score.score_type;
+        if (isLegalCricketDelivery(normalizedEventType)) {
+          current.overs_bowled_balls = (current.overs_bowled_balls ?? 0) + 1;
+          legalBalls += 1;
+        }
+        if (['run', 'four', 'six', 'wide', 'no_ball', 'points'].includes(normalizedEventType)) {
+          current.runs_conceded = (current.runs_conceded ?? 0) + Number(score.points ?? 0);
+        }
+        if (normalizedEventType === 'wide') current.wides = (current.wides ?? 0) + 1;
+        if (normalizedEventType === 'no_ball') current.no_balls = (current.no_balls ?? 0) + 1;
+        if (score.score_type === 'wicket') current.wickets_taken = (current.wickets_taken ?? 0) + 1;
+        playerStats.set(bowlerMember.id, current);
+      } else if (isLegalCricketDelivery(score.description?.toLowerCase().includes('wide') ? 'wide' : score.description?.toLowerCase().includes('no ball') ? 'no_ball' : score.score_type)) {
+        legalBalls += 1;
+      }
+    }
+
+    for (const team of teams) {
+      await supabase.from('game_teams').update({ wickets: wicketCounts.get(team.id) ?? 0 }).eq('id', team.id);
+    }
+
+    await supabase.from('game_cricket_player_stats').delete().eq('game_id', game.id);
+    const statsPayload = Array.from(playerStats.entries()).map(([memberId, stat]) => ({
+      game_id: game.id,
+      member_id: memberId,
+      team_id: stat.team_id,
+      runs_scored: stat.runs_scored ?? 0,
+      balls_faced: stat.balls_faced ?? 0,
+      fours: stat.fours ?? 0,
+      sixes: stat.sixes ?? 0,
+      is_out: stat.is_out ?? false,
+      wicket_type: stat.wicket_type ?? null,
+      dismissed_by_member_id: stat.dismissed_by_member_id ?? null,
+      overs_bowled_balls: stat.overs_bowled_balls ?? 0,
+      maidens: 0,
+      runs_conceded: stat.runs_conceded ?? 0,
+      wickets_taken: stat.wickets_taken ?? 0,
+      wides: stat.wides ?? 0,
+      no_balls: stat.no_balls ?? 0,
+      run_outs_involved: 0,
+    }));
+    if (statsPayload.length > 0) {
+      const { error } = await supabase.from('game_cricket_player_stats').insert(statsPayload);
+      if (error) throw error;
+    }
+
+    if (cricketState) {
+      const nextOver = Math.floor(legalBalls / 6);
+      const nextBall = legalBalls % 6;
+      const shouldRequireNewBowler = legalBalls > 0 && nextBall === 0;
+      const { error } = await supabase.from('game_cricket_states').update({
+        current_over: nextOver,
+        current_ball_in_over: nextBall,
+        bowler_member_id: shouldRequireNewBowler ? null : cricketState.bowler_member_id,
+      }).eq('id', cricketState.id);
+      if (error) throw error;
+    }
+  };
 
   // ── Score insert - FIX: timestamp is generated server-side via DEFAULT now() ──
   // The 400 error was caused by missing required fields or wrong column names.
@@ -3204,20 +1246,70 @@ const LiveTab: React.FC<{
   const addScore = useMutation({
     mutationFn: async ({ teamId, points, type, description }: { teamId: string; points: number; type: string; description?: string }) => {
       if (!teamId) throw new Error('Select a team first');
+      const normalizedType = normalizeScoreType(type);
+      const resolvedDescription = description ?? getActionDescription(type, points) ?? null;
+      const legalBall = isLegalCricketDelivery(type);
+      const currentOver = cricketState?.current_over ?? 0;
+      const currentBall = cricketState?.current_ball_in_over ?? 0;
+      const completedOver = legalBall && currentBall + 1 >= 6;
+      const battingTeamId = cricketState?.batting_team_id ?? teamId;
+      const bowlingTeamId = cricketState?.bowling_team_id ?? '';
+      const strikerId = cricketState?.striker_member_id ?? null;
+      const nonStrikerId = cricketState?.non_striker_member_id ?? null;
+      const bowlerId = cricketState?.bowler_member_id ?? null;
       const payload: Record<string, unknown> = {
         game_id: game.id,
         team_id: teamId,
         points: Number(points),
-        score_type: type,
-        description: description ?? null,
+        score_type: normalizedType,
+        description: resolvedDescription,
         created_by: userId,
       };
       // Include over_marker for cricket
       if (game.game_type === 'cricket' && cricketState) {
-        payload.over_marker = `${cricketState.current_over}.${cricketState.current_ball_in_over + 1}`;
+        payload.over_marker = `${currentOver}.${currentBall + 1}`;
+        payload.batter_name = striker?.member_name ?? null;
+        payload.bowler_name = currentBowler?.member_name ?? null;
       }
       const { error } = await supabase.from('scores').insert(payload);
       if (error) throw error;
+
+      if (game.game_type === 'cricket' && cricketState) {
+        if (strikerId) {
+          const currentStats = cricketPlayerStats.find(s => s.member_id === strikerId);
+          const batterPatch: Partial<CricketPlayerStatsRow> = {};
+          if (legalBall) batterPatch.balls_faced = (currentStats?.balls_faced ?? 0) + 1;
+          if (type === 'run' || type === 'four' || type === 'six') {
+            batterPatch.runs_scored = (currentStats?.runs_scored ?? 0) + points;
+          }
+          if (type === 'four') batterPatch.fours = (currentStats?.fours ?? 0) + 1;
+          if (type === 'six') batterPatch.sixes = (currentStats?.sixes ?? 0) + 1;
+          if (type === 'wicket') {
+            batterPatch.is_out = true;
+            batterPatch.wicket_type = wicketType;
+            batterPatch.dismissed_by_member_id = bowlerId;
+          }
+          if (Object.keys(batterPatch).length > 0) {
+            await patchCricketPlayerStats(strikerId, battingTeamId, batterPatch);
+          }
+        }
+
+        if (bowlerId && bowlingTeamId) {
+          const currentBowlerStats = cricketPlayerStats.find(s => s.member_id === bowlerId);
+          const concededRuns = ['run', 'four', 'six', 'wide', 'no_ball'].includes(type) ? points : 0;
+          const bowlerPatch: Partial<CricketPlayerStatsRow> = {};
+          if (legalBall) bowlerPatch.overs_bowled_balls = (currentBowlerStats?.overs_bowled_balls ?? 0) + 1;
+          if (concededRuns > 0) bowlerPatch.runs_conceded = (currentBowlerStats?.runs_conceded ?? 0) + concededRuns;
+          if (type === 'wide') bowlerPatch.wides = (currentBowlerStats?.wides ?? 0) + 1;
+          if (type === 'no_ball') bowlerPatch.no_balls = (currentBowlerStats?.no_balls ?? 0) + 1;
+          if (type === 'wicket' && wicketType !== 'run_out') {
+            bowlerPatch.wickets_taken = (currentBowlerStats?.wickets_taken ?? 0) + 1;
+          }
+          if (Object.keys(bowlerPatch).length > 0) {
+            await patchCricketPlayerStats(bowlerId, bowlingTeamId, bowlerPatch);
+          }
+        }
+      }
 
       // Update wickets count on game_teams if this is a wicket event
       if (type === 'wicket') {
@@ -3225,15 +1317,37 @@ const LiveTab: React.FC<{
         if (team) {
           await supabase.from('game_teams').update({ wickets: (team.wickets ?? 0) + 1 }).eq('id', teamId);
         }
+        if (outPlayerId) {
+          await supabase.from('game_team_members').update({ is_playing: false }).eq('id', outPlayerId);
+        }
       }
 
       // Advance cricket ball counter
-      if (game.game_type === 'cricket' && cricketState && type !== 'wide' && type !== 'no_ball') {
-        const nextBall = (cricketState.current_ball_in_over ?? 0) + 1;
-        const completedOver = nextBall >= 6;
+      if (game.game_type === 'cricket' && cricketState && legalBall) {
+        let nextStrikerId = strikerId;
+        let nextNonStrikerId = nonStrikerId;
+        const oddRunSwap = points % 2 === 1 && (type === 'run' || type === 'bye' || type === 'leg_bye');
+
+        if (oddRunSwap) {
+          nextStrikerId = nonStrikerId;
+          nextNonStrikerId = strikerId;
+        }
+        if (type === 'wicket') {
+          if (outPlayerId && outPlayerId === nextStrikerId) nextStrikerId = nextBatsmanId || null;
+          else if (outPlayerId && outPlayerId === nextNonStrikerId) nextNonStrikerId = nextBatsmanId || null;
+          else nextStrikerId = nextBatsmanId || null;
+        }
+        if (completedOver) {
+          const prevStriker = nextStrikerId;
+          nextStrikerId = nextNonStrikerId;
+          nextNonStrikerId = prevStriker;
+        }
         await supabase.from('game_cricket_states').update({
-          current_ball_in_over: completedOver ? 0 : nextBall,
-          current_over: completedOver ? (cricketState.current_over ?? 0) + 1 : (cricketState.current_over ?? 0),
+          current_ball_in_over: completedOver ? 0 : currentBall + 1,
+          current_over: completedOver ? currentOver + 1 : currentOver,
+          striker_member_id: nextStrikerId,
+          non_striker_member_id: nextNonStrikerId,
+          bowler_member_id: completedOver ? null : bowlerId,
           ...(type === 'wicket' ? { last_wicket_type: wicketType, last_out_member_id: outPlayerId || null } : {}),
         }).eq('id', cricketState.id);
       }
@@ -3243,6 +1357,8 @@ const LiveTab: React.FC<{
       qc.invalidateQueries({ queryKey: ['game-scores-all'] });
       qc.invalidateQueries({ queryKey: ['game-teams', game.id] });
       qc.invalidateQueries({ queryKey: ['game-cricket-state', game.id] });
+      qc.invalidateQueries({ queryKey: ['game-cricket-player-stats', game.id] });
+      qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to add score'),
   });
@@ -3251,6 +1367,7 @@ const LiveTab: React.FC<{
     mutationFn: async (scoreId: string) => {
       const { error } = await supabase.from('scores').delete().eq('id', scoreId);
       if (error) throw error;
+      await rebuildCricketDerivedData();
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['game-scores', game.id] });
@@ -3299,16 +1416,102 @@ const LiveTab: React.FC<{
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
+  const endInnings = useMutation({
+    mutationFn: async () => {
+      if (!cricketState?.batting_team_id || !cricketState?.bowling_team_id) {
+        throw new Error('Set batting and bowling teams first');
+      }
+      const firstInningsRuns = getTeamTotal(cricketState.batting_team_id);
+      const nextTarget = firstInningsRuns + 1;
+
+      const { error: gameError } = await supabase
+        .from('games')
+        .update({ target_score: nextTarget })
+        .eq('id', game.id);
+      if (gameError) throw gameError;
+
+      const { error: stateError } = await supabase.from('game_cricket_states').update({
+        batting_team_id: cricketState.bowling_team_id,
+        bowling_team_id: cricketState.batting_team_id,
+        striker_member_id: null,
+        non_striker_member_id: null,
+        bowler_member_id: null,
+        current_over: 0,
+        current_ball_in_over: 0,
+        last_wicket_type: null,
+        last_out_member_id: null,
+      }).eq('id', cricketState.id);
+      if (stateError) throw stateError;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['games'] });
+      qc.invalidateQueries({ queryKey: ['game-cricket-state', game.id] });
+      toast.success('Innings ended. Opposite team can bat now.');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to switch innings'),
+  });
+
+  const editBall = useMutation({
+    mutationFn: async () => {
+      if (!ballEditDraft) throw new Error('Select a ball first');
+      const normalizedType = normalizeScoreType(ballEditDraft.type);
+      const description = ballEditDraft.description.trim() || getActionDescription(ballEditDraft.type, ballEditDraft.points) || ballEditDraft.type;
+      const payload: Record<string, unknown> = {
+        points: Number(ballEditDraft.points),
+        score_type: normalizedType,
+        description,
+      };
+      const { error } = await supabase.from('scores').update(payload).eq('id', ballEditDraft.id);
+      if (error) throw error;
+      await rebuildCricketDerivedData();
+    },
+    onSuccess: () => {
+      setBallEditorOpen(false);
+      setBallEditDraft(null);
+      qc.invalidateQueries({ queryKey: ['game-scores', game.id] });
+      qc.invalidateQueries({ queryKey: ['game-scores-all'] });
+      qc.invalidateQueries({ queryKey: ['game-teams', game.id] });
+      qc.invalidateQueries({ queryKey: ['game-cricket-state', game.id] });
+      qc.invalidateQueries({ queryKey: ['game-cricket-player-stats', game.id] });
+      toast.success('Ball updated');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to update ball'),
+  });
+
+  const postCommentary = useMutation({
+    mutationFn: async () => {
+      if (!commentaryText.trim()) throw new Error('Write commentary first');
+      const { error } = await supabase.from('game_commentary').insert({
+        game_id: game.id,
+        team_id: game.game_type === 'cricket' ? (cricketState?.batting_team_id ?? null) : null,
+        over_marker: game.game_type === 'cricket' && cricketState ? formatOvers(cricketState.current_over, cricketState.current_ball_in_over) : null,
+        commentary: commentaryText.trim(),
+        created_by: userId,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      setCommentaryText('');
+      qc.invalidateQueries({ queryKey: ['game-commentary', game.id] });
+      toast.success('Commentary posted');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+  });
+
   const actions = SCORE_ACTIONS[game.game_type] ?? SCORE_ACTIONS.custom;
   const scoreActions = actions.filter(a => a.type !== 'wicket');
   const maxScore = teams.length > 0 ? Math.max(...teams.map(t => getTeamTotal(t.id)), 1) : 1;
 
   const scoreEventLabel = (s: ScoreRow) => {
+    if (s.description && (s.score_type === 'points' || s.score_type === 'bonus')) {
+      return s.description;
+    }
     const icons: Record<string, string> = {
       six: '💥 Six!', four: '🔵 Four', wicket: '🔴 Wicket', run: '🏃 Run',
       raid: '⚡ Raid', super_raid: '🚀 Super Raid', tackle: '💪 Tackle', bonus: '⭐ Bonus',
       point: '✅ Point', wide: '↔️ Wide', no_ball: '🚫 No Ball', tag: '🏃 Tag', place: '🏅 Place',
     };
+    icons.points = s.points >= 0 ? `+${s.points}` : `${s.points}`;
     return icons[s.score_type] ?? `+${s.points}`;
   };
 
@@ -3322,6 +1525,14 @@ const LiveTab: React.FC<{
 
   const confirmWicket = () => {
     const battingTeamId = cricketState?.batting_team_id ?? selectedTeamId;
+    if (!outPlayerId) {
+      toast.error('Select the player who is out');
+      return;
+    }
+    if (!nextBatsmanId) {
+      toast.error('Select the next batsman');
+      return;
+    }
     const outPlayerName = members.find(m => m.id === outPlayerId)?.member_name ?? '';
     addScore.mutate({
       teamId: battingTeamId,
@@ -3331,8 +1542,237 @@ const LiveTab: React.FC<{
     });
     setWicketDialog(false);
     setOutPlayerId('');
+    setNextBatsmanId('');
     setWicketType('bowled');
   };
+
+  const battingTeam = teams.find(t => t.id === cricketState?.batting_team_id) ?? null;
+  const bowlingTeam = teams.find(t => t.id === cricketState?.bowling_team_id) ?? null;
+  const striker = members.find(m => m.id === cricketState?.striker_member_id) ?? null;
+  const nonStriker = members.find(m => m.id === cricketState?.non_striker_member_id) ?? null;
+  const currentBowler = members.find(m => m.id === cricketState?.bowler_member_id) ?? null;
+  const strikerStats = cricketPlayerStats.find(s => s.member_id === striker?.id) ?? null;
+  const nonStrikerStats = cricketPlayerStats.find(s => s.member_id === nonStriker?.id) ?? null;
+  const bowlerStats = cricketPlayerStats.find(s => s.member_id === currentBowler?.id) ?? null;
+  const inningsRuns = battingTeam ? getTeamTotal(battingTeam.id) : 0;
+  const inningsWickets = battingTeam ? getTeamWickets(battingTeam.id) : 0;
+  const inningsOvers = formatOvers(cricketState?.current_over ?? 0, cricketState?.current_ball_in_over ?? 0);
+  const runRate = cricketRunRate(inningsRuns, cricketState?.current_over ?? 0, cricketState?.current_ball_in_over ?? 0);
+  const target = game.target_score;
+  const getTeamLegalBalls = (teamId: string) =>
+    scores.filter(s => s.team_id === teamId && isLegalCricketDelivery(
+      s.description?.toLowerCase().includes('wide') ? 'wide'
+      : s.description?.toLowerCase().includes('no ball') ? 'no_ball'
+      : s.score_type
+    )).length;
+  const teamSummaries = teams.map(team => ({
+    teamId: team.id,
+    teamName: team.name,
+    runs: getTeamTotal(team.id),
+    wickets: getTeamWickets(team.id),
+    overs: formatOversFromBalls(getTeamLegalBalls(team.id)),
+    isBatting: cricketState?.batting_team_id === team.id,
+  }));
+  const topScore = teamSummaries.length > 0 ? Math.max(...teamSummaries.map(summary => summary.runs)) : 0;
+  const tiedTeams = teamSummaries.filter(summary => summary.runs === topScore);
+  const tieStatus = game.status === 'completed' && teamSummaries.length > 1 && tiedTeams.length > 1
+    ? `Match tied: Super Over needed between ${tiedTeams.map(team => team.teamName).join(' and ')}`
+    : null;
+  const scoreActionsCricket = [
+    { label: '+1 Run', points: 1, type: 'run', color: '#e2e8f0' },
+    { label: '+2 Runs', points: 2, type: 'run', color: '#bfdbfe' },
+    { label: '+3 Runs', points: 3, type: 'run', color: '#93c5fd' },
+    { label: '+4 Four', points: 4, type: 'four', color: '#60a5fa' },
+    { label: '+6 Six', points: 6, type: 'six', color: '#a78bfa' },
+    { label: 'Dot Ball', points: 0, type: 'run', color: '#94a3b8' },
+    { label: 'Wide', points: 1, type: 'wide', color: '#fb923c' },
+    { label: 'No Ball', points: 1, type: 'no_ball', color: '#facc15' },
+    { label: 'Bye', points: 1, type: 'bye', color: '#2dd4bf' },
+    { label: 'Leg Bye', points: 1, type: 'leg_bye', color: '#22d3ee' },
+  ];
+  const overProgress = (() => {
+    if (!cricketState?.current_over && cricketState?.current_over !== 0) return [];
+    const activeOver = cricketState.current_ball_in_over === 0 ? Math.max(0, cricketState.current_over - 1) : cricketState.current_over;
+    return [...scores]
+      .reverse()
+      .filter(s => s.over_marker?.startsWith(`${activeOver}.`))
+      ;
+  })();
+  const currentInningsEvents = battingTeam ? scores.filter(s => s.team_id === battingTeam.id) : [];
+  const recentBallEvents = currentInningsEvents.slice(0, 12);
+  const overProgressView = overProgress.map(ball => ({
+    id: ball.id,
+    overMarker: ball.over_marker ?? '',
+    code: cricketEventCode(ball),
+    description: ball.description ?? scoreEventLabel(ball),
+    scoreType: ball.score_type,
+    points: ball.points,
+  }));
+  const recentBallViews = recentBallEvents.slice(0, 5).map(event => ({
+    id: event.id,
+    overMarker: event.over_marker ?? inningsOvers,
+    code: cricketEventCode(event),
+    description: event.description ?? scoreEventLabel(event),
+    scoreType: event.score_type,
+    points: event.points,
+  }));
+  const overHistoryRows = (() => {
+    const grouped = new Map<string, { balls: string[]; bowlerName: string | null }>();
+    [...currentInningsEvents].reverse().forEach((event) => {
+      const overKey = event.over_marker?.split('.')[0];
+      if (!overKey) return;
+      const existing = grouped.get(overKey) ?? { balls: [], bowlerName: event.bowler_name ?? null };
+      existing.balls.push(cricketEventCode(event));
+      if (!existing.bowlerName && event.bowler_name) {
+        existing.bowlerName = event.bowler_name;
+      }
+      grouped.set(overKey, existing);
+    });
+    return Array.from(grouped.entries())
+      .map(([over, data]) => ({ over, balls: data.balls, bowlerName: data.bowlerName }))
+      .sort((a, b) => Number(b.over) - Number(a.over));
+  })();
+  const bowlerHistoryRows = overHistoryRows
+    .filter(row => row.bowlerName)
+    .map(row => ({ over: row.over, bowlerName: row.bowlerName as string }));
+  const resultWinner = game.winner_team_id
+    ? teams.find(t => t.id === game.winner_team_id)
+    : teams.reduce<TeamRow | null>((best, t) => !best || getTeamTotal(t.id) > getTeamTotal(best.id) ? t : best, null);
+  const scoreboardReady = !!battingTeam && !!bowlingTeam && !!(cricketState?.striker_member_id || cricketSetup.striker_member_id) && !!(cricketState?.non_striker_member_id || cricketSetup.non_striker_member_id) && !!(cricketState?.bowler_member_id || cricketSetup.bowler_member_id);
+  const waitingForBowlerChange = game.status === 'ongoing' && !!cricketState && cricketState.current_over + cricketState.current_ball_in_over > 0 && cricketState.current_ball_in_over === 0 && !cricketState.bowler_member_id;
+  const canEndInnings = !!cricketState?.batting_team_id && !!cricketState?.bowling_team_id && currentInningsEvents.length > 0 && !game.target_score;
+  const inningsSwitchLabel = battingTeam && bowlingTeam
+    ? `End ${battingTeam.name} innings - ${bowlingTeam.name} batting`
+    : 'End innings - switch batting team';
+  const inningsSwitchHint = game.target_score
+    ? `Chase is active. Target: ${game.target_score}`
+    : battingTeam
+      ? `${battingTeam.name} innings score will become the target for the next team.`
+      : 'Set batting and bowling teams before ending the innings.';
+
+  if (game.game_type === 'cricket') {
+    return (
+      <CricketMatchPage
+        game={game}
+        teams={teams}
+        battingTeam={battingTeam}
+        bowlingTeam={bowlingTeam}
+        inningsRuns={inningsRuns}
+        inningsWickets={inningsWickets}
+        inningsOvers={inningsOvers}
+        runRate={runRate}
+        timerLabel={timerSecs !== null ? formatSecs(timerSecs) : null}
+        teamSummaries={teamSummaries}
+        tieStatus={tieStatus}
+        striker={striker}
+        nonStriker={nonStriker}
+        strikerStats={strikerStats}
+        nonStrikerStats={nonStrikerStats}
+        currentBowler={currentBowler}
+        bowlerStats={bowlerStats}
+        members={members}
+        playerStats={cricketPlayerStats}
+        bowlerHistoryRows={bowlerHistoryRows}
+        formatOversFromBalls={formatOversFromBalls}
+        overProgressView={overProgressView}
+        recentBallViews={recentBallViews}
+        overHistoryRows={overHistoryRows}
+        canEditBalls={canScores}
+        onBallClick={(ball) => {
+          setBallEditDraft({
+            id: ball.id,
+            overMarker: ball.overMarker,
+            type: ball.scoreType === 'points' ? 'run' : ball.scoreType,
+            points: ball.points ?? 0,
+            description: ball.description,
+          });
+          setBallEditorOpen(true);
+        }}
+        ballEditorOpen={ballEditorOpen}
+        onBallEditorOpenChange={(open) => {
+          setBallEditorOpen(open);
+          if (!open) setBallEditDraft(null);
+        }}
+        ballEditDraft={ballEditDraft}
+        onBallEditDraftChange={setBallEditDraft}
+        onSaveBallEdit={() => editBall.mutate()}
+        saveBallEditPending={editBall.isPending}
+        canScores={canScores}
+        canCommentary={canCommentary}
+        scoreboardReady={scoreboardReady}
+        waitingForBowlerChange={waitingForBowlerChange}
+        scoreActionsCricket={scoreActionsCricket}
+        onAction={(action) => {
+          const teamId = cricketState?.batting_team_id ?? '';
+          if (!teamId) { toast.error('Select batting team first'); return; }
+          addScore.mutate({ teamId, points: action.points, type: action.type, description: action.label });
+        }}
+        onWicket={handleWicketClick}
+        addScorePending={addScore.isPending}
+        cricketSetup={cricketSetup}
+        setCricketSetup={setCricketSetup}
+        getPlayingMembers={getPlayingMembers}
+        saveCricketSetup={saveCricketSetup}
+        swapBatters={swapBatters}
+        endInnings={endInnings}
+        onSaveSetup={() => saveCricketSetup.mutate()}
+        onSwapBatters={() => swapBatters.mutate()}
+        onEndInnings={() => endInnings.mutate()}
+        canEndInnings={canEndInnings}
+        inningsSwitchLabel={inningsSwitchLabel}
+        inningsSwitchHint={inningsSwitchHint}
+        wicketDialog={wicketDialog}
+        setWicketDialog={setWicketDialog}
+        wicketType={wicketType}
+        setWicketType={setWicketType}
+        outPlayerId={outPlayerId}
+        setOutPlayerId={setOutPlayerId}
+        nextBatsmanId={nextBatsmanId}
+        setNextBatsmanId={setNextBatsmanId}
+        confirmWicket={confirmWicket}
+        wicketTypes={WICKET_TYPES}
+        battingCandidates={members.filter(m => m.team_id === (cricketState?.batting_team_id ?? '') && (m.id === cricketState?.striker_member_id || m.id === cricketState?.non_striker_member_id))}
+        nextBatsmanCandidates={getAvailableBatters(cricketState?.batting_team_id ?? '').filter(m => m.id !== cricketState?.striker_member_id && m.id !== cricketState?.non_striker_member_id)}
+        commentaryText={commentaryText}
+        setCommentaryText={setCommentaryText}
+        postCommentaryPending={postCommentary.isPending}
+        onPostCommentary={() => postCommentary.mutate()}
+        commentary={commentary}
+        villageMembers={villageMembers}
+        resultWinner={resultWinner ?? null}
+        winnerScore={resultWinner ? getTeamTotal(resultWinner.id) : 0}
+        winnerWickets={resultWinner ? getTeamWickets(resultWinner.id) : 0}
+        lastWicketLabel={cricketState?.last_wicket_type ? `Last wicket: ${cricketState.last_wicket_type.replace('_', ' ')}${cricketState.last_out_member_id ? ` - ${members.find(m => m.id === cricketState.last_out_member_id)?.member_name ?? ''}` : ''}` : null}
+      />
+    );
+  }
+
+  if (game.game_type === 'kabaddi') {
+    return (
+      <KabaddiMatchPage
+        game={game}
+        teams={teams}
+        scores={scores}
+        timerLabel={timerSecs !== null ? formatSecs(timerSecs) : null}
+        selectedTeamId={selectedTeamId}
+        setSelectedTeamId={setSelectedTeamId}
+        canScores={canScores}
+        canCommentary={canCommentary}
+        actions={scoreActions}
+        addScorePending={addScore.isPending}
+        onAction={(teamId, action) => {
+          if (!teamId) { toast.error('Select a team first'); return; }
+          addScore.mutate({ teamId, points: action.points, type: action.type, description: action.label });
+        }}
+        commentaryText={commentaryText}
+        setCommentaryText={setCommentaryText}
+        postCommentaryPending={postCommentary.isPending}
+        onPostCommentary={() => postCommentary.mutate()}
+        commentary={commentary}
+        villageMembers={villageMembers}
+      />
+    );
+  }
 
   const recentEvents = scores.slice(0, 8);
 
@@ -3367,29 +1807,31 @@ const LiveTab: React.FC<{
                 const isBatting = cricketState?.batting_team_id === team.id;
                 const isBowling = cricketState?.bowling_team_id === team.id;
                 return (
-                  <div key={team.id} style={{ textAlign: i % 2 === 0 && teams.length === 2 ? 'left' : (i === 1 && teams.length === 2 ? 'right' : 'center') }}>
-                    {isWinning && <div style={{ fontSize: 11, fontWeight: 700, color: '#fbbf24', letterSpacing: '0.1em', marginBottom: 4 }}>⭐ LEADING</div>}
-                    {game.game_type === 'cricket' && isBatting && <div style={{ fontSize: 10, fontWeight: 700, color: '#60a5fa', marginBottom: 2 }}>🏏 BATTING</div>}
-                    {game.game_type === 'cricket' && isBowling && <div style={{ fontSize: 10, fontWeight: 700, color: '#f97316', marginBottom: 2 }}>⚾ BOWLING</div>}
-                    <div style={{ fontSize: 13, fontWeight: 700, color, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>
-                      {team.name}
-                    </div>
-                    <div style={{ fontSize: 52, fontWeight: 900, color: '#f1f5f9', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{total}</div>
-                    {game.game_type === 'cricket' && (
-                      <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 4 }}>
-                        {getTeamWickets(team.id)} wkts · {team.overs ?? 0} ovs
+                  <React.Fragment key={team.id}>
+                    <div style={{ textAlign: i % 2 === 0 && teams.length === 2 ? 'left' : (i === 1 && teams.length === 2 ? 'right' : 'center') }}>
+                      {isWinning && <div style={{ fontSize: 11, fontWeight: 700, color: '#fbbf24', letterSpacing: '0.1em', marginBottom: 4 }}>⭐ LEADING</div>}
+                      {game.game_type === 'cricket' && isBatting && <div style={{ fontSize: 10, fontWeight: 700, color: '#60a5fa', marginBottom: 2 }}>🏏 BATTING</div>}
+                      {game.game_type === 'cricket' && isBowling && <div style={{ fontSize: 10, fontWeight: 700, color: '#f97316', marginBottom: 2 }}>⚾ BOWLING</div>}
+                      <div style={{ fontSize: 13, fontWeight: 700, color, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 4 }}>
+                        {team.name}
                       </div>
-                    )}
-                    {team.captain_name && <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>C: {team.captain_name}</div>}
-                    <div style={{ marginTop: 8, height: 4, borderRadius: 4, background: '#1e293b', overflow: 'hidden' }}>
-                      <div style={{ height: '100%', width: `${barW}%`, background: color, borderRadius: 4, transition: 'width .5s' }} />
+                      <div style={{ fontSize: 52, fontWeight: 900, color: '#f1f5f9', lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>{total}</div>
+                      {game.game_type === 'cricket' && (
+                        <div style={{ fontSize: 13, color: '#94a3b8', marginTop: 4 }}>
+                          {getTeamWickets(team.id)} wkts · {team.overs ?? 0} ovs
+                        </div>
+                      )}
+                      {team.captain_name && <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>C: {team.captain_name}</div>}
+                      <div style={{ marginTop: 8, height: 4, borderRadius: 4, background: '#1e293b', overflow: 'hidden' }}>
+                        <div style={{ height: '100%', width: `${barW}%`, background: color, borderRadius: 4, transition: 'width .5s' }} />
+                      </div>
                     </div>
-                  </div>
+                    {i === 0 && teams.length === 2 && (
+                      <div style={{ textAlign: 'center', color: '#475569', fontWeight: 800, fontSize: 18 }}>VS</div>
+                    )}
+                  </React.Fragment>
                 );
               })}
-              {teams.length === 2 && (
-                <div style={{ textAlign: 'center', color: '#475569', fontWeight: 800, fontSize: 18 }}>VS</div>
-              )}
             </div>
           )}
 
@@ -3575,8 +2017,7 @@ const LiveTab: React.FC<{
         </Card>
       )}
 
-      {/* Wicket Dialog */}
-      <AlertDialog open={wicketDialog} onOpenChange={open => !open && setWicketDialog(false)}>
+      <AlertDialog open={wicketDialog} onOpenChange={open => !open && closeWicketDialog()}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>🔴 Record Wicket</AlertDialogTitle>
@@ -3601,10 +2042,10 @@ const LiveTab: React.FC<{
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={confirmWicket} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
               Confirm Wicket
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+                </AlertDialogAction>
+              </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
 
       {/* Recent Events */}
       {recentEvents.length > 0 && (
@@ -3666,7 +2107,7 @@ const CustomScoreInput: React.FC<{
       <button
         onClick={() => {
           if (!pts || !effectiveTeam) { toast.error('Enter points and select a team'); return; }
-          addScore.mutate({ teamId: effectiveTeam, points: Number(pts), type: 'custom', description: desc.trim() || undefined });
+          addScore.mutate({ teamId: effectiveTeam, points: Number(pts), type: 'points', description: desc.trim() || undefined });
           setPts(''); setDesc('');
         }}
         disabled={!pts || !effectiveTeam || addScore.isPending}
@@ -4015,6 +2456,121 @@ const CommentaryTab: React.FC<{
                       <span style={{ fontSize: 11, color: 'var(--muted-foreground)', marginLeft: 'auto' }}>{new Date(entry.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
                     <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5 }}>{entry.commentary}</p>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+};
+
+// ─── GameMemoriesTab ──────────────────────────────────────────────────────────
+
+const GameMemoriesTab: React.FC<{
+  game: GameRow; memories: GameMemoryRow[]; villageMembers: VillageMember[];
+  canMemories: boolean; canManage: boolean; userId: string; qc: ReturnType<typeof useQueryClient>;
+}> = ({ game, memories, villageMembers, canMemories, canManage, userId, qc }) => {
+  const [description, setDescription] = React.useState('');
+  const [file, setFile] = React.useState<File | null>(null);
+  const [progress, setProgress] = React.useState(0);
+
+  const addMemory = useMutation({
+    mutationFn: async () => {
+      if (!description.trim() && !file) throw new Error('Add a caption or media');
+      let imageUrl: string | null = null;
+      if (file) {
+        const uploadable = file.type.startsWith('image/') ? await compressImage(file, 'memory') : file;
+        imageUrl = await uploadFile(uploadable, (pct: number) => setProgress(pct));
+      }
+      const { error } = await supabase.from('game_memories' as never).insert({
+        game_id: game.id,
+        user_id: userId,
+        image_url: imageUrl,
+        description: description.trim() || null,
+      } as never);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      setDescription('');
+      setFile(null);
+      setProgress(0);
+      qc.invalidateQueries({ queryKey: ['game-memories', game.id] });
+      toast.success('Memory added to this match');
+    },
+    onError: (e) => {
+      setProgress(0);
+      toast.error(e instanceof Error ? e.message : 'Failed to add memory');
+    },
+  });
+
+  const deleteMemory = useMutation({
+    mutationFn: async (memoryId: string) => {
+      const { error } = await supabase.from('game_memories' as never).delete().eq('id', memoryId);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['game-memories', game.id] });
+      toast.success('Memory removed');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to remove memory'),
+  });
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {canMemories && (
+        <Card>
+          <div style={{ padding: '16px 20px' }}>
+            <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>Add Match Memory</h3>
+            <Textarea rows={3} placeholder={`Share a moment from ${game.title}`} value={description} onChange={e => setDescription(e.target.value)} />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
+              <Input type="file" accept="image/*,video/*" onChange={e => setFile(e.target.files?.[0] ?? null)} style={{ maxWidth: 280 }} />
+              <button
+                onClick={() => addMemory.mutate()}
+                disabled={addMemory.isPending || (!description.trim() && !file)}
+                style={{ padding: '9px 18px', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: addMemory.isPending || (!description.trim() && !file) ? 0.55 : 1 }}
+              >
+                {addMemory.isPending ? `Uploading ${progress ? `${progress}%` : ''}` : 'Add Memory'}
+              </button>
+            </div>
+            {file && <div style={{ marginTop: 8, fontSize: 12, color: 'var(--muted-foreground)' }}>{file.name}</div>}
+          </div>
+        </Card>
+      )}
+
+      <Card>
+        <div style={{ padding: '16px 20px' }}>
+          <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>Match Memories</h3>
+          {memories.length === 0 ? (
+            <p style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>No memories shared for this match yet.</p>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+              {memories.map(memory => {
+                const author = villageMembers.find(m => m.user_id === memory.user_id)?.full_name ?? 'Village Member';
+                const isVideo = !!memory.image_url && /\.(mp4|webm|mov)(\?|$)/i.test(memory.image_url);
+                return (
+                  <div key={memory.id} style={{ border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', background: 'var(--background)' }}>
+                    {memory.image_url && (
+                      isVideo
+                        ? <video src={memory.image_url} controls style={{ width: '100%', height: 180, objectFit: 'cover', display: 'block', background: '#111827' }} />
+                        : <img src={memory.image_url} alt="Match memory" style={{ width: '100%', height: 180, objectFit: 'cover', display: 'block' }} />
+                    )}
+                    <div style={{ padding: 12 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
+                        <div>
+                          <div style={{ fontSize: 12, fontWeight: 800 }}>{author}</div>
+                          <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>{new Date(memory.created_at).toLocaleString()}</div>
+                        </div>
+                        {(canManage || memory.user_id === userId) && (
+                          <button onClick={() => deleteMemory.mutate(memory.id)} disabled={deleteMemory.isPending} style={{ border: 'none', background: 'transparent', color: '#ef4444', cursor: 'pointer', fontWeight: 800 }}>
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      {memory.description && <p style={{ margin: '10px 0 0', fontSize: 13, lineHeight: 1.45 }}>{memory.description}</p>}
+                    </div>
                   </div>
                 );
               })}

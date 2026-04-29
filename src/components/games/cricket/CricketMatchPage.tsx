@@ -1,0 +1,333 @@
+import React from 'react';
+import { CricketBattingPanel } from './CricketBattingPanel';
+import { CricketBallEditor } from './CricketBallEditor';
+import { CricketBowlingPanel } from './CricketBowlingPanel';
+import { CricketCommentary } from './CricketCommentary';
+import { CricketMatchResult } from './CricketMatchResult';
+import { CricketOverHistory } from './CricketOverHistory';
+import { CricketScoreboard } from './CricketScoreboard';
+import { CricketScoreControls } from './CricketScoreControls';
+import {
+  CommentaryRow,
+  CricketBallView,
+  CricketBallEditDraft,
+  CricketOverHistoryRow,
+  CricketPlayerStatsRow,
+  CricketScoreAction,
+  CricketSetupState,
+  CricketTeamScoreSummary,
+  GameRow,
+  MemberRow,
+  MutationState,
+  SetCricketSetup,
+  TeamRow,
+  VillageMember,
+} from './types';
+
+type Props = {
+  game: GameRow;
+  teams: TeamRow[];
+  battingTeam: TeamRow | null;
+  bowlingTeam: TeamRow | null;
+  inningsRuns: number;
+  inningsWickets: number;
+  inningsOvers: string;
+  runRate: string;
+  timerLabel: string | null;
+  teamSummaries: CricketTeamScoreSummary[];
+  tieStatus: string | null;
+  striker: MemberRow | null;
+  nonStriker: MemberRow | null;
+  strikerStats: CricketPlayerStatsRow | null;
+  nonStrikerStats: CricketPlayerStatsRow | null;
+  currentBowler: MemberRow | null;
+  bowlerStats: CricketPlayerStatsRow | null;
+  members: MemberRow[];
+  playerStats: CricketPlayerStatsRow[];
+  bowlerHistoryRows: Array<{ over: string; bowlerName: string }>;
+  formatOversFromBalls: (balls: number) => string;
+  overProgressView: CricketBallView[];
+  recentBallViews: CricketBallView[];
+  overHistoryRows: CricketOverHistoryRow[];
+  canEditBalls: boolean;
+  onBallClick: (ball: CricketBallView) => void;
+  ballEditorOpen: boolean;
+  onBallEditorOpenChange: (open: boolean) => void;
+  ballEditDraft: CricketBallEditDraft | null;
+  onBallEditDraftChange: (draft: CricketBallEditDraft) => void;
+  onSaveBallEdit: () => void;
+  saveBallEditPending: boolean;
+  canScores: boolean;
+  canCommentary: boolean;
+  scoreboardReady: boolean;
+  waitingForBowlerChange: boolean;
+  scoreActionsCricket: CricketScoreAction[];
+  onAction: (action: CricketScoreAction) => void;
+  onWicket: () => void;
+  addScorePending: boolean;
+  cricketSetup: CricketSetupState;
+  setCricketSetup: SetCricketSetup;
+  getPlayingMembers: (teamId: string) => MemberRow[];
+  saveCricketSetup: MutationState;
+  swapBatters: MutationState;
+  endInnings: MutationState;
+  onSaveSetup: () => void;
+  onSwapBatters: () => void;
+  onEndInnings: () => void;
+  canEndInnings: boolean;
+  inningsSwitchLabel: string;
+  inningsSwitchHint: string;
+  wicketDialog: boolean;
+  setWicketDialog: (open: boolean) => void;
+  wicketType: string;
+  setWicketType: (value: string) => void;
+  outPlayerId: string;
+  setOutPlayerId: (value: string) => void;
+  nextBatsmanId: string;
+  setNextBatsmanId: (value: string) => void;
+  confirmWicket: () => void;
+  wicketTypes: string[];
+  battingCandidates: MemberRow[];
+  nextBatsmanCandidates: MemberRow[];
+  commentaryText: string;
+  setCommentaryText: (value: string) => void;
+  postCommentaryPending: boolean;
+  onPostCommentary: () => void;
+  commentary: CommentaryRow[];
+  villageMembers: VillageMember[];
+  resultWinner: TeamRow | null;
+  winnerScore: number;
+  winnerWickets: number;
+  lastWicketLabel: string | null;
+};
+
+export function CricketMatchPage(props: Props) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <CricketScoreboard
+        game={props.game}
+        teams={props.teams}
+        battingTeam={props.battingTeam}
+        bowlingTeam={props.bowlingTeam}
+        inningsRuns={props.inningsRuns}
+        inningsWickets={props.inningsWickets}
+        inningsOvers={props.inningsOvers}
+        runRate={props.runRate}
+        timerLabel={props.timerLabel}
+        striker={props.striker}
+        nonStriker={props.nonStriker}
+        currentBowler={props.currentBowler}
+        bowlerStats={props.bowlerStats}
+        teamSummaries={props.teamSummaries}
+        tieStatus={props.tieStatus}
+      />
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
+        <CricketBattingPanel
+          striker={props.striker}
+          nonStriker={props.nonStriker}
+          strikerStats={props.strikerStats}
+          nonStrikerStats={props.nonStrikerStats}
+        />
+        <CricketBowlingPanel
+          currentBowler={props.currentBowler}
+          bowlerStats={props.bowlerStats}
+          bowlerHistoryRows={props.bowlerHistoryRows}
+          formatOversFromBalls={props.formatOversFromBalls}
+        />
+      </div>
+
+      <CricketFullScoreDetails
+        teams={props.teams}
+        members={props.members}
+        playerStats={props.playerStats}
+        formatOversFromBalls={props.formatOversFromBalls}
+      />
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
+        <CricketOverHistory
+          overProgress={props.overProgressView}
+          recentBallViews={props.recentBallViews}
+          overHistoryRows={props.overHistoryRows}
+          canEditBalls={props.canEditBalls}
+          onBallClick={props.onBallClick}
+        />
+      </div>
+
+      <CricketScoreControls
+        canScores={props.canScores}
+        isOngoing={props.game.status === 'ongoing'}
+        scoreboardReady={props.scoreboardReady}
+        waitingForBowlerChange={props.waitingForBowlerChange}
+        scoreActions={props.scoreActionsCricket}
+        onAction={props.onAction}
+        onWicket={props.onWicket}
+        addScorePending={props.addScorePending}
+        cricketSetup={props.cricketSetup}
+        setCricketSetup={props.setCricketSetup}
+        teams={props.teams}
+        getPlayingMembers={props.getPlayingMembers}
+        saveCricketSetup={props.saveCricketSetup}
+        swapBatters={props.swapBatters}
+        endInnings={props.endInnings}
+        onSaveSetup={props.onSaveSetup}
+        onSwapBatters={props.onSwapBatters}
+        onEndInnings={props.onEndInnings}
+        canEndInnings={props.canEndInnings}
+        inningsSwitchLabel={props.inningsSwitchLabel}
+        inningsSwitchHint={props.inningsSwitchHint}
+        wicketDialog={props.wicketDialog}
+        setWicketDialog={props.setWicketDialog}
+        wicketType={props.wicketType}
+        setWicketType={props.setWicketType}
+        outPlayerId={props.outPlayerId}
+        setOutPlayerId={props.setOutPlayerId}
+        nextBatsmanId={props.nextBatsmanId}
+        setNextBatsmanId={props.setNextBatsmanId}
+        confirmWicket={props.confirmWicket}
+        wicketTypes={props.wicketTypes}
+        battingCandidates={props.battingCandidates}
+        nextBatsmanCandidates={props.nextBatsmanCandidates}
+      />
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
+        <CricketCommentary
+          canCommentary={props.canCommentary}
+          commentaryText={props.commentaryText}
+          setCommentaryText={props.setCommentaryText}
+          postPending={props.postCommentaryPending}
+          onPost={props.onPostCommentary}
+          commentary={props.commentary}
+          villageMembers={props.villageMembers}
+        />
+        <CricketMatchResult
+          status={props.game.status}
+          resultWinner={props.resultWinner}
+          winnerScore={props.winnerScore}
+          winnerWickets={props.winnerWickets}
+          lastWicketLabel={props.lastWicketLabel}
+        />
+      </div>
+
+      <CricketBallEditor
+        open={props.ballEditorOpen}
+        onOpenChange={props.onBallEditorOpenChange}
+        draft={props.ballEditDraft}
+        onDraftChange={props.onBallEditDraftChange}
+        onSave={props.onSaveBallEdit}
+        isSaving={props.saveBallEditPending}
+      />
+    </div>
+  );
+}
+
+function CricketFullScoreDetails({
+  teams,
+  members,
+  playerStats,
+  formatOversFromBalls,
+}: {
+  teams: TeamRow[];
+  members: MemberRow[];
+  playerStats: CricketPlayerStatsRow[];
+  formatOversFromBalls: (balls: number) => string;
+}) {
+  const battingRows = members
+    .map(member => ({ member, stats: playerStats.find(stat => stat.member_id === member.id) }))
+    .filter(row => row.stats && ((row.stats.runs_scored ?? 0) > 0 || (row.stats.balls_faced ?? 0) > 0 || row.stats.is_out));
+  const bowlingRows = members
+    .map(member => ({ member, stats: playerStats.find(stat => stat.member_id === member.id) }))
+    .filter(row => row.stats && ((row.stats.overs_bowled_balls ?? 0) > 0 || (row.stats.runs_conceded ?? 0) > 0 || (row.stats.wickets_taken ?? 0) > 0));
+
+  return (
+    <div style={{ borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>
+      <div style={{ padding: '16px 18px' }}>
+        <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800 }}>Full Score Details</h3>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
+          <ScoreTable
+            title="Batting Scorecard"
+            emptyText="Batting figures will appear after scoring starts."
+            rows={battingRows.map(({ member, stats }) => ({
+              key: member.id,
+              name: `${member.member_name}${stats?.is_out ? ' out' : ''}`,
+              team: teams.find(t => t.id === member.team_id)?.name ?? '',
+              cells: [String(stats?.runs_scored ?? 0), String(stats?.balls_faced ?? 0), String(stats?.fours ?? 0), String(stats?.sixes ?? 0)],
+            }))}
+            headers={['R', 'B', '4s', '6s']}
+          />
+          <ScoreTable
+            title="Bowling Figures"
+            emptyText="Bowling figures will appear after the first over."
+            rows={bowlingRows.map(({ member, stats }) => ({
+              key: member.id,
+              name: member.member_name,
+              team: teams.find(t => t.id === member.team_id)?.name ?? '',
+              cells: [
+                formatOversFromBalls(stats?.overs_bowled_balls ?? 0),
+                String(stats?.runs_conceded ?? 0),
+                String(stats?.wickets_taken ?? 0),
+                `${stats?.wides ?? 0}/${stats?.no_balls ?? 0}`,
+              ],
+            }))}
+            headers={['O', 'R', 'W', 'Wd/Nb']}
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ScoreTable({
+  title,
+  emptyText,
+  headers,
+  rows,
+}: {
+  title: string;
+  emptyText: string;
+  headers: string[];
+  rows: Array<{ key: string; name: string; team: string; cells: string[] }>;
+}) {
+  return (
+    <div style={{ overflowX: 'auto' }}>
+      <div style={{ marginBottom: 8, fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--muted-foreground)' }}>{title}</div>
+      {rows.length === 0 ? (
+        <div style={{ padding: 12, borderRadius: 12, background: 'var(--muted)', color: 'var(--muted-foreground)', fontSize: 13 }}>{emptyText}</div>
+      ) : (
+        <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 330 }}>
+          <thead>
+            <tr>
+              <th style={thStyle}>Player</th>
+              {headers.map(header => <th key={header} style={{ ...thStyle, textAlign: 'right' }}>{header}</th>)}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map(row => (
+              <tr key={row.key}>
+                <td style={tdStyle}>
+                  <div style={{ fontWeight: 800 }}>{row.name}</div>
+                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{row.team}</div>
+                </td>
+                {row.cells.map((cell, index) => <td key={`${row.key}-${index}`} style={{ ...tdStyle, textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>{cell}</td>)}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  );
+}
+
+const thStyle: React.CSSProperties = {
+  padding: '8px 6px',
+  borderBottom: '1px solid var(--border)',
+  textAlign: 'left',
+  fontSize: 11,
+  color: 'var(--muted-foreground)',
+};
+
+const tdStyle: React.CSSProperties = {
+  padding: '9px 6px',
+  borderBottom: '1px solid var(--border)',
+  fontSize: 12,
+};

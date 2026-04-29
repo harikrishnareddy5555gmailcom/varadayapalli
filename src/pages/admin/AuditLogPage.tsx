@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
+import { downloadBlob } from '@/lib/download';
 import { formatIndiaDate, formatIndiaDateForInput, formatIndiaTime, formatIndiaTimeWithSeconds } from '@/lib/dateTime';
 
 const ACTION_CONFIG: Record<string, { label: string; icon: React.ReactNode; color: string }> = {
@@ -61,7 +62,7 @@ const AuditLogPage: React.FC = () => {
   });
 
   // ── CSV Export ─────────────────────────────────────────────────────────────
-  const exportCSV = () => {
+  const exportCSV = async () => {
     if (filtered.length === 0) {
       toast.error('No records to export');
       return;
@@ -87,13 +88,9 @@ const AuditLogPage: React.FC = () => {
     });
 
     const csv      = [headers.join(','), ...rows].join('\n');
-    const blob     = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url      = URL.createObjectURL(blob);
-    const link     = document.createElement('a');
-    link.href      = url;
-    link.download  = `audit-log-${currentVillage?.name ?? 'village'}-${formatIndiaDateForInput(new Date(), 'today')}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    await downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
+      `audit-log-${currentVillage?.name ?? 'village'}-${formatIndiaDateForInput(new Date(), 'today')}.csv`
+    );
     toast.success(`Exported ${filtered.length} records to CSV`);
   };
 

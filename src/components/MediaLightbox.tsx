@@ -1,4 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import ReactDOM from 'react-dom';
 import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, RotateCcw, Play } from 'lucide-react';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 
@@ -19,6 +20,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isPanning, setIsPanning] = useState(false);
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
+  const [imageLoading, setImageLoading] = useState(true);
   const viewerRef = useRef<HTMLDivElement>(null);
 
   useOverlayBackNavigation(true, onClose, 'media-lightbox');
@@ -27,8 +29,8 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
 
   const reset = () => { setZoom(1); setPan({ x: 0, y: 0 }); };
 
-  const prev = useCallback(() => { reset(); setIdx(i => (i - 1 + items.length) % items.length); }, [items.length]);
-  const next = useCallback(() => { reset(); setIdx(i => (i + 1) % items.length); }, [items.length]);
+  const prev = useCallback(() => { reset(); setIdx(i => (i - 1 + items.length) % items.length); setImageLoading(true); }, [items.length]);
+  const next = useCallback(() => { reset(); setIdx(i => (i + 1) % items.length); setImageLoading(true); }, [items.length]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -42,7 +44,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose, prev, next]);
 
-  useEffect(() => { reset(); setIdx(initialIndex); }, [initialIndex]);
+  useEffect(() => { reset(); setIdx(initialIndex); setImageLoading(true); }, [initialIndex]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -66,7 +68,9 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
   };
   const onMouseUp = () => setIsPanning(false);
 
-  return (
+  if (typeof document === 'undefined') return null;
+
+  return ReactDOM.createPortal(
     <div
       className="fixed inset-0 z-[9999] bg-black/95 flex flex-col"
       onClick={onClose}
@@ -108,6 +112,17 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
               )}
             </>
           )}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            className="text-white/70 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+            title="Close"
+            aria-label="Close"
+          >
+            <X size={18} />
+          </button>
         </div>
       </div>
 
@@ -123,19 +138,29 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
         style={{ cursor: zoom > 1 ? (isPanning ? 'grabbing' : 'grab') : 'default' }}
       >
         {current?.type === 'image' ? (
-          <img
-            src={current.url}
-            alt=""
-            draggable={false}
-            style={{
-              maxWidth: '100%',
-              maxHeight: 'calc(100vh - 11rem)',
-              objectFit: 'contain',
-              transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
-              transition: isPanning ? 'none' : 'transform 0.15s ease',
-              userSelect: 'none',
-            }}
-          />
+          <div className="relative">
+            {imageLoading && (
+              <div className="absolute inset-0 flex items-center justify-center bg-black/20 rounded-lg">
+                <div className="w-8 h-8 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
+              </div>
+            )}
+            <img
+              src={current.url}
+              alt=""
+              draggable={false}
+              onLoad={() => setImageLoading(false)}
+              onError={() => setImageLoading(false)}
+              style={{
+                maxWidth: '100%',
+                maxHeight: 'calc(100vh - 11rem)',
+                objectFit: 'contain',
+                transform: `scale(${zoom}) translate(${pan.x / zoom}px, ${pan.y / zoom}px)`,
+                transition: isPanning ? 'none' : 'transform 0.15s ease',
+                userSelect: 'none',
+                opacity: imageLoading ? 0 : 1,
+              }}
+            />
+          </div>
         ) : (
           <video
             src={current?.url}
@@ -175,7 +200,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
           {items.map((item, i) => (
             <button
               key={i}
-              onClick={() => { reset(); setIdx(i); }}
+              onClick={() => { reset(); setIdx(i); setImageLoading(true); }}
               className={`flex-shrink-0 w-12 h-12 rounded-lg overflow-hidden border-2 transition-all ${
                 i === idx ? 'border-white scale-110' : 'border-white/20 opacity-60 hover:opacity-100'
               }`}
@@ -198,13 +223,14 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
           e.stopPropagation();
           onClose();
         }}
-        className="fixed top-16 right-4 sm:top-4 sm:right-4 z-[10000] w-11 h-11 rounded-full bg-black/80 border border-white/20 hover:bg-white/20 flex items-center justify-center text-white shadow-xl transition-all"
+        className="fixed top-16 right-4 sm:top-4 sm:right-4 z-[10000] w-12 h-12 rounded-full bg-black/90 border-2 border-white/30 hover:bg-white/20 hover:border-white/50 flex items-center justify-center text-white shadow-2xl transition-all backdrop-blur-sm"
         style={{ top: 'max(1rem, calc(env(safe-area-inset-top) + 0.5rem))' }}
         title="Close (Esc)"
       >
-        <X size={22} />
+        <X size={24} />
       </button>
-    </div>
+    </div>,
+    document.body,
   );
 };
 

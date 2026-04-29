@@ -10,6 +10,7 @@
 // import { toast } from 'sonner';
 // import { cn } from '@/lib/utils';
 // import { compressImages } from '@/lib/imageCompression';
+// import { downloadFile } from '@/lib/download';
 // import MediaLightbox, { MediaItem } from '@/components/MediaLightbox';
 
 // interface Memory {
@@ -1339,7 +1340,7 @@ import {
   ImagePlus, X, Play, Video as VideoIcon, Download, BookHeart,
   XCircle, ZoomIn, ChevronLeft, ChevronRight, Search, SlidersHorizontal,
   Image as ImageIcon, Send, Maximize2, Filter, Zap, ZapOff, SmilePlus,
-  CheckCircle2, WifiOff, Users, PlusCircle, ArrowUp, Plus, ArrowDown, RotateCcw, ArrowLeft, Volume2, VolumeX, SkipBack, SkipForward,
+  CheckCircle2, WifiOff, Users, PlusCircle, ArrowUp, Plus, ArrowDown, RotateCcw, ArrowLeft, Pause, MoreVertical,
 } from "lucide-react";
 import { supabase } from "@/services/supabaseService";
 import { uploadFile } from "@/services/storageService";
@@ -1348,6 +1349,7 @@ import { useVillage } from "@/contexts/VillageContext";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { toast } from "sonner";
 import { compressImages } from "@/lib/imageCompression";
+import { downloadFile } from "@/lib/download";
 import { useUploads } from "@/contexts/UploadContext";
 import { useOverlayBackNavigation } from "@/hooks/useOverlayBackNavigation";
 import {
@@ -1407,6 +1409,8 @@ interface UploadJob {
   originalSize: number;
   compressedSize?: number;
   retryCount: number;
+  startedAt?: number;
+  lastProgressAt?: number;
 }
 
 interface LightboxItem { url: string; type: "image" | "video"; }
@@ -1460,6 +1464,41 @@ function toEdgeFunctionErrorMessage(error: Error) {
 }
 
 const IS_NATIVE_APP = Capacitor.isNativePlatform();
+
+function videoPreviewUrl(url: string) {
+  if (!url || url.includes("#t=")) return url;
+  return `${url}#t=0.1`;
+}
+
+function formatMediaTime(value: number) {
+  if (!Number.isFinite(value) || value <= 0) return "0:00";
+  const total = Math.floor(value);
+  const minutes = Math.floor(total / 60);
+  const seconds = String(total % 60).padStart(2, "0");
+  return `${minutes}:${seconds}`;
+}
+
+function uploadStatusText(job: UploadJob) {
+  if (job.status === "queued") return "Waiting";
+  if (job.status === "compressing") return "Preparing";
+  if (job.status === "uploading") return "Uploading";
+  if (job.status === "paused") return "Waiting for network";
+  if (job.status === "done") {
+    if (job.compressedSize && job.compressedSize < job.originalSize) {
+      const saved = (((job.originalSize - job.compressedSize) / job.originalSize) * 100).toFixed(0);
+      return `Uploaded · compressed ${saved}%`;
+    }
+    return "Uploaded original";
+  }
+  return job.error ?? "Failed";
+}
+
+function uploadPercent(job: UploadJob) {
+  if (job.status === "done") return 100;
+  if (job.status === "compressing") return job.compressProgress;
+  if (job.status === "uploading") return job.progress;
+  return 0;
+}
 
 function scrollMemoriesViewportToTop(behavior: ScrollBehavior = "smooth") {
   const scrollContainer = document.getElementById("app-scroll-container");
@@ -1522,42 +1561,19 @@ function scrollMemoriesViewportToTop(behavior: ScrollBehavior = "smooth") {
 //   } catch { toast.error("Download failed — try long-pressing to save"); }
 // }
     async function triggerDownload(url, hint) {
-
-	    try {
-    const response = await fetch(url);
-
-    const blob = await response.blob();
-
-    const blobUrl = URL.createObjectURL(blob);
-
-    let ext = "file";
-
-    if (blob.type.includes("image")) ext = "jpg";
-    if (blob.type.includes("png")) ext = "png";
-    if (blob.type.includes("video")) ext = "mp4";
-
-    const filename = hint || `media-${Date.now()}.${ext}`;
-
-    const link = document.createElement("a");
-    link.href = blobUrl;
-    link.download = filename;
-
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    URL.revokeObjectURL(blobUrl);
-
-  } catch {
-    toast.error("Download failed");
-  }
-
-}
+      await downloadFile(url, hint);
+    }
 
 async function compressVideoSilent(
   file: File, onProgress: (p: number) => void
 ): Promise<{ file: File; wasCompressed: boolean }> {
   return new Promise((resolve) => {
+    const cleanup = (video: HTMLVideoElement, objUrl: string) => {
+      try { video.pause(); } catch {}
+      try { document.body.removeChild(video); } catch {}
+      URL.revokeObjectURL(objUrl);
+    };
+
     const ok = typeof MediaRecorder !== "undefined" &&
       (MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ||
        MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ||
@@ -1567,58 +1583,67 @@ async function compressVideoSilent(
       : MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ? "video/webm;codecs=vp8,opus" : "video/webm";
     const objUrl = URL.createObjectURL(file);
     const video = document.createElement("video");
-    video.muted = true; video.playsInline = true;
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = "auto";
     video.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;";
     document.body.appendChild(video);
     video.src = objUrl;
-    video.onloadedmetadata = () => {
+    video.onloadedmetadata = async () => {
       try {
         const scale = Math.min(1280 / video.videoWidth, 720 / video.videoHeight, 1);
         const W = Math.floor(video.videoWidth * scale), H = Math.floor(video.videoHeight * scale);
         const canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H;
         const ctx = canvas.getContext("2d", { alpha: false })!;
-        const cStream = canvas.captureStream(30);
-        let fStream: MediaStream = cStream;
+        const cStream = canvas.captureStream(24);
+        const sourceStream = typeof (video as any).captureStream === "function"
+          ? (video as any).captureStream() as MediaStream
+          : null;
+        const audioTracks = sourceStream?.getAudioTracks?.() ?? [];
+        const fStream = new MediaStream([...cStream.getVideoTracks(), ...audioTracks]);
         try {
-          const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-          const audioEl = document.createElement("audio");
-          audioEl.src = objUrl; audioEl.style.cssText = "position:fixed;left:-9999px;";
-          document.body.appendChild(audioEl);
-          const src = audioCtx.createMediaElementSource(audioEl);
-          const dest = audioCtx.createMediaStreamDestination();
-          src.connect(dest);
-          video.addEventListener("timeupdate", () => { audioEl.currentTime = video.currentTime; });
-          video.addEventListener("ended", () => { audioEl.pause(); try { document.body.removeChild(audioEl); } catch {} });
-          audioEl.play().catch(() => {});
-          const aTrack = dest.stream.getAudioTracks()[0];
-          if (aTrack) fStream = new MediaStream([...cStream.getVideoTracks(), aTrack]);
-        } catch {}
-        const recorder = new MediaRecorder(fStream, { mimeType: mime, videoBitsPerSecond: 4_000_000, audioBitsPerSecond: 128_000 });
+          await video.play();
+        } catch {
+          cleanup(video, objUrl);
+          resolve({ file, wasCompressed: false });
+          return;
+        }
+
+        const recorder = new MediaRecorder(fStream, { mimeType: mime, videoBitsPerSecond: 2_500_000, audioBitsPerSecond: 96_000 });
         const chunks: Blob[] = [];
+        let rafId = 0;
+        let finished = false;
+        const stopRecording = () => {
+          if (finished) return;
+          finished = true;
+          if (rafId) cancelAnimationFrame(rafId);
+          if (recorder.state !== "inactive") recorder.stop();
+        };
         recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
         recorder.onstop = () => {
-          try { document.body.removeChild(video); } catch {}
-          URL.revokeObjectURL(objUrl);
+          cleanup(video, objUrl);
           const blob = new Blob(chunks, { type: "video/webm" });
           resolve(blob.size > 0 && blob.size < file.size
             ? { file: new File([blob], file.name.replace(/\.[^.]+$/, ".webm"), { type: "video/webm" }), wasCompressed: true }
             : { file, wasCompressed: false });
         };
-        recorder.start(100);
-        video.play().catch(() => {});
-        const dur = video.duration || 60; let rafId: number;
+        recorder.start(1000);
+        const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 60;
         const draw = () => {
-          if (video.ended || video.paused) { cancelAnimationFrame(rafId); if (recorder.state !== "inactive") recorder.stop(); return; }
+          if (video.ended) {
+            stopRecording();
+            return;
+          }
           ctx.drawImage(video, 0, 0, W, H);
           onProgress(Math.min(98, Math.round((video.currentTime / dur) * 100)));
           rafId = requestAnimationFrame(draw);
         };
-        video.onended = () => { cancelAnimationFrame(rafId); onProgress(100); if (recorder.state !== "inactive") recorder.stop(); };
+        video.onended = () => { onProgress(100); stopRecording(); };
         rafId = requestAnimationFrame(draw);
-        setTimeout(() => { cancelAnimationFrame(rafId); if (recorder.state !== "inactive") recorder.stop(); }, Math.min(dur * 1500 + 10_000, 180_000));
-      } catch { try { document.body.removeChild(video); } catch {}; URL.revokeObjectURL(objUrl); resolve({ file, wasCompressed: false }); }
+        window.setTimeout(stopRecording, Math.min(dur * 1500 + 10_000, 300_000));
+      } catch { cleanup(video, objUrl); resolve({ file, wasCompressed: false }); }
     };
-    video.onerror = () => { try { document.body.removeChild(video); } catch {}; URL.revokeObjectURL(objUrl); resolve({ file, wasCompressed: false }); };
+    video.onerror = () => { cleanup(video, objUrl); resolve({ file, wasCompressed: false }); };
   });
 }
 
@@ -1845,9 +1870,13 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
   const [index, setIndex] = useState(initialIndex);
   const [downloading, setDownloading] = useState(false);
   const [zoom, setZoom] = useState(1);
-  const [muted, setMuted] = useState(false);
+  const [isVideoPlaying, setIsVideoPlaying] = useState(false);
+  const [videoCurrentTime, setVideoCurrentTime] = useState(0);
+  const [videoDuration, setVideoDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1);
+  const [showSpeedMenu, setShowSpeedMenu] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoWrapRef = useRef<HTMLDivElement | null>(null);
   const pinchStartDistanceRef = useRef<number | null>(null);
   const pinchStartZoomRef = useRef(1);
   const current = items[index];
@@ -1857,19 +1886,41 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
   useOverlayBackNavigation(true, onClose, "memories-lightbox");
 
   const clampZoom = useCallback((next: number) => Math.min(4, Math.max(1, next)), []);
-  const seekVideo = useCallback((seconds: number) => {
+  const toggleVideo = useCallback(async () => {
     const video = videoRef.current;
     if (!video) return;
-    const max = Number.isFinite(video.duration) ? video.duration : Number.MAX_SAFE_INTEGER;
-    video.currentTime = Math.max(0, Math.min(max, video.currentTime + seconds));
+    if (video.paused) {
+      try {
+        await video.play();
+      } catch {
+        setIsVideoPlaying(false);
+      }
+    } else {
+      video.pause();
+    }
   }, []);
-  const cyclePlaybackRate = useCallback(() => {
-    const rates = [1, 1.25, 1.5, 2];
-    const idx = rates.indexOf(playbackRate);
-    const next = rates[(idx + 1) % rates.length];
-    setPlaybackRate(next);
-    if (videoRef.current) videoRef.current.playbackRate = next;
-  }, [playbackRate]);
+  const seekTo = useCallback((value: number) => {
+    const video = videoRef.current;
+    if (!video) return;
+    video.currentTime = value;
+    setVideoCurrentTime(value);
+  }, []);
+  const toggleFullscreen = useCallback(() => {
+    const target = videoWrapRef.current ?? videoRef.current;
+    const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
+
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+      return;
+    }
+
+    if (target?.requestFullscreen) {
+      void target.requestFullscreen();
+      return;
+    }
+
+    video?.webkitEnterFullscreen?.();
+  }, []);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -1893,16 +1944,19 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
 
   useEffect(() => {
     setZoom(1);
+    setIsVideoPlaying(false);
+    setVideoCurrentTime(0);
+    setVideoDuration(0);
     setPlaybackRate(1);
+    setShowSpeedMenu(false);
     pinchStartDistanceRef.current = null;
     pinchStartZoomRef.current = 1;
   }, [index]);
 
   useEffect(() => {
     if (!videoRef.current) return;
-    videoRef.current.muted = muted;
     videoRef.current.playbackRate = playbackRate;
-  }, [muted, playbackRate, index]);
+  }, [playbackRate, index]);
 
   return (
     <div
@@ -1960,16 +2014,34 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
 
       <div className="flex max-h-[85vh] w-full max-w-5xl items-center justify-center px-14 sm:px-16" onClick={(e) => e.stopPropagation()}>
         {current?.type === "video" ? (
-          <video
-            key={current.url}
-            ref={videoRef}
-            src={current.url}
-            controls
-            playsInline
-            preload="metadata"
-            controlsList="nodownload"
-            className="max-h-[80vh] max-w-full rounded-2xl shadow-2xl"
-          />
+          <div ref={videoWrapRef} className="relative max-h-[80vh] max-w-full">
+            <video
+              key={current.url}
+              ref={videoRef}
+              src={current.url}
+              playsInline
+              preload="metadata"
+              disablePictureInPicture
+              controlsList="nodownload noplaybackrate noremoteplayback"
+              className="max-h-[80vh] max-w-full cursor-pointer rounded-2xl shadow-2xl"
+              onClick={toggleVideo}
+              onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || 0)}
+              onTimeUpdate={(e) => setVideoCurrentTime(e.currentTarget.currentTime)}
+              onPlay={() => setIsVideoPlaying(true)}
+              onPause={() => setIsVideoPlaying(false)}
+              onEnded={() => setIsVideoPlaying(false)}
+            />
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                void toggleVideo();
+              }}
+              className={`absolute left-1/2 top-1/2 flex h-16 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full bg-white/90 text-gray-900 shadow-2xl transition-all hover:scale-105 hover:bg-white ${isVideoPlaying ? "opacity-0 hover:opacity-100" : "opacity-100"}`}
+              aria-label={isVideoPlaying ? "Pause video" : "Play video"}
+            >
+              {isVideoPlaying ? <Pause size={26} /> : <Play size={28} className="ml-1" />}
+            </button>
+          </div>
         ) : (
           <img
             key={current?.url}
@@ -2016,7 +2088,10 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
             {items.map((it, i) => (
               <button key={i} onClick={() => setIndex(i)} className={`h-9 w-9 overflow-hidden rounded-lg border-2 transition-all ${i === index ? "scale-110 border-white" : "border-white/20 opacity-50"}`}>
                 {it.type === "video" ? (
-                  <div className="flex h-full w-full items-center justify-center bg-gray-700"><Play size={9} className="text-white" /></div>
+                  <div className="relative h-full w-full bg-gray-700">
+                    <video src={videoPreviewUrl(it.url)} className="h-full w-full object-cover opacity-80" muted playsInline preload="metadata" />
+                    <div className="absolute inset-0 flex items-center justify-center bg-black/25"><Play size={9} className="text-white" /></div>
+                  </div>
                 ) : (
                   <img src={it.url} alt="" className="h-full w-full object-cover" />
                 )}
@@ -2027,23 +2102,69 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
 
         <div className="flex flex-wrap items-center justify-center gap-2">
           {isVideoItem && (
-            <>
-              <button onClick={(e) => { e.stopPropagation(); seekVideo(-10); }} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/10 px-3 py-2 text-xs text-white hover:bg-white/20">
-                <SkipBack size={13} />
-                10s
+            <div className="flex w-[min(88vw,560px)] items-center gap-2 rounded-2xl border border-white/10 bg-black/70 px-3 py-2 text-white shadow-xl backdrop-blur-sm">
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void toggleVideo();
+                }}
+                className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-white/15 hover:bg-white/25"
+                aria-label={isVideoPlaying ? "Pause video" : "Play video"}
+              >
+                {isVideoPlaying ? <Pause size={15} /> : <Play size={15} className="ml-0.5" />}
               </button>
-              <button onClick={(e) => { e.stopPropagation(); seekVideo(10); }} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/10 px-3 py-2 text-xs text-white hover:bg-white/20">
-                <SkipForward size={13} />
-                10s
+              <span className="w-10 flex-shrink-0 text-center text-[10px] text-white/75">{formatMediaTime(videoCurrentTime)}</span>
+              <input
+                type="range"
+                min={0}
+                max={videoDuration || videoCurrentTime || 0}
+                step="0.1"
+                value={Math.min(videoCurrentTime, videoDuration || videoCurrentTime)}
+                onChange={(e) => seekTo(Number(e.target.value))}
+                className="min-w-0 flex-1 accent-orange-400"
+                aria-label="Video playback position"
+              />
+              <span className="w-10 flex-shrink-0 text-center text-[10px] text-white/75">{formatMediaTime(videoDuration)}</span>
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleFullscreen();
+                }}
+                className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+                aria-label="Fullscreen"
+              >
+                <Maximize2 size={14} />
               </button>
-              <button onClick={(e) => { e.stopPropagation(); setMuted((m) => !m); }} className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/10 px-3 py-2 text-xs text-white hover:bg-white/20">
-                {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-                {muted ? "Unmute" : "Mute"}
-              </button>
-              <button onClick={(e) => { e.stopPropagation(); cyclePlaybackRate(); }} className="rounded-full border border-white/10 bg-white/10 px-3 py-2 text-xs text-white hover:bg-white/20">
-                {playbackRate}x
-              </button>
-            </>
+              <div className="relative flex-shrink-0">
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setShowSpeedMenu((v) => !v);
+                  }}
+                  className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 hover:bg-white/20"
+                  aria-label="Playback speed"
+                >
+                  <MoreVertical size={15} />
+                </button>
+                {showSpeedMenu && (
+                  <div className="absolute bottom-10 right-0 w-28 overflow-hidden rounded-xl border border-white/10 bg-black/90 py-1 text-xs shadow-2xl">
+                    {[0.5, 1, 1.25, 1.5, 2].map((rate) => (
+                      <button
+                        key={rate}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setPlaybackRate(rate);
+                          setShowSpeedMenu(false);
+                        }}
+                        className={`block w-full px-3 py-2 text-left hover:bg-white/10 ${playbackRate === rate ? "text-orange-300" : "text-white"}`}
+                      >
+                        {rate}x
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
           )}
 
           {canDeleteCurrent && current?.url && (
@@ -2265,10 +2386,11 @@ function UploadManager({ jobs, onRemove, isOnline }: {
 // Shows all active uploads, survives tab switches, addable at any time
 // ─────────────────────────────────────────────────────────────────────────────
 
-function FloatingUploadPanel({ jobs, onRemove, onCancelJob }: {
+function FloatingUploadPanel({ jobs, onRemove, onCancelJob, onRetryJob }: {
   jobs: UploadJob[];
   onRemove: (id: string) => void;
   onCancelJob: (id: string) => void;
+  onRetryJob: (id: string) => void;
 }) {
   const [collapsed, setCollapsed] = useState(false);
   const activeJobs = jobs.filter((j) => !["done"].includes(j.status) || j.status === "done");
@@ -2351,7 +2473,11 @@ function FloatingUploadPanel({ jobs, onRemove, onCancelJob }: {
                   {job.status === "queued" && <div className="text-[10px] text-gray-400">Queued · {fmtSize(job.originalSize)}</div>}
                   {job.status === "paused" && <div className="text-[10px] text-amber-500">Waiting for internet…</div>}
                   {job.status === "done" && <div className="text-[10px] text-green-500">Uploaded{job.compressedSize && job.compressedSize < job.originalSize ? ` · saved ${(((job.originalSize - job.compressedSize) / job.originalSize) * 100).toFixed(0)}%` : ""}</div>}
-                  {job.status === "error" && <div className="text-[10px] text-red-400 truncate">{job.error ?? "Failed"}</div>}
+                  {job.status === "error" && (
+                    <button onClick={() => onRetryJob(job.id)} className="text-[10px] font-semibold text-red-400 hover:text-red-500">
+                      Retry · {job.error ?? "Failed"}
+                    </button>
+                  )}
                 </div>
 
                 {/* Action button */}
@@ -2406,7 +2532,7 @@ function MediaThumb({ item, onClick, className = "" }: { item: LightboxItem; onC
     <div className={`relative overflow-hidden cursor-pointer group bg-gray-100 dark:bg-gray-800 ${className}`} onClick={onClick}>
       {item.type === "video" ? (
         <><video
-          src={item.url}
+          src={videoPreviewUrl(item.url)}
           className="w-full h-full object-cover opacity-80"
           preload="metadata"
           playsInline
@@ -2491,7 +2617,7 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
         <div className="rounded-xl overflow-hidden cursor-pointer relative group aspect-video bg-black dark:bg-gray-900" onClick={() => onOpenLightbox(mediaItems, 0)}>
           {renderMediaDeleteButton(item.url)}
           {item.type === "video" ? (
-            <><video src={item.url} className="w-full h-full object-cover opacity-80" muted preload="metadata" playsInline />
+            <><video src={videoPreviewUrl(item.url)} className="w-full h-full object-cover opacity-80" muted preload="metadata" playsInline />
             <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/30 transition-colors">
               <div className="w-14 h-14 rounded-full bg-white/90 shadow-2xl flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={24} className="text-gray-800 ml-0.5" /></div>
             </div></>
@@ -2616,7 +2742,7 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
       >
         {renderMediaDeleteButton(first.url)}
         {first.type === "video"
-          ? <><video src={first.url} className="w-full h-full object-cover" muted preload="metadata" playsInline />
+          ? <><video src={videoPreviewUrl(first.url)} className="w-full h-full object-cover" muted preload="metadata" playsInline />
               <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/30 transition-colors">
                 <div className="w-8 h-8 rounded-full bg-white/90 flex items-center justify-center"><Play size={14} className="text-gray-800 ml-0.5" /></div>
               </div></>
@@ -2809,7 +2935,7 @@ function DeletedMemoryCard({
             className="block w-full overflow-hidden rounded-xl bg-gray-100 text-left transition-transform hover:scale-[1.01] dark:bg-gray-900"
           >
             {firstMedia.type === "video" ? (
-              <video src={firstMedia.url} className="h-52 w-full object-cover" muted preload="metadata" playsInline />
+              <video src={videoPreviewUrl(firstMedia.url)} className="h-52 w-full object-cover" muted preload="metadata" playsInline />
             ) : (
               <img src={firstMedia.url} alt="" className="h-52 w-full object-cover" loading="lazy" />
             )}
@@ -2837,11 +2963,98 @@ function DeletedMemoryCard({
   );
 }
 
-function CreatePostPanel({ profile, user, compressEnabled, setCompressEnabled, uploadJobs, setUploadJobs, isOnline, onSubmit, isSubmitting, fileInputRef, openComposerSignal }: {
+function WhatsAppUploadManager({ jobs, onRemove, onCancel, onRetry, isOnline }: {
+  jobs: UploadJob[];
+  onRemove: (id: string) => void;
+  onCancel: (id: string) => void;
+  onRetry: (id: string) => void;
+  isOnline: boolean;
+}) {
+  if (!jobs.length) return null;
+
+  const hasActive = jobs.some((j) => ["queued", "compressing", "uploading", "paused"].includes(j.status));
+
+  return (
+    <div className="space-y-2">
+      {!isOnline && (
+        <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-700 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+          <WifiOff size={13} /> Waiting for internet. Uploads will resume automatically.
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {jobs.map((job) => {
+          const percent = uploadPercent(job);
+          const busy = ["queued", "compressing", "uploading", "paused"].includes(job.status);
+
+          return (
+            <div key={job.id} className="relative aspect-square overflow-hidden rounded-2xl bg-gray-100 shadow-sm ring-1 ring-gray-100 dark:bg-gray-900 dark:ring-gray-700">
+              {job.type === "video" ? (
+                <video src={videoPreviewUrl(job.preview)} className="h-full w-full object-cover" muted playsInline preload="metadata" />
+              ) : (
+                <img src={job.preview} alt="" className="h-full w-full object-cover" />
+              )}
+
+              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-2 text-white">
+                <div className="flex items-end justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-[11px] font-semibold">{job.file.name}</p>
+                    <p className="text-[10px] text-white/75">{uploadStatusText(job)} · {fmtSize(job.originalSize)}</p>
+                  </div>
+                  {job.type === "video" && <VideoIcon size={14} className="mb-0.5 flex-shrink-0 text-white/80" />}
+                </div>
+                {busy && (
+                  <div className="mt-1 h-1 overflow-hidden rounded-full bg-white/25">
+                    <div className="h-full rounded-full bg-emerald-400 transition-all duration-300" style={{ width: `${percent}%` }} />
+                  </div>
+                )}
+              </div>
+
+              {busy && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/20">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-black/65 text-xs font-bold text-white ring-2 ring-white/30">
+                    {job.status === "paused" ? <WifiOff size={17} /> : `${percent}%`}
+                  </div>
+                </div>
+              )}
+
+              {job.status === "done" && (
+                <div className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg">
+                  <CheckCircle2 size={16} />
+                </div>
+              )}
+
+              {job.status === "error" && (
+                <button onClick={() => onRetry(job.id)} className="absolute inset-x-2 top-2 rounded-full bg-red-500 px-2 py-1 text-[10px] font-bold text-white shadow-lg">
+                  Retry
+                </button>
+              )}
+
+              <button
+                onClick={() => busy ? onCancel(job.id) : onRemove(job.id)}
+                className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full bg-black/65 text-white shadow-lg hover:bg-black/80"
+                aria-label={busy ? "Cancel upload" : "Remove file"}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="rounded-2xl bg-[#e7ffdb] px-3 py-2 text-xs text-gray-700 shadow-sm dark:bg-emerald-950/30 dark:text-emerald-100">
+        {hasActive ? "Uploading in the background. You can add more photos or videos before sharing." : "Ready to share."}
+      </div>
+    </div>
+  );
+}
+
+function CreatePostPanel({ profile, user, compressEnabled, setCompressEnabled, uploadJobs, setUploadJobs, isOnline, onSubmit, isSubmitting, fileInputRef, openComposerSignal, onCancelUpload, onRetryUpload }: {
   profile: any; user: any; compressEnabled: boolean; setCompressEnabled: (v: boolean) => void;
   uploadJobs: UploadJob[]; setUploadJobs: React.Dispatch<React.SetStateAction<UploadJob[]>>;
   isOnline: boolean; onSubmit: (caption: string, locationTag: string) => Promise<boolean>;
   isSubmitting: boolean; fileInputRef: React.RefObject<HTMLInputElement>; openComposerSignal: number;
+  onCancelUpload: (id: string) => void; onRetryUpload: (id: string) => void;
 }) {
   const [caption, setCaption] = useState("");
   const [locationTag, setLocationTag] = useState("");
@@ -2967,13 +3180,19 @@ function CreatePostPanel({ profile, user, compressEnabled, setCompressEnabled, u
           <div className="flex items-center gap-1.5 min-w-0">
             {compressEnabled ? <Zap size={11} className="text-orange-500 flex-shrink-0" /> : <ZapOff size={11} className="text-gray-400 flex-shrink-0" />}
             <span className="text-xs text-gray-500 dark:text-gray-400 truncate">
-              {compressEnabled ? "Smart compress ON · images+videos optimised" : "No compression · upload originals"}
+              {compressEnabled ? "Smart compress ON · big videos upload smaller" : "Original upload ON · no video compression"}
             </span>
           </div>
         </div>
 
         {/* Upload queue */}
-        <UploadManager jobs={uploadJobs} onRemove={removeJob} isOnline={isOnline} />
+        <WhatsAppUploadManager
+          jobs={uploadJobs}
+          onRemove={removeJob}
+          onCancel={onCancelUpload}
+          onRetry={onRetryUpload}
+          isOnline={isOnline}
+        />
 
         {/* Action row */}
         <div className="flex items-center justify-between gap-2">
@@ -3086,8 +3305,7 @@ export default function MemoriesPage() {
   const allJobsRef = useRef<UploadJob[]>([]);
   useEffect(() => { allJobsRef.current = uploadJobs; }, [uploadJobs]);
 
-  // xhrMap — stores active XHR objects so we can abort them on cancel
-  const xhrMap = useRef<Map<string, XMLHttpRequest>>(new Map());
+  const uploadAbortMap = useRef<Map<string, AbortController>>(new Map());
 
   // Cleanup: revoke all preview object URLs on unmount to prevent memory leaks
   useEffect(() => {
@@ -3095,7 +3313,8 @@ export default function MemoriesPage() {
       uploadJobsRef.current.forEach((j) => {
         try { URL.revokeObjectURL(j.preview); } catch {}
       });
-      xhrMap.current.forEach((xhr) => { try { xhr.abort(); } catch {} });
+      uploadAbortMap.current.forEach((controller) => { try { controller.abort(); } catch {} });
+      uploadAbortMap.current.clear();
     };
   }, []);
 
@@ -3260,24 +3479,25 @@ export default function MemoriesPage() {
   }, []);
 
   const cancelJob = useCallback((id: string) => {
+    const job = uploadJobsRef.current.find((j) => j.id === id);
+    if (!job) return;
 
-  // Find job
-  const job = uploadJobsRef.current.find((j) => j.id === id);
+    const controller = uploadAbortMap.current.get(id);
+    if (controller) {
+      controller.abort();
+      uploadAbortMap.current.delete(id);
+    }
 
-  if (!job) return;
+    try { URL.revokeObjectURL(job.preview); } catch {}
+    setUploadJobs((prev) => prev.filter((j) => j.id !== id));
+  }, []);
 
-  // Revoke preview URL (memory cleanup)
-  try {
-    URL.revokeObjectURL(job.preview);
-  } catch {}
-
-  // Mark as cancelled
-  updateJob(id, {
-    status: "error",
-    error: "Cancelled by user"
-  });
-
-}, [updateJob]);
+  const retryJob = useCallback((id: string) => {
+    setUploadJobs((prev) => prev.map((j) => j.id === id
+      ? { ...j, status: "queued" as const, error: undefined, progress: 0, compressProgress: 0, retryCount: j.retryCount + 1, startedAt: undefined, lastProgressAt: undefined }
+      : j
+    ));
+  }, []);
 
   // ── Upload file — XHR with PUT (Supabase storage requires PUT), survives tab switches ──
   // const uploadFile = useCallback(async (job: UploadJob): Promise<string> => {
@@ -3331,8 +3551,14 @@ export default function MemoriesPage() {
   const processJob = useCallback(async (job: UploadJob): Promise<string> => {
 
   // 🛑 PREVENT DUPLICATE EXECUTION
-    if (job.status === "uploading" || job.status === "done") {
-      return;
+    if (job.status !== "queued" && job.status !== "paused") {
+      if (job.publicUrl) return job.publicUrl;
+      throw new Error("Upload is already running");
+    }
+
+    if (!isOnlineRef.current) {
+      updateJob(job.id, { status: "paused", error: undefined });
+      throw new Error("offline");
     }
     let fileToUpload = job.file;
     const compress = compressRef.current;
@@ -3355,7 +3581,22 @@ export default function MemoriesPage() {
         // compression failed — use original
         updateJob(job.id, { compressProgress: 100 });
       }
-     }else if (job.type === "video") {
+     } else if (job.type === "video" && compress && job.file.size >= 10 * 1024 * 1024) {
+      updateJob(job.id, { status: "compressing", compressProgress: 0, error: undefined });
+      const { file: cf, wasCompressed } = await compressVideoSilent(job.file, (p) => {
+        if (!isCancelled()) updateJob(job.id, { compressProgress: p });
+      });
+      if (isCancelled()) throw new Error("Cancelled by user");
+      if (wasCompressed) {
+        fileToUpload = cf;
+        updateJob(job.id, { compressProgress: 100, compressedSize: cf.size });
+        const saved = (((job.file.size - cf.size) / job.file.size) * 100).toFixed(0);
+        toast.success(`Video compressed: ${fmtSize(job.file.size)} to ${fmtSize(cf.size)} (${saved}% saved)`, { duration: 3500 });
+      } else {
+        updateJob(job.id, { compressProgress: 100 });
+        toast.info("Could not make this video smaller, uploading original", { duration: 3000 });
+      }
+    } else if (job.type === "video") {
 
       fileToUpload = job.file;
 
@@ -3378,11 +3619,28 @@ export default function MemoriesPage() {
     
 
     if (isCancelled()) throw new Error("Cancelled by user");
-    updateJob(job.id, { status: "uploading", progress: 0 });
-    // const publicUrl = await uploadFile({ ...job, file: fileToUpload });
-    const publicUrl = await uploadFile(fileToUpload, (progress) => {
-      updateJob(job.id, { progress })
-    });
+    const controller = new AbortController();
+    uploadAbortMap.current.set(job.id, controller);
+    const startedAt = Date.now();
+    const timeoutMs = fileToUpload.type.startsWith("video/") ? 12 * 60 * 1000 : 4 * 60 * 1000;
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+
+    updateJob(job.id, { status: "uploading", progress: 1, error: undefined, startedAt, lastProgressAt: startedAt });
+
+    let publicUrl: string;
+    try {
+      publicUrl = await uploadFile(fileToUpload, (progress) => {
+        updateJob(job.id, { progress: Math.max(1, Math.min(99, progress)), lastProgressAt: Date.now() });
+      }, controller.signal);
+    } catch (err: any) {
+      if (controller.signal.aborted) {
+        throw new Error(err?.message === "Cancelled by user" ? "Cancelled by user" : "Upload timed out. Please try again.");
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(timeout);
+      uploadAbortMap.current.delete(job.id);
+    }
 
     // 🛑 STOP IF CANCELLED AFTER UPLOAD
     if (isCancelled()) throw new Error("Cancelled by user");
@@ -3416,6 +3674,9 @@ export default function MemoriesPage() {
       try {
         await processJob(nextJob);
       } catch (err: any) {
+        if (err?.message === "offline") {
+          break;
+        }
         if (err?.message !== "Cancelled by user") {
           updateJob(nextJob.id, {
             status: "error",
@@ -3443,7 +3704,7 @@ export default function MemoriesPage() {
       processQueue();
     }
 
-  }, [uploadJobs.length, isOnline]);
+  }, [uploadJobs, isOnline, processQueue]);
 
   // ── Submit — waits for all active/queued uploads then creates the memory ─────
   // The continuous queue processor handles actual uploads.
@@ -4037,6 +4298,8 @@ export default function MemoriesPage() {
           isSubmitting={isSubmitting}
           fileInputRef={fileInputRef}
           openComposerSignal={openComposerSignal}
+          onCancelUpload={cancelJob}
+          onRetryUpload={retryJob}
         />
         <input ref={fileInputRef} type="file" accept="image/*,video/*" multiple hidden onChange={handleFileSelect} />
 
@@ -4185,7 +4448,7 @@ export default function MemoriesPage() {
               <div>
                 <p className="text-sm font-bold text-gray-900 dark:text-gray-100">Deleted Memories</p>
                 <p className="text-xs text-gray-500 dark:text-gray-400">
-                  Only super admins can view this separate deleted section. Restore or permanently remove items from here.
+                  Restore or permanently remove deleted memories from here.
                 </p>
               </div>
               <div className="rounded-full bg-red-50 px-3 py-1 text-xs font-bold text-red-600 dark:bg-red-950/30 dark:text-red-300">
@@ -4196,7 +4459,7 @@ export default function MemoriesPage() {
             {deletedMemories.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-red-100 bg-white p-6 text-center dark:border-red-950/40 dark:bg-gray-800">
                 <p className="text-sm font-semibold text-gray-600 dark:text-gray-300">No deleted memories right now</p>
-                <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">When someone deletes a memory, it will appear here for super admin review.</p>
+                <p className="mt-1 text-xs text-gray-400 dark:text-gray-500">When someone deletes a memory, it will appear here for review.</p>
               </div>
             ) : (
               <div className="space-y-4">
@@ -4260,7 +4523,7 @@ export default function MemoriesPage() {
 
       {/* Floating upload panel — persists across navigation, shows all active uploads */}
       {uploadJobs.length > 0 && (
-        <FloatingUploadPanel jobs={uploadJobs} onRemove={removeJob} onCancelJob={cancelJob} />
+        <FloatingUploadPanel jobs={uploadJobs} onRemove={removeJob} onCancelJob={cancelJob} onRetryJob={retryJob} />
       )}
 
       {/* Floating scroll-to-top button */}

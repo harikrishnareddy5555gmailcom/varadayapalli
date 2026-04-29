@@ -893,20 +893,44 @@ const BusinessDirectoryPage: React.FC = () => {
 
             return (
               <>
-                <DialogHeader>
+                <DialogHeader className="flex items-start justify-between gap-4">
                   <DialogTitle className="pr-8">{selectedBusiness.name}</DialogTitle>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedBusiness(null)}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                    aria-label="Close business details"
+                    title="Close"
+                  >
+                    <X size={16} />
+                  </button>
                 </DialogHeader>
 
                 <div className="space-y-4">
                   {detailImages.length > 0 && (
                     <div className="space-y-3">
-                      <div className="overflow-hidden rounded-xl border border-border">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        className="relative overflow-hidden rounded-xl border border-border cursor-pointer group"
+                        onClick={() => setLightbox({ items: detailMedia, index: 0 })}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setLightbox({ items: detailMedia, index: 0 });
+                          }
+                        }}
+                      >
                         <img
                           src={detailImages[0]}
                           alt={selectedBusiness.name}
                           className="h-56 w-full object-cover sm:h-72"
-                          onClick={() => setLightbox({ items: detailMedia, index: 0 })}
                         />
+                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 transition duration-200 group-hover:bg-black/20">
+                          <span className="rounded-full bg-black/70 px-3 py-1 text-xs text-white opacity-0 transition duration-200 group-hover:opacity-100">
+                            Tap to enlarge
+                          </span>
+                        </div>
                       </div>
                       <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                         {detailImages.map((url: string, index: number) => (

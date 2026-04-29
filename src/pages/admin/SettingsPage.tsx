@@ -305,7 +305,7 @@ const SettingsPage: React.FC = () => {
         </div>
       </div>
 
-      {/* ── Password Recovery Methods ── (Super Admin only) */}
+      {/* ── Password Recovery Methods ── */}
       {isSuperAdmin && (
         <div className="vcp-card p-5">
           <div className="flex items-center gap-2 mb-1">

@@ -200,7 +200,7 @@ const VillageManagementPage: React.FC = () => {
       <div className="flex items-center justify-center h-64">
         <div className="text-center">
           <div className="text-5xl mb-3">🔒</div>
-          <p className="font-semibold text-foreground">Super Admin access only</p>
+          <p className="font-semibold text-foreground">Restricted access</p>
         </div>
       </div>
     );

@@ -193,7 +193,7 @@ const AdminDashboard: React.FC = () => {
                     )}
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    {/* Only super admin can see female mobile number here */}
+                    {/* Restricted mobile number visibility */}
                     {isSuperAdmin || (user.gender !== 'Female' || user.show_mobile)
                       ? `📱 ${user.mobile_number || 'No number'}`
                       : '📱 🔒 Private'

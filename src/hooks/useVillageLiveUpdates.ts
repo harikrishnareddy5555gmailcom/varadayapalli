@@ -1,8 +1,13 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
+import {
+  hasVillageStatusFeature,
+  subscribeVillageStatusFeatureAvailable,
+  subscribeVillageStatusFeatureUnavailable,
+} from '@/lib/villageStatusFeature';
 
 type LiveTableConfig = {
   table: string;
@@ -119,6 +124,23 @@ const LIVE_TABLES: LiveTableConfig[] = [
     queryPrefixes: ['memories', 'memory-comments'],
   },
   {
+    table: 'village_statuses',
+    villageScoped: true,
+    queryPrefixes: ['village-statuses', 'notifications'],
+  },
+  {
+    table: 'village_status_views',
+    queryPrefixes: ['village-statuses'],
+  },
+  {
+    table: 'village_status_reactions',
+    queryPrefixes: ['village-statuses'],
+  },
+  {
+    table: 'village_status_hidden_users',
+    queryPrefixes: ['village-statuses'],
+  },
+  {
     table: 'memory_comments',
     queryPrefixes: ['memories', 'memory-comments'],
   },
@@ -162,6 +184,7 @@ const ACTIVE_REFRESH_QUERY_KEYS = [
   ['members'],
   ['memories'],
   ['memory-comments'],
+  ['village-statuses'],
   ['dons'],
   ['exps'],
   ['camps'],
@@ -181,18 +204,30 @@ export const useVillageLiveUpdates = () => {
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
   const channelsRef = useRef<ReturnType<typeof supabase.channel>[]>([]);
+  const [statusFeatureAvailable, setStatusFeatureAvailable] = useState(() => hasVillageStatusFeature());
 
   const villageId = currentVillage?.id ?? null;
 
+  useEffect(() => {
+    const offUnavailable = subscribeVillageStatusFeatureUnavailable(() => setStatusFeatureAvailable(false));
+    const offAvailable = subscribeVillageStatusFeatureAvailable(() => setStatusFeatureAvailable(true));
+    return () => {
+      offUnavailable();
+      offAvailable();
+    };
+  }, []);
+
   const liveConfigs = useMemo(
     () =>
-      LIVE_TABLES.map((config) => ({
-        ...config,
-        channelName: villageId
-          ? `live:${config.table}:${villageId}`
-          : `live:${config.table}:global`,
-      })),
-    [villageId]
+      LIVE_TABLES
+        .filter((config) => statusFeatureAvailable || !config.table.startsWith('village_status'))
+        .map((config) => ({
+          ...config,
+          channelName: villageId
+            ? `live:${config.table}:${villageId}`
+            : `live:${config.table}:global`,
+        })),
+    [statusFeatureAvailable, villageId]
   );
 
   useEffect(() => {
@@ -240,12 +275,14 @@ export const useVillageLiveUpdates = () => {
     const refreshActiveData = () => {
       if (document.hidden || !navigator.onLine) return;
 
-      ACTIVE_REFRESH_QUERY_KEYS.forEach((queryKey) => {
+      ACTIVE_REFRESH_QUERY_KEYS
+        .filter((queryKey) => statusFeatureAvailable || queryKey[0] !== 'village-statuses')
+        .forEach((queryKey) => {
         queryClient.refetchQueries({
           queryKey: [...queryKey],
           type: 'active',
         });
-      });
+        });
     };
 
     const intervalId = window.setInterval(refreshActiveData, FAST_REFRESH_MS);
@@ -263,5 +300,5 @@ export const useVillageLiveUpdates = () => {
       window.removeEventListener('focus', refreshActiveData);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [queryClient, user]);
+  }, [queryClient, statusFeatureAvailable, user]);
 };

@@ -142,12 +142,12 @@ const UserManagementPage: React.FC = () => {
 
   const assignRole = useMutation({
     mutationFn: async ({ userId, role, userName, currentRole, roleChangeLocked }: { userId: string; role: string; userName?: string; currentRole: string; roleChangeLocked?: boolean }) => {
-      if (!isSuperAdmin && !isAdmin) {throw new Error('Only Admin or Super Admin can assign roles');}
+      if (!isSuperAdmin && !isAdmin) {throw new Error('Only admins can assign roles');}
       if (userId === currentUser?.id) throw new Error('You cannot change your own role');
-      if (currentRole === 'super_admin' && !isSuperAdmin) throw new Error('Super admin accounts are hidden and protected');
-      if (!isSuperAdmin && roleChangeLocked) throw new Error('This admin role is protected by super admin');
-      if (!isSuperAdmin && currentRole === 'super_admin') throw new Error('You cannot change a super admin role');
-      if (!isSuperAdmin && role === 'super_admin') throw new Error('Only super admin can assign super admin role');
+      if (currentRole === 'super_admin' && !isSuperAdmin) throw new Error('This account is protected');
+      if (!isSuperAdmin && roleChangeLocked) throw new Error('This admin role is protected');
+      if (!isSuperAdmin && currentRole === 'super_admin') throw new Error('You cannot change this protected role');
+      if (!isSuperAdmin && role === 'super_admin') throw new Error('You cannot assign this protected role');
 
       const { error: deleteError } = await (supabase as any)
         .from('user_roles')
@@ -192,7 +192,7 @@ const UserManagementPage: React.FC = () => {
 
   const toggleRoleProtection = useMutation({
     mutationFn: async ({ userId, locked, userName }: { userId: string; locked: boolean; userName?: string }) => {
-      if (!isSuperAdmin) throw new Error('Only super admin can change protected role settings');
+      if (!isSuperAdmin) throw new Error('Only authorized admins can change protected role settings');
       const { error } = await (supabase as any)
         .from('profiles')
         .update({ role_change_locked: locked })
@@ -417,7 +417,7 @@ const UserManagementPage: React.FC = () => {
                       <p className="font-semibold text-sm text-foreground truncate max-w-[140px] sm:max-w-none">{u.full_name}</p>
                       {isFemale && <span className="text-xs text-pink-500">♀</span>}
                       <Badge className={cn('text-[9px] px-1.5 py-0 h-4 border flex-shrink-0', ROLE_BADGE[topRole] ?? ROLE_BADGE.user)}>
-                        {topRole === 'super_admin'? '⭐ Super Admin': topRole === 'admin'? '👑 Admin': topRole === 'moderator'? '🛡 Moderator': 'User'}
+                        {topRole === 'super_admin'? 'Admin': topRole === 'admin'? '👑 Admin': topRole === 'moderator'? '🛡 Moderator': 'User'}
                       </Badge>
                       {u.role_change_locked && topRole === 'admin' && (
                         <Badge className="text-[9px] px-1.5 py-0 h-4 border flex-shrink-0 bg-amber-100 text-amber-700 border-amber-300">
@@ -440,7 +440,7 @@ const UserManagementPage: React.FC = () => {
 
                   {/* Actions */}
                   <div className="flex items-center gap-1.5 flex-shrink-0">
-                    {/* Role selector — super admin only */}
+                    {/* Role selector */}
                     {(isSuperAdmin || isAdmin) && !isSelf && (
                       <Select
                         value={topRole}

@@ -1097,6 +1097,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
+import { downloadBlob } from '@/lib/download';
 import { format, parseISO, startOfMonth, endOfMonth, isWithinInterval } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { compressImage } from '@/lib/imageCompression';
@@ -1409,11 +1410,11 @@ const svc = {
     donations.forEach(d => { const k = d.is_anonymous ? 'అజ్ఞాత' : d.donor_name; map.set(k, (map.get(k) ?? 0) + Number(d.amount)); });
     return Array.from(map.entries()).sort((a, b) => b[1] - a[1]).slice(0, limit).map(([name, amount]) => ({ name, amount }));
   },
-  csv: (data: Record<string, unknown>[], name: string) => {
+  csv: async (data: Record<string, unknown>[], name: string) => {
     if (!data.length) { toast.error('Export కోసం డేటా లేదు'); return; }
     const h = Object.keys(data[0]);
     const csv = [h.join(','), ...data.map(r => h.map(k => JSON.stringify(r[k] ?? '')).join(','))].join('\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `${name}.csv`; a.click();
+    await downloadBlob(new Blob([csv], { type: 'text/csv' }), `${name}.csv`);
     toast.success('CSV ఎక్స్‌పోర్ట్ అయింది!');
   },
 };
@@ -1992,6 +1993,8 @@ const QRDisplay: React.FC<{ qrCodeUrl: string; upiId: string | null }> = ({ qrCo
 
 const ConfirmDialog: React.FC<{ open: boolean; onClose: () => void; onConfirm: () => void; title: string; description: string; loading?: boolean }> = ({ open, onClose, onConfirm, title, description, loading }) => {
   const { T } = useLang();
+
+  useOverlayBackNavigation(open, onClose, 'confirm-dialog');
   return (
   <Dialog open={open} onOpenChange={onClose}>
     <DialogContent className="max-w-sm">
@@ -2373,6 +2376,8 @@ const PermissionManagerDialog: React.FC<{ open: boolean; onClose: () => void; vi
   const { T } = useLang();
   const [saving, setSaving] = useState<string | null>(null);
 
+  useOverlayBackNavigation(open, onClose, 'permission-manager-dialog');
+
   // Step 1: get all user_ids with role='admin' in this village
   const { data: adminRoles = [] } = useQuery<{ user_id: string }[]>({
     queryKey: ['v-admin-roles', villageId],
@@ -2458,7 +2463,7 @@ const PermissionManagerDialog: React.FC<{ open: boolean; onClose: () => void; vi
           <p className="font-semibold">How permissions work:</p>
           <p>• <strong>Can Edit</strong> — Admin can edit campaigns, donations & expenses</p>
           <p>• <strong>Can Delete</strong> — Admin can delete campaigns, donations & expenses</p>
-          <p>• Super Admin always has full access regardless of these toggles</p>
+          <p>• Some admin permissions may be managed by protected system settings</p>
         </div>
 
         <div className="space-y-2 max-h-72 overflow-y-auto">
@@ -2555,6 +2560,8 @@ const DonationDialog: React.FC<{
   const fileRef = useRef<HTMLInputElement>(null);
   const set = (k: string, v: unknown) => setForm(p => ({ ...p, [k]: v }));
 
+  useOverlayBackNavigation(open, onClose, 'donation-dialog');
+
   React.useEffect(() => {
     if (!open) return;
     if (editData) setForm({ donor_name: editData.donor_name, amount: String(editData.amount), date: editData.date, payment_method: editData.payment_method, proof_url: editData.proof_url ?? '', notes: editData.notes ?? '', is_anonymous: editData.is_anonymous, campaign_id: editData.campaign_id ?? defaultCampaignId ?? campaigns[0]?.id ?? '' });
@@ -2647,6 +2654,8 @@ const ExpenseDialog: React.FC<{
   const fileRef = useRef<HTMLInputElement>(null);
   const set = (k: string, v: string) => setForm(p => ({ ...p, [k]: v }));
 
+  useOverlayBackNavigation(open, onClose, 'expense-dialog');
+
   React.useEffect(() => {
     if (!open) return;
     if (editData) setForm({ description: editData.description, amount: String(editData.amount), date: editData.date, category: editData.category, notes: editData.notes ?? '', proof_url: editData.proof_url ?? '', campaign_id: editData.campaign_id ?? defaultCampaignId ?? campaigns[0]?.id ?? '' });
@@ -2726,6 +2735,8 @@ const CampaignDialog: React.FC<{
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const set = (k: string, v: unknown) => setForm(p => ({ ...p, [k]: v }));
+
+  useOverlayBackNavigation(open, onClose, 'campaign-dialog');
 
   React.useEffect(() => {
     if (!open) return;

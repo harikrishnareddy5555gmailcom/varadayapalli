@@ -39,6 +39,10 @@ const notificationPresentation = (notification: NotificationItem) => {
     return { icon: <Megaphone size={16} className="text-emerald-600" />, badge: 'bg-emerald-500/10 text-emerald-700' };
   }
 
+  if (actionUrl.includes('status=')) {
+    return { icon: <Megaphone size={16} className="text-emerald-600" />, badge: 'bg-emerald-500/10 text-emerald-700' };
+  }
+
   return { icon: <Bell size={16} className="text-muted-foreground" />, badge: 'bg-muted text-muted-foreground' };
 };
 

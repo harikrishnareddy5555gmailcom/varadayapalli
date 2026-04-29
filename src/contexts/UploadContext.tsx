@@ -13,6 +13,8 @@ export interface UploadJob {
   originalSize: number;
   compressedSize?: number;
   retryCount: number;
+  startedAt?: number;
+  lastProgressAt?: number;
 }
 
 interface UploadContextType {

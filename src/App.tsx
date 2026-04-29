@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { useVillage } from "@/contexts/VillageContext";
 import { useVillageLiveUpdates } from "@/hooks/useVillageLiveUpdates";
 import { resolveSharedPostRoute } from "@/lib/shareLinks";
+import { useGlobalBackButton } from "@/hooks/useGlobalBackButton";
 
 const LoginPage = React.lazy(() => import("@/pages/auth/LoginPage"));
 const RegisterPage = React.lazy(() => import("@/pages/auth/RegisterPage"));
@@ -53,6 +54,7 @@ const CORE_PERSISTED_QUERY_PREFIXES = new Set([
   "polls",
   "memories",
   "memory-comments",
+  "village-statuses",
   "discussions",
   "discussion-replies",
   "events",
@@ -265,6 +267,7 @@ function AppBehaviorManager() {
   }, []);
 
   useVillageLiveUpdates();
+  useGlobalBackButton();
 
   const fallbackPath = React.useMemo(() => {
     if (!user) return "/login";
