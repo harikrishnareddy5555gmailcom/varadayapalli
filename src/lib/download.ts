@@ -4,17 +4,31 @@ import { toast } from 'sonner';
 
 const DOWNLOADS_FOLDER = 'Village Connect';
 
+interface DownloadOptions {
+  folder?: string;
+}
+
 /**
  * Downloads a file from a URL.
  * On native builds, stream it directly to device storage instead of base64-writing it in JS.
  */
-export async function downloadFile(url: string, filename?: string): Promise<void> {
+export async function downloadFile(url: string, filename?: string, options: DownloadOptions = {}): Promise<void> {
   try {
     const finalFilename = sanitizeFilename(filename ?? getFilenameFromUrl(url) ?? `download-${Date.now()}`);
+    const folder = sanitizeFolder(options.folder);
 
     if (Capacitor.isNativePlatform()) {
       await ensureFilesystemPermissions();
-      await downloadFileMobile(url, finalFilename);
+      try {
+        await downloadFileMobile(url, finalFilename, folder);
+      } catch (error) {
+        console.warn('Direct mobile download failed, falling back to blob save:', error);
+        const response = await fetch(url);
+        if (!response.ok) {
+          throw new Error(`Failed to fetch file: ${response.status}`);
+        }
+        await saveBlobMobile(await response.blob(), finalFilename, folder);
+      }
       return;
     }
 
@@ -31,15 +45,16 @@ export async function downloadFile(url: string, filename?: string): Promise<void
   }
 }
 
-export async function downloadBlob(blob: Blob, filename?: string): Promise<void> {
+export async function downloadBlob(blob: Blob, filename?: string, options: DownloadOptions = {}): Promise<void> {
   try {
     const finalFilename = sanitizeFilename(
       filename ?? `download-${Date.now()}.${getExtensionFromMimeType(blob.type)}`,
     );
+    const folder = sanitizeFolder(options.folder);
 
     if (Capacitor.isNativePlatform()) {
       await ensureFilesystemPermissions();
-      await saveBlobMobile(blob, finalFilename);
+      await saveBlobMobile(blob, finalFilename, folder);
       return;
     }
 
@@ -53,12 +68,14 @@ export async function downloadBlob(blob: Blob, filename?: string): Promise<void>
 async function ensureFilesystemPermissions(): Promise<void> {
   try {
     const permissions = await Filesystem.checkPermissions();
-    if (permissions.publicStorage === 'granted') {
+    const publicStorage = (permissions as { publicStorage?: string }).publicStorage;
+    if (!publicStorage || publicStorage === 'granted') {
       return;
     }
 
     const request = await Filesystem.requestPermissions();
-    if (request.publicStorage !== 'granted') {
+    const requestedPublicStorage = (request as { publicStorage?: string }).publicStorage;
+    if (requestedPublicStorage && requestedPublicStorage !== 'granted') {
       throw new Error('Storage permission denied');
     }
   } catch (error) {
@@ -67,8 +84,8 @@ async function ensureFilesystemPermissions(): Promise<void> {
   }
 }
 
-async function downloadFileMobile(url: string, filename: string): Promise<void> {
-  const path = buildDownloadPath(filename);
+async function downloadFileMobile(url: string, filename: string, folder?: string): Promise<void> {
+  const path = buildDownloadPath(filename, folder);
 
   await Filesystem.downloadFile({
     url,
@@ -77,11 +94,11 @@ async function downloadFileMobile(url: string, filename: string): Promise<void> 
     recursive: true,
   });
 
-  toast.success(`Saved to Documents/${DOWNLOADS_FOLDER}/${filename}`);
+  toast.success(`Saved to Documents/${path}`);
 }
 
-async function saveBlobMobile(blob: Blob, filename: string): Promise<void> {
-  const path = buildDownloadPath(filename);
+async function saveBlobMobile(blob: Blob, filename: string, folder?: string): Promise<void> {
+  const path = buildDownloadPath(filename, folder);
   const base64Data = await blobToBase64(blob);
 
   await Filesystem.writeFile({
@@ -91,7 +108,7 @@ async function saveBlobMobile(blob: Blob, filename: string): Promise<void> {
     recursive: true,
   });
 
-  toast.success(`Saved to Documents/${DOWNLOADS_FOLDER}/${filename}`);
+  toast.success(`Saved to Documents/${path}`);
 }
 
 function downloadFileWeb(blob: Blob, filename: string): void {
@@ -105,8 +122,8 @@ function downloadFileWeb(blob: Blob, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-function buildDownloadPath(filename: string): string {
-  return `${DOWNLOADS_FOLDER}/${filename}`;
+function buildDownloadPath(filename: string, folder?: string): string {
+  return [DOWNLOADS_FOLDER, folder, filename].filter(Boolean).join('/');
 }
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -145,6 +162,16 @@ function sanitizeFilename(filename: string): string {
   }
 
   return cleaned;
+}
+
+function sanitizeFolder(folder?: string): string | undefined {
+  if (!folder) return undefined;
+  const cleaned = folder
+    .split(/[\\/]+/)
+    .map((part) => sanitizeFilename(part))
+    .filter(Boolean)
+    .join('/');
+  return cleaned || undefined;
 }
 
 function getExtensionFromMimeType(mimeType: string): string {

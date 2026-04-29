@@ -129,7 +129,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
       {/* Main viewer */}
       <div
         ref={viewerRef}
-        className="flex-1 relative flex items-center justify-center overflow-hidden px-3 py-4 sm:px-6"
+        className="min-h-0 flex-1 relative flex items-center justify-center overflow-hidden px-3 py-4 sm:px-6"
         onMouseDown={onMouseDown}
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
@@ -167,7 +167,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
             controls
             autoPlay
             playsInline
-            style={{ maxWidth: '100%', maxHeight: '100%', borderRadius: 12 }}
+            className="h-full w-full max-h-[calc(100dvh-8rem)] max-w-full rounded-xl object-contain"
           />
         )}
 

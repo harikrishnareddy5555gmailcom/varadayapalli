@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, Clock, Eye, EyeOff, ImagePlus, Loader2, Plus, Send, Trash2, Users, X } from 'lucide-react';
+import { Camera, Clock, Eye, EyeOff, ImagePlus, Loader2, Pause, Play, Plus, RotateCcw, Send, Smile, Trash2, Users, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
 import { supabase } from '@/services/supabaseService';
@@ -63,6 +63,7 @@ interface VillageStatus {
 
 const STATUS_BACKGROUNDS = ['#128c7e', '#075e54', '#25d366', '#7c3aed', '#db2777', '#ea580c', '#0f172a'];
 const STATUS_REACTIONS = ['❤️', '👍', '🙏', '👏', '🔥'];
+const STATUS_EMOJIS = [':)', '<3', '🙏', '👏', '🔥', '🌾', '🎉', '✅'];
 const DEFAULT_DURATION_HOURS = 24;
 const STATUS_AUTO_CLOSE_MS = 15000;
 
@@ -101,6 +102,8 @@ export default function VillageStatusBar() {
   const [excludedUserIds, setExcludedUserIds] = useState<string[]>([]);
   const [memberSearch, setMemberSearch] = useState('');
   const [viewerProgress, setViewerProgress] = useState(0);
+  const [viewerPaused, setViewerPaused] = useState(false);
+  const [imageZoom, setImageZoom] = useState(1);
 
   const canPostStatus = role === 'admin' || role === 'super_admin';
   const isProtectedAdmin = role === 'admin' && Boolean((profile as any)?.role_change_locked);
@@ -378,12 +381,16 @@ export default function VillageStatusBar() {
   const openStatus = (status: VillageStatus) => {
     setViewerStatus(status);
     setViewerProgress(0);
+    setViewerPaused(false);
+    setImageZoom(1);
     markViewed.mutate(status.id);
   };
 
   useEffect(() => {
     if (!viewerStatus) {
       setViewerProgress(0);
+      setViewerPaused(false);
+      setImageZoom(1);
       return;
     }
 
@@ -392,24 +399,32 @@ export default function VillageStatusBar() {
       return;
     }
 
+    if (viewerPaused) return;
+
     const startedAt = Date.now();
+    const startProgress = viewerProgress;
+    const remainingMs = Math.max(1, STATUS_AUTO_CLOSE_MS * (100 - startProgress) / 100);
     const timer = window.setInterval(() => {
       const elapsed = Date.now() - startedAt;
-      const nextProgress = Math.min(100, (elapsed / STATUS_AUTO_CLOSE_MS) * 100);
+      const nextProgress = Math.min(100, startProgress + (elapsed / remainingMs) * (100 - startProgress));
       setViewerProgress(nextProgress);
-      if (elapsed >= STATUS_AUTO_CLOSE_MS) {
+      if (nextProgress >= 100) {
         window.clearInterval(timer);
         closeViewer();
       }
     }, 100);
 
     return () => window.clearInterval(timer);
-  }, [viewerStatus]);
+  }, [viewerStatus, viewerPaused]);
 
   const updateVideoProgress = () => {
     const video = viewerVideoRef.current;
     if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
     setViewerProgress(Math.min(100, (video.currentTime / video.duration) * 100));
+  };
+
+  const appendStatusEmoji = (emoji: string) => {
+    setContent((current) => `${current}${current ? ' ' : ''}${emoji}`);
   };
 
   useEffect(() => {
@@ -527,6 +542,29 @@ export default function VillageStatusBar() {
                     className="min-h-40 w-full resize-none bg-transparent text-xl font-bold outline-none placeholder:text-white/70"
                   />
                 )}
+              </div>
+
+              {mediaPreview && (
+                <textarea
+                  value={content}
+                  onChange={(e) => setContent(e.target.value)}
+                  placeholder="Add caption..."
+                  className="min-h-20 w-full resize-none rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground outline-none focus:ring-1 focus:ring-primary/50"
+                />
+              )}
+
+              <div className="flex flex-wrap items-center gap-2 rounded-xl bg-muted/40 p-2">
+                <Smile size={15} className="text-muted-foreground" />
+                {STATUS_EMOJIS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => appendStatusEmoji(emoji)}
+                    className="rounded-lg bg-background px-2 py-1 text-sm shadow-sm hover:bg-primary/10"
+                  >
+                    {emoji}
+                  </button>
+                ))}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -652,6 +690,44 @@ export default function VillageStatusBar() {
                     {formatDistanceToNow(new Date(viewerStatus.created_at), { addSuffix: true })}
                   </p>
                 </div>
+                {viewerStatus.media_type === 'image' && (
+                  <div className="flex shrink-0 items-center gap-1">
+                    <button
+                      onClick={() => setViewerPaused((value) => !value)}
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20"
+                      title={viewerPaused ? 'Resume status' : 'Pause status'}
+                      aria-label={viewerPaused ? 'Resume status' : 'Pause status'}
+                    >
+                      {viewerPaused ? <Play size={18} /> : <Pause size={18} />}
+                    </button>
+                    <button
+                      onClick={() => setImageZoom((value) => Math.max(1, value - 0.5))}
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20"
+                      title="Zoom out"
+                      aria-label="Zoom out"
+                    >
+                      <ZoomOut size={18} />
+                    </button>
+                    <button
+                      onClick={() => setImageZoom((value) => Math.min(4, value + 0.5))}
+                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20"
+                      title="Zoom in"
+                      aria-label="Zoom in"
+                    >
+                      <ZoomIn size={18} />
+                    </button>
+                    {imageZoom > 1 && (
+                      <button
+                        onClick={() => setImageZoom(1)}
+                        className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20"
+                        title="Reset zoom"
+                        aria-label="Reset zoom"
+                      >
+                        <RotateCcw size={18} />
+                      </button>
+                    )}
+                  </div>
+                )}
                 {viewerStatus.is_hidden && <EyeOff size={17} className="shrink-0 text-amber-300" />}
                 {canDeleteStatus(viewerStatus) && (
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -694,7 +770,14 @@ export default function VillageStatusBar() {
                       onEnded={closeViewer}
                     />
                   ) : (
-                    <img src={viewerStatus.media_url} alt="" className="max-h-[72dvh] max-w-full rounded-2xl object-contain" />
+                    <div className="flex max-h-[72dvh] max-w-full overflow-auto rounded-2xl">
+                      <img
+                        src={viewerStatus.media_url}
+                        alt=""
+                        className="max-h-[72dvh] max-w-full object-contain transition-transform"
+                        style={{ transform: `scale(${imageZoom})`, transformOrigin: 'center' }}
+                      />
+                    </div>
                   )
                 ) : (
                   <p className="break-words px-2 text-center text-3xl font-extrabold leading-tight">{viewerStatus.content}</p>

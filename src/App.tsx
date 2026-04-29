@@ -44,6 +44,7 @@ const PollsPage = React.lazy(() => import("@/pages/PollsPage"));
 const VillagePaymentSettingsPage = React.lazy(() => import("@/pages/admin/VillagePaymentSettingsPage"));
 const SharePostRedirectPage = React.lazy(() => import("@/pages/SharePostRedirectPage"));
 const GamesPage = React.lazy(() => import("@/pages/GamesPage"));
+const DocumentsPage = React.lazy(() => import("@/pages/DocumentsPage"));
 
 const QUERY_CACHE_STORAGE_KEY = "vc-query-cache:v1";
 const QUERY_CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7;
@@ -53,6 +54,8 @@ const CORE_PERSISTED_QUERY_PREFIXES = new Set([
   "complaints",
   "polls",
   "memories",
+  "documents",
+  "document-folders",
   "memory-comments",
   "village-statuses",
   "discussions",
@@ -412,6 +415,7 @@ function AppRoutes() {
         <Route path="/memories" element={<MemoriesPage />} />
         <Route path="/polls" element={<PollsPage />} />
         <Route path="/games" element={<GamesPage />} />
+        <Route path="/documents" element={<DocumentsPage />} />
       </Route>
 
       {/* Admin — also wrapped in AppLayout via AuthGuard, then AdminGuard */}

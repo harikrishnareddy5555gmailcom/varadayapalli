@@ -77,15 +77,16 @@ export const TeamChatPanel: React.FC<TeamChatPanelProps> = ({ team, isAdmin }) =
 
   const { data: messages = [], isLoading } = useQuery<Message[]>({
     queryKey: ['team-messages', team.id],
+    staleTime: 30_000,
     queryFn: async () => {
       const { data, error } = await (supabase as any)
         .from('team_messages')
         .select('*, profiles(full_name)')
         .eq('team_id', team.id)
-        .order('created_at', { ascending: true })
-        .limit(200);
+        .order('created_at', { ascending: false })
+        .limit(100);
       if (error) throw error;
-      return data ?? [];
+      return [...(data ?? [])].reverse();
     },
   });
 
@@ -113,7 +114,7 @@ export const TeamChatPanel: React.FC<TeamChatPanelProps> = ({ team, isAdmin }) =
           if (data) {
             queryClient.setQueryData<Message[]>(
               ['team-messages', team.id],
-              (old = []) => [...old, data]
+              (old = []) => old.some((message) => message.id === data.id) ? old : [...old, data].slice(-100)
             );
           }
         }
@@ -217,12 +218,13 @@ const deleteMessage = useMutation({
       .delete()
       .eq('id', id);
     if (error) throw new Error(error.message);
+    return id;
   },
-  onSuccess: () => {
+  onSuccess: (deletedId) => {
     // Optimistically remove from cache immediately
     queryClient.setQueryData<Message[]>(
       ['team-messages', team.id],
-      (old = []) => old.filter((m) => m.id !== '')
+      (old = []) => old.filter((m) => m.id !== deletedId)
     );
     toast.success('Message deleted');
   },

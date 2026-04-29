@@ -5,7 +5,7 @@ import {
   Briefcase, Calendar, AlertTriangle, Building2,
   LogOut, MapPin, BarChart3, Globe,
   Menu, X, DollarSign, BookUser, Sun, Moon, ShieldAlert,
-  BookHeart, Vote, CreditCard, Trophy
+  BookHeart, Vote, CreditCard, Trophy, FolderArchive
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
@@ -31,6 +31,7 @@ const navItems: NavItem[] = [
   { to: '/memories', icon: <BookHeart size={18} />, label: 'Memories', labelTe: 'జ్ఞాపకాలు' },
   { to: '/polls', icon: <Vote size={18} />, label: 'Polls', labelTe: 'ఓటింగ్' },
   { to: '/games', icon: <Trophy size={18} />, label: 'Games', labelTe: 'ఆటలు' },
+  { to: '/documents', icon: <FolderArchive size={18} />, label: 'Documents', labelTe: 'Documents' },
   { to: '/discussions', icon: <MessageSquare size={18} />, label: 'Discussions', labelTe: 'చర్చలు' },
   { to: '/events', icon: <Calendar size={18} />, label: 'Events', labelTe: 'కార్యక్రమాలు' },
   { to: '/complaints', icon: <AlertTriangle size={18} />, label: 'Complaints', labelTe: 'ఫిర్యాదులు' },

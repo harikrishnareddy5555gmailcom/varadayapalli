@@ -684,9 +684,11 @@ const CATEGORY_EMOJI: Record<string, string> = {
 const TeamCard: React.FC<{ team: any; isAdmin: boolean; isSuperAdmin: boolean; onDelete: () => void; onPin: () => void }> = ({
   team, isAdmin, isSuperAdmin, onDelete, onPin,
 }) => {
+  const [showMembers, setShowMembers] = useState(false);
   const [showTasks, setShowTasks] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
   const [showChat, setShowChat] = useState(false);
+  const [showAdminControls, setShowAdminControls] = useState(false);
 
   return (
     <div className={cn('vcp-card p-5 transition-all', team.is_pinned && 'ring-1 ring-primary/30', !team.is_active && 'opacity-60')}>
@@ -728,10 +730,13 @@ const TeamCard: React.FC<{ team: any; isAdmin: boolean; isSuperAdmin: boolean; o
         <p className="text-sm text-muted-foreground mt-2 leading-relaxed">{team.description}</p>
       )}
 
-      <TeamMembersPanel team={team} isAdmin={isAdmin} />
-
       {/* Toggle row */}
-      <div className="flex gap-4 mt-3 pt-2 border-t border-border">
+      <div className="flex flex-wrap gap-4 mt-3 pt-2 border-t border-border">
+        <button onClick={() => setShowMembers(v => !v)} className="flex items-center gap-1 text-xs text-primary hover:underline">
+          {showMembers ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+          <Users size={12} />
+          {showMembers ? 'Hide members' : 'Members'}
+        </button>
         <button onClick={() => setShowChat(v => !v)} className="flex items-center gap-1 text-xs text-primary hover:underline">
           {showChat ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           <MessageCircle size={12} />
@@ -745,12 +750,19 @@ const TeamCard: React.FC<{ team: any; isAdmin: boolean; isSuperAdmin: boolean; o
           {showActivity ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
           Activity
         </button>
+        {isSuperAdmin && (
+          <button onClick={() => setShowAdminControls(v => !v)} className="flex items-center gap-1 text-xs text-destructive/80 hover:text-destructive">
+            {showAdminControls ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+            Admin
+          </button>
+        )}
       </div>
 
+      {showMembers && <TeamMembersPanel team={team} isAdmin={isAdmin} />}
       {showChat && <TeamChatPanel team={{ id: team.id, name: team.name }} isAdmin={isAdmin} />}
       {showTasks && <TeamTasksPanel team={team} isAdmin={isAdmin} />}
       {showActivity && <TeamActivityLog teamId={team.id} />}
-      {isSuperAdmin && <SuperAdminPanel team={team} />}
+      {showAdminControls && <SuperAdminPanel team={team} />}
     </div>
   );
 };
