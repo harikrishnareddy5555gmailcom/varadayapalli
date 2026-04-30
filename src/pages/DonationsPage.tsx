@@ -1886,7 +1886,7 @@ const openDonationPdfReport = async ({
 
     const suffix = mode === 'te' ? 'telugu' : mode === 'en' ? 'english' : 'bilingual';
     const safeName = campaign.title.toLowerCase().replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'campaign';
-    pdf.save(`${safeName}-${suffix}-report.pdf`);
+    await downloadBlob(pdf.output('blob'), `${safeName}-${suffix}-report.pdf`);
 
     document.body.removeChild(container);
     toast.success('PDF downloaded', { id: loadingToast });

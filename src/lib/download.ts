@@ -80,35 +80,58 @@ async function ensureFilesystemPermissions(): Promise<void> {
     }
   } catch (error) {
     console.warn('Filesystem permission request failed:', error);
-    throw new Error('Storage permission required to download files');
   }
 }
 
 async function downloadFileMobile(url: string, filename: string, folder?: string): Promise<void> {
   const path = buildDownloadPath(filename, folder);
+  const directories = [Directory.Documents, Directory.External, Directory.Data];
+  let lastError: unknown = null;
 
-  await Filesystem.downloadFile({
-    url,
-    path,
-    directory: Directory.Documents,
-    recursive: true,
-  });
+  for (const directory of directories) {
+    try {
+      await Filesystem.downloadFile({
+        url,
+        path,
+        directory,
+        recursive: true,
+      });
 
-  toast.success(`Saved to Documents/${path}`);
+      toast.success(`Saved to ${getDirectoryLabel(directory)}/${path}`);
+      return;
+    } catch (error) {
+      lastError = error;
+      console.warn(`Mobile download failed for ${directory}:`, error);
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('Mobile download failed');
 }
 
 async function saveBlobMobile(blob: Blob, filename: string, folder?: string): Promise<void> {
   const path = buildDownloadPath(filename, folder);
   const base64Data = await blobToBase64(blob);
+  const directories = [Directory.Documents, Directory.External, Directory.Data];
+  let lastError: unknown = null;
 
-  await Filesystem.writeFile({
-    path,
-    data: base64Data,
-    directory: Directory.Documents,
-    recursive: true,
-  });
+  for (const directory of directories) {
+    try {
+      await Filesystem.writeFile({
+        path,
+        data: base64Data,
+        directory,
+        recursive: true,
+      });
 
-  toast.success(`Saved to Documents/${path}`);
+      toast.success(`Saved to ${getDirectoryLabel(directory)}/${path}`);
+      return;
+    } catch (error) {
+      lastError = error;
+      console.warn(`Mobile blob save failed for ${directory}:`, error);
+    }
+  }
+
+  throw lastError instanceof Error ? lastError : new Error('Mobile file save failed');
 }
 
 function downloadFileWeb(blob: Blob, filename: string): void {
@@ -124,6 +147,12 @@ function downloadFileWeb(blob: Blob, filename: string): void {
 
 function buildDownloadPath(filename: string, folder?: string): string {
   return [DOWNLOADS_FOLDER, folder, filename].filter(Boolean).join('/');
+}
+
+function getDirectoryLabel(directory: Directory): string {
+  if (directory === Directory.Documents) return 'Documents';
+  if (directory === Directory.External) return 'External storage';
+  return 'App files';
 }
 
 function blobToBase64(blob: Blob): Promise<string> {

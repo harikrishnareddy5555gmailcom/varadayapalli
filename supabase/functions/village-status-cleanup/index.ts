@@ -49,6 +49,12 @@ function extractPublicId(url: string) {
   return match ? match[1] : null;
 }
 
+function inferResourceType(url: string): "image" | "video" | "raw" {
+  if (url.includes("/raw/upload/")) return "raw";
+  if (url.includes("/video/upload/")) return "video";
+  return "image";
+}
+
 async function deleteFromCloudinary(
   publicId: string,
   resourceType: "image" | "video" | "raw",
@@ -131,10 +137,9 @@ serve(async (req) => {
       const cloudName = extractCloudNameFromUrl(status.media_url);
       if (!publicId || !cloudName || !accountMap.has(cloudName)) continue;
       const account = accountMap.get(cloudName)!;
-      const resourceType = status.media_url.includes("/video/") ? "video" : "image";
       cloudinaryResults[publicId] = await deleteFromCloudinary(
         publicId,
-        resourceType,
+        inferResourceType(status.media_url),
         account.cloudName!,
         account.apiKey!,
         account.apiSecret!,

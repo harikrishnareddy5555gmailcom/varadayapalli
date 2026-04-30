@@ -2,7 +2,7 @@ import React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft, ChevronRight, Clock, Edit2, Play, Pause, Square,
-  Plus, Trash2, Trophy, Zap, RotateCcw, Radio, Shield,
+  Plus, Minus, Trash2, Trophy, Zap, RotateCcw, Radio, Shield,
 } from 'lucide-react';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel,
@@ -215,6 +215,45 @@ function formatSecs(secs: number | null): string {
   return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 }
 
+function parseIntervalSeconds(value?: string | null): number | null {
+  if (!value) return null;
+  const simpleTime = value.match(/^(\d+):(\d{2}):(\d{2})$/);
+  if (simpleTime) {
+    return Number(simpleTime[1]) * 3600 + Number(simpleTime[2]) * 60 + Number(simpleTime[3]);
+  }
+
+  let total = 0;
+  const dayMatch = value.match(/(\d+)\s+days?/i);
+  const hourMatch = value.match(/(\d+)\s+hours?/i);
+  const minuteMatch = value.match(/(\d+)\s+mins?|(\d+)\s+minutes?/i);
+  const secondMatch = value.match(/(\d+)\s+secs?|(\d+)\s+seconds?/i);
+  if (dayMatch) total += Number(dayMatch[1]) * 86400;
+  if (hourMatch) total += Number(hourMatch[1]) * 3600;
+  if (minuteMatch) total += Number(minuteMatch[1] ?? minuteMatch[2]) * 60;
+  if (secondMatch) total += Number(secondMatch[1] ?? secondMatch[2]);
+  return total > 0 ? total : null;
+}
+
+function timerDurationSeconds(game: GameRow, timer: TimerRow | null): number | null {
+  return parseIntervalSeconds(timer?.duration) ?? (game.match_duration_minutes ? game.match_duration_minutes * 60 : null);
+}
+
+function timerElapsedSeconds(timer: TimerRow | null, now: number): number {
+  if (!timer) return 0;
+  const activeElapsed = timer.is_active && timer.start_time
+    ? Math.max(0, Math.floor((now - new Date(timer.start_time).getTime()) / 1000))
+    : 0;
+  return (timer.paused_elapsed_seconds ?? 0) + activeElapsed;
+}
+
+function timerRemainingSeconds(game: GameRow, timer: TimerRow | null, now: number): number | null {
+  const mode = timer?.timer_mode ?? (timerDurationSeconds(game, timer) ? 'countdown' : 'running');
+  const elapsed = timerElapsedSeconds(timer, now);
+  if (mode === 'running') return elapsed;
+  const total = timerDurationSeconds(game, timer);
+  return total === null ? null : Math.max(0, total - elapsed);
+}
+
 function statusColor(s: GameRow['status']) {
   if (s === 'ongoing') return '#22c55e';
   if (s === 'completed') return '#6b7280';
@@ -360,11 +399,7 @@ const GamesPage: React.FC = () => {
   };
 
   const getTimerSeconds = (game: GameRow, timer: TimerRow | null): number | null => {
-    if (!timer) return game.match_duration_minutes ? game.match_duration_minutes * 60 : null;
-    const elapsed = (timer.paused_elapsed_seconds ?? 0) + (timer.is_active && timer.start_time ? Math.max(0, Math.floor((now - new Date(timer.start_time).getTime()) / 1000)) : 0);
-    const mode = timer.timer_mode ?? (game.match_duration_minutes ? 'countdown' : 'running');
-    if (mode === 'running') return elapsed;
-    return Math.max(0, (game.match_duration_minutes ?? 0) * 60 - elapsed);
+    return timerRemainingSeconds(game, timer, now);
   };
 
   const deleteGame = useMutation({
@@ -857,37 +892,55 @@ const MatchScreen: React.FC<{
     scores.filter(s => s.team_id === teamId).reduce((sum, s) => sum + Number(s.points || 0), 0);
 
   const getTimerSecs = (): number | null => {
-    if (!timer) return game.match_duration_minutes ? game.match_duration_minutes * 60 : null;
-    const elapsed = (timer.paused_elapsed_seconds ?? 0) + (timer.is_active && timer.start_time ? Math.max(0, Math.floor((now - new Date(timer.start_time).getTime()) / 1000)) : 0);
-    const mode = timer.timer_mode ?? (game.match_duration_minutes ? 'countdown' : 'running');
-    return mode === 'running' ? elapsed : Math.max(0, (game.match_duration_minutes ?? 0) * 60 - elapsed);
+    return timerRemainingSeconds(game, timer, now);
   };
 
   const timerSecs = getTimerSecs();
   const leadingTeam = teams.length > 0 ? teams.reduce((best, t) => getTeamTotal(t.id) > getTeamTotal(best.id) ? t : best, teams[0]) : null;
+  const [timerMinutesDraft, setTimerMinutesDraft] = React.useState(() => String(game.match_duration_minutes ?? 30));
+
+  React.useEffect(() => {
+    const seconds = timerDurationSeconds(game, timer);
+    setTimerMinutesDraft(String(seconds ? Math.max(1, Math.round(seconds / 60)) : game.match_duration_minutes ?? 30));
+  }, [game.id, game.match_duration_minutes, timer?.duration]);
+
+  const invalidateTimerQueries = () => {
+    qc.invalidateQueries({ queryKey: ['game-timer', game.id] });
+    qc.invalidateQueries({ queryKey: ['game-timers-all'] });
+    qc.invalidateQueries({ queryKey: ['games'] });
+  };
 
   const startTimer = useMutation({
     mutationFn: async () => {
+      const nowIso = new Date().toISOString();
       if (timer) {
-        const { error } = await supabase.from('game_timers').update({ is_active: true, start_time: new Date().toISOString() }).eq('id', timer.id);
+        const { error } = await supabase.from('game_timers').update({ is_active: true, start_time: nowIso }).eq('id', timer.id);
         if (error) throw error;
       } else {
-        const { error } = await supabase.from('game_timers').insert({ game_id: game.id, is_active: true, start_time: new Date().toISOString(), paused_elapsed_seconds: 0, timer_mode: game.match_duration_minutes ? 'countdown' : 'running' });
+        const minutes = Math.max(1, Number(timerMinutesDraft) || game.match_duration_minutes || 30);
+        const { error } = await supabase.from('game_timers').insert({
+          game_id: game.id,
+          is_active: true,
+          start_time: nowIso,
+          paused_elapsed_seconds: 0,
+          timer_mode: 'countdown',
+          duration: `${minutes} minutes`,
+        });
         if (error) throw error;
       }
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['game-timer', game.id] }); qc.invalidateQueries({ queryKey: ['game-timers-all'] }); },
+    onSuccess: invalidateTimerQueries,
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
   const pauseTimer = useMutation({
     mutationFn: async () => {
       if (!timer) return;
-      const elapsed = (timer.paused_elapsed_seconds ?? 0) + (timer.start_time ? Math.max(0, Math.floor((now - new Date(timer.start_time).getTime()) / 1000)) : 0);
-      const { error } = await supabase.from('game_timers').update({ is_active: false, paused_elapsed_seconds: elapsed }).eq('id', timer.id);
+      const elapsed = timerElapsedSeconds(timer, now);
+      const { error } = await supabase.from('game_timers').update({ is_active: false, start_time: null, paused_elapsed_seconds: elapsed }).eq('id', timer.id);
       if (error) throw error;
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['game-timer', game.id] }); qc.invalidateQueries({ queryKey: ['game-timers-all'] }); },
+    onSuccess: invalidateTimerQueries,
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
@@ -897,7 +950,52 @@ const MatchScreen: React.FC<{
       const { error } = await supabase.from('game_timers').update({ is_active: false, start_time: null, paused_elapsed_seconds: 0 }).eq('id', timer.id);
       if (error) throw error;
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['game-timer', game.id] }); qc.invalidateQueries({ queryKey: ['game-timers-all'] }); },
+    onSuccess: invalidateTimerQueries,
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+  });
+
+  const setTimerDuration = useMutation({
+    mutationFn: async (minutes: number) => {
+      const safeMinutes = Math.max(1, Math.min(240, Math.round(minutes)));
+      const payload = {
+        game_id: game.id,
+        is_active: false,
+        start_time: null,
+        paused_elapsed_seconds: 0,
+        timer_mode: 'countdown',
+        duration: `${safeMinutes} minutes`,
+      };
+      const { error } = await supabase.from('game_timers').upsert(payload, { onConflict: 'game_id' });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      invalidateTimerQueries();
+      toast.success('Timer duration set');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+  });
+
+  const adjustTimerSeconds = useMutation({
+    mutationFn: async (deltaSeconds: number) => {
+      const currentTimer = timer;
+      const total = timerDurationSeconds(game, currentTimer);
+      const mode = currentTimer?.timer_mode ?? (total ? 'countdown' : 'running');
+      const elapsed = timerElapsedSeconds(currentTimer, now);
+      const nextElapsed = mode === 'countdown'
+        ? Math.max(0, Math.min(total ?? 0, elapsed - deltaSeconds))
+        : Math.max(0, elapsed + deltaSeconds);
+      const payload = {
+        game_id: game.id,
+        is_active: currentTimer?.is_active ?? false,
+        start_time: currentTimer?.is_active ? new Date().toISOString() : null,
+        paused_elapsed_seconds: nextElapsed,
+        timer_mode: mode,
+        duration: currentTimer?.duration ?? (game.match_duration_minutes ? `${game.match_duration_minutes} minutes` : null),
+      };
+      const { error } = await supabase.from('game_timers').upsert(payload, { onConflict: 'game_id' });
+      if (error) throw error;
+    },
+    onSuccess: invalidateTimerQueries,
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
@@ -963,16 +1061,22 @@ const MatchScreen: React.FC<{
               <Play size={14} /> Resume
             </button>
           )}
-          {canTimer && (
-            <>
-              {timer?.is_active
-                ? <button onClick={() => pauseTimer.mutate()} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 10, background: '#f59e0b', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}><Pause size={14} /> Pause Timer</button>
-                : <button onClick={() => startTimer.mutate()} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 10, background: '#3b82f6', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}><Clock size={14} /> {timer ? 'Resume Timer' : 'Start Timer'}</button>
-              }
-              <button onClick={() => resetTimer.mutate()} style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '8px 14px', borderRadius: 10, background: 'var(--background)', border: '1.5px solid var(--border)', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}><RotateCcw size={14} /> Reset</button>
-            </>
-          )}
         </div>
+      )}
+
+      {canTimer && (
+        <TimerControlPanel
+          timer={timer}
+          timerSecs={timerSecs}
+          timerMinutesDraft={timerMinutesDraft}
+          setTimerMinutesDraft={setTimerMinutesDraft}
+          onStart={() => startTimer.mutate()}
+          onPause={() => pauseTimer.mutate()}
+          onReset={() => resetTimer.mutate()}
+          onSetDuration={(minutes) => setTimerDuration.mutate(minutes)}
+          onAdjustSeconds={(seconds) => adjustTimerSeconds.mutate(seconds)}
+          pending={startTimer.isPending || pauseTimer.isPending || resetTimer.isPending || setTimerDuration.isPending || adjustTimerSeconds.isPending}
+        />
       )}
 
       {/* Tabs */}
@@ -1015,6 +1119,148 @@ const MatchScreen: React.FC<{
 };
 
 // ─── LiveTab ──────────────────────────────────────────────────────────────────
+
+const TimerControlPanel: React.FC<{
+  timer: TimerRow | null;
+  timerSecs: number | null;
+  timerMinutesDraft: string;
+  setTimerMinutesDraft: (value: string) => void;
+  onStart: () => void;
+  onPause: () => void;
+  onReset: () => void;
+  onSetDuration: (minutes: number) => void;
+  onAdjustSeconds: (seconds: number) => void;
+  pending: boolean;
+}> = ({
+  timer,
+  timerSecs,
+  timerMinutesDraft,
+  setTimerMinutesDraft,
+  onStart,
+  onPause,
+  onReset,
+  onSetDuration,
+  onAdjustSeconds,
+  pending,
+}) => {
+  const quickMinutes = [10, 15, 20, 30, 45, 60];
+  const currentMinutes = Math.max(1, Number(timerMinutesDraft) || 30);
+
+  return (
+    <Card style={{ margin: '14px 0 18px', borderRadius: 18 }}>
+      <div style={{ padding: 14, display: 'grid', gridTemplateColumns: 'minmax(130px, 0.8fr) minmax(0, 1.6fr)', gap: 14, alignItems: 'center' }}>
+        <div style={{ borderRadius: 16, padding: '14px 12px', background: timer?.is_active ? '#22c55e14' : '#f59e0b14', border: `1.5px solid ${timer?.is_active ? '#22c55e44' : '#f59e0b44'}`, textAlign: 'center' }}>
+          <div style={{ fontSize: 11, fontWeight: 900, letterSpacing: '0.12em', textTransform: 'uppercase', color: timer?.is_active ? '#22c55e' : '#f59e0b' }}>
+            {timer?.is_active ? 'Timer Running' : 'Timer Ready'}
+          </div>
+          <div style={{ marginTop: 4, fontSize: 36, lineHeight: 1, fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: 'var(--foreground)' }}>
+            {timerSecs !== null ? formatSecs(timerSecs) : '--:--'}
+          </div>
+        </div>
+
+        <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {timer?.is_active ? (
+              <button onClick={onPause} disabled={pending} style={timerButtonStyle('#f59e0b')}>
+                <Pause size={14} /> Pause
+              </button>
+            ) : (
+              <button onClick={onStart} disabled={pending} style={timerButtonStyle('#22c55e')}>
+                <Play size={14} /> {timer ? 'Resume' : 'Start'}
+              </button>
+            )}
+            <button onClick={onReset} disabled={pending || !timer} style={timerOutlineButtonStyle}>
+              <RotateCcw size={14} /> Reset
+            </button>
+            <button onClick={() => onAdjustSeconds(30)} disabled={pending} style={timerOutlineButtonStyle}>
+              <Plus size={14} /> 30s
+            </button>
+            <button onClick={() => onAdjustSeconds(-30)} disabled={pending} style={timerOutlineButtonStyle}>
+              <Minus size={14} /> 30s
+            </button>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(90px, 120px) minmax(0, 1fr)', gap: 8, alignItems: 'center' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <Clock size={14} style={{ color: 'var(--muted-foreground)', flexShrink: 0 }} />
+              <Input
+                type="number"
+                min={1}
+                max={240}
+                value={timerMinutesDraft}
+                onChange={e => setTimerMinutesDraft(e.target.value)}
+                style={{ height: 36, fontSize: 13 }}
+                aria-label="Timer duration minutes"
+              />
+            </label>
+            <button onClick={() => onSetDuration(currentMinutes)} disabled={pending} style={{ ...timerButtonStyle('#3b82f6'), justifyContent: 'center', width: '100%' }}>
+              Set {currentMinutes} min
+            </button>
+          </div>
+
+          <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
+            {quickMinutes.map(minutes => (
+              <button
+                key={minutes}
+                onClick={() => {
+                  setTimerMinutesDraft(String(minutes));
+                  onSetDuration(minutes);
+                }}
+                disabled={pending}
+                style={{
+                  flexShrink: 0,
+                  padding: '7px 10px',
+                  borderRadius: 999,
+                  border: '1px solid var(--border)',
+                  background: 'var(--background)',
+                  color: 'var(--foreground)',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  cursor: pending ? 'not-allowed' : 'pointer',
+                  opacity: pending ? 0.55 : 1,
+                }}
+              >
+                {minutes}m
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </Card>
+  );
+};
+
+const timerButtonStyle = (background: string): React.CSSProperties => ({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 6,
+  minHeight: 36,
+  padding: '8px 12px',
+  borderRadius: 10,
+  border: 'none',
+  background,
+  color: '#fff',
+  fontWeight: 800,
+  fontSize: 13,
+  cursor: 'pointer',
+});
+
+const timerOutlineButtonStyle: React.CSSProperties = {
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 6,
+  minHeight: 36,
+  padding: '8px 11px',
+  borderRadius: 10,
+  border: '1.5px solid var(--border)',
+  background: 'var(--background)',
+  color: 'var(--foreground)',
+  fontWeight: 800,
+  fontSize: 13,
+  cursor: 'pointer',
+};
 
 const LiveTab: React.FC<{
   game: GameRow; teams: TeamRow[]; scores: ScoreRow[]; timer: TimerRow | null;

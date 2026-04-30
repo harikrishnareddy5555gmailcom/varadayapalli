@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Camera, Clock, Eye, EyeOff, ImagePlus, Loader2, Pause, Play, Plus, RotateCcw, Send, Smile, Trash2, Users, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { Camera, Clock, Eye, FileAudio, ImagePlus, Loader2, Plus, Send, SlidersHorizontal, Smile, Trash2, Users, X } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { toast } from 'sonner';
 import { supabase } from '@/services/supabaseService';
@@ -21,7 +21,7 @@ import {
   subscribeVillageStatusFeatureUnavailable,
 } from '@/lib/villageStatusFeature';
 
-type StatusMediaType = 'image' | 'video' | null;
+type StatusMediaType = 'image' | 'video' | 'audio' | null;
 
 interface StatusProfile {
   full_name: string | null;
@@ -76,6 +76,7 @@ function statusAuthorName(status: VillageStatus, currentUserId?: string | null) 
 function statusPreview(status: Pick<VillageStatus, 'content' | 'media_type'>) {
   if (status.content?.trim()) return status.content.trim();
   if (status.media_type === 'video') return 'Video status';
+  if (status.media_type === 'audio') return 'Audio status';
   if (status.media_type === 'image') return 'Photo status';
   return 'Status update';
 }
@@ -84,15 +85,31 @@ function isVideoFile(file: File) {
   return file.type.startsWith('video/');
 }
 
+function isAudioFile(file: File) {
+  return file.type.startsWith('audio/');
+}
+
+function getMediaType(file: File): StatusMediaType {
+  if (isVideoFile(file)) return 'video';
+  if (isAudioFile(file)) return 'audio';
+  return 'image';
+}
+
 export default function VillageStatusBar() {
   const { user, profile, role } = useAuth();
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const viewerVideoRef = useRef<HTMLVideoElement>(null);
+  const imageGestureRef = useRef<{
+    lastDistance: number | null;
+    lastCenter: { x: number; y: number } | null;
+    lastPointer: { x: number; y: number } | null;
+  }>({ lastDistance: null, lastCenter: null, lastPointer: null });
   const [featureAvailable, setFeatureAvailable] = useState(() => hasVillageStatusFeature());
   const [viewerStatus, setViewerStatus] = useState<VillageStatus | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
+  const [statusSettingsOpen, setStatusSettingsOpen] = useState(false);
   const [content, setContent] = useState('');
   const [durationHours, setDurationHours] = useState(DEFAULT_DURATION_HOURS);
   const [background, setBackground] = useState(STATUS_BACKGROUNDS[0]);
@@ -104,6 +121,7 @@ export default function VillageStatusBar() {
   const [viewerProgress, setViewerProgress] = useState(0);
   const [viewerPaused, setViewerPaused] = useState(false);
   const [imageZoom, setImageZoom] = useState(1);
+  const [imagePan, setImagePan] = useState({ x: 0, y: 0 });
 
   const canPostStatus = role === 'admin' || role === 'super_admin';
   const isProtectedAdmin = role === 'admin' && Boolean((profile as any)?.role_change_locked);
@@ -167,7 +185,7 @@ export default function VillageStatusBar() {
 
   const { data: villageUsers = [] } = useQuery<VillageUser[]>({
     queryKey: ['village-status-audience', currentVillage?.id],
-    enabled: canPostStatus && composerOpen && !!currentVillage?.id && !!user?.id,
+    enabled: canPostStatus && statusSettingsOpen && !!currentVillage?.id && !!user?.id,
     retry: false,
     queryFn: async () => {
       const { data, error } = await (supabase as any)
@@ -256,7 +274,7 @@ export default function VillageStatusBar() {
       let mediaType: StatusMediaType = null;
 
       if (mediaFile) {
-        mediaType = isVideoFile(mediaFile) ? 'video' : 'image';
+        mediaType = getMediaType(mediaFile);
         mediaUrl = await uploadFile(mediaFile, (progress) => setUploadProgress(progress));
       }
 
@@ -306,6 +324,7 @@ export default function VillageStatusBar() {
       queryClient.invalidateQueries({ queryKey: ['notifications'] });
       resetComposer();
       setComposerOpen(false);
+      setStatusSettingsOpen(false);
       toast.success('Status shared');
     },
     onError: (error: Error) => toast.error(error.message),
@@ -349,25 +368,12 @@ export default function VillageStatusBar() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['village-status-insights', viewerStatus?.id] }),
   });
 
-  const hideStatus = useMutation({
+  const deleteStatus = useMutation({
     mutationFn: async (statusId: string) => {
       const { error } = await (supabase as any)
         .from('village_statuses')
-        .update({ is_hidden: true, updated_at: new Date().toISOString() })
+        .delete()
         .eq('id', statusId);
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['village-statuses', currentVillage?.id] });
-      setViewerStatus(null);
-      toast.success('Status hidden');
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
-  const deleteStatus = useMutation({
-    mutationFn: async (statusId: string) => {
-      const { error } = await (supabase as any).from('village_statuses').delete().eq('id', statusId);
       if (error) throw error;
     },
     onSuccess: () => {
@@ -383,6 +389,7 @@ export default function VillageStatusBar() {
     setViewerProgress(0);
     setViewerPaused(false);
     setImageZoom(1);
+    setImagePan({ x: 0, y: 0 });
     markViewed.mutate(status.id);
   };
 
@@ -391,6 +398,7 @@ export default function VillageStatusBar() {
       setViewerProgress(0);
       setViewerPaused(false);
       setImageZoom(1);
+      setImagePan({ x: 0, y: 0 });
       return;
     }
 
@@ -425,6 +433,88 @@ export default function VillageStatusBar() {
 
   const appendStatusEmoji = (emoji: string) => {
     setContent((current) => `${current}${current ? ' ' : ''}${emoji}`);
+  };
+
+  const resetImageZoom = () => {
+    setImageZoom(1);
+    setImagePan({ x: 0, y: 0 });
+    setViewerPaused(false);
+    imageGestureRef.current = { lastDistance: null, lastCenter: null, lastPointer: null };
+  };
+
+  const adjustImageZoom = (nextZoom: number) => {
+    const clamped = Math.min(5, Math.max(1, nextZoom));
+    setImageZoom(clamped);
+    setViewerPaused(clamped > 1);
+    if (clamped === 1) setImagePan({ x: 0, y: 0 });
+  };
+
+  const getTouchDistance = (touches: TouchList) => {
+    const [first, second] = [touches[0], touches[1]];
+    return Math.hypot(second.clientX - first.clientX, second.clientY - first.clientY);
+  };
+
+  const getTouchCenter = (touches: TouchList) => ({
+    x: (touches[0].clientX + touches[1].clientX) / 2,
+    y: (touches[0].clientY + touches[1].clientY) / 2,
+  });
+
+  const handleImageTouchStart = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (event.touches.length === 2) {
+      setViewerPaused(true);
+      imageGestureRef.current.lastDistance = getTouchDistance(event.touches);
+      imageGestureRef.current.lastCenter = getTouchCenter(event.touches);
+      imageGestureRef.current.lastPointer = null;
+      return;
+    }
+
+    if (event.touches.length === 1) {
+      setViewerPaused(true);
+      imageGestureRef.current.lastPointer = {
+        x: event.touches[0].clientX,
+        y: event.touches[0].clientY,
+      };
+    }
+  };
+
+  const handleImageTouchMove = (event: React.TouchEvent<HTMLDivElement>) => {
+    if (event.touches.length === 2) {
+      event.preventDefault();
+      const distance = getTouchDistance(event.touches);
+      const center = getTouchCenter(event.touches);
+      const previousDistance = imageGestureRef.current.lastDistance ?? distance;
+      const previousCenter = imageGestureRef.current.lastCenter ?? center;
+      const ratio = distance / previousDistance;
+      setViewerPaused(true);
+      setImageZoom((current) => {
+        const clamped = Math.min(5, Math.max(1, current * ratio));
+        if (clamped === 1) setImagePan({ x: 0, y: 0 });
+        return clamped;
+      });
+      setImagePan((current) => ({
+        x: current.x + center.x - previousCenter.x,
+        y: current.y + center.y - previousCenter.y,
+      }));
+      imageGestureRef.current.lastDistance = distance;
+      imageGestureRef.current.lastCenter = center;
+      return;
+    }
+
+    if (event.touches.length === 1 && imageZoom > 1 && imageGestureRef.current.lastPointer) {
+      event.preventDefault();
+      const pointer = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+      const previous = imageGestureRef.current.lastPointer;
+      setImagePan((current) => ({
+        x: current.x + pointer.x - previous.x,
+        y: current.y + pointer.y - previous.y,
+      }));
+      imageGestureRef.current.lastPointer = pointer;
+    }
+  };
+
+  const handleImageTouchEnd = () => {
+    imageGestureRef.current = { lastDistance: null, lastCenter: null, lastPointer: null };
+    if (imageZoom <= 1) setViewerPaused(false);
   };
 
   useEffect(() => {
@@ -502,6 +592,8 @@ export default function VillageStatusBar() {
                         <img src={status.media_url} alt="" className="h-full w-full object-cover" />
                       ) : status.media_url && status.media_type === 'video' ? (
                         <Camera size={20} />
+                      ) : status.media_url && status.media_type === 'audio' ? (
+                        <FileAudio size={20} />
                       ) : (
                         <span className="px-1 text-center text-[10px] font-bold leading-tight">{status.content?.slice(0, 18)}</span>
                       )}
@@ -516,14 +608,37 @@ export default function VillageStatusBar() {
       </section>
 
       {composerOpen && (
-        <div className="fixed inset-0 z-[220] overflow-y-auto bg-black/70 p-3 backdrop-blur-sm" onClick={() => setComposerOpen(false)}>
+        <div
+          className="fixed inset-0 z-[220] overflow-y-auto bg-black/70 p-2 backdrop-blur-sm sm:p-3"
+          style={{
+            paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+            paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+          }}
+          onClick={() => setComposerOpen(false)}
+        >
           <div
-            className="mx-auto my-4 flex max-h-[calc(100dvh-2rem)] max-w-md flex-col rounded-2xl bg-card shadow-2xl"
+            className="relative mx-auto my-1 flex max-h-[calc(100dvh-1rem)] max-w-md flex-col rounded-2xl bg-card shadow-2xl sm:my-4 sm:max-h-[calc(100dvh-2rem)]"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="sticky top-0 z-10 mb-3 flex items-center justify-between rounded-t-2xl bg-card px-4 pt-4">
-              <h3 className="text-base font-bold text-foreground">New village status</h3>
-              <button onClick={() => setComposerOpen(false)} className="rounded-full p-2 text-muted-foreground hover:bg-muted"><X size={18} /></button>
+            <button
+              onClick={() => setComposerOpen(false)}
+              className="absolute right-3 top-3 z-30 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black/80 text-white shadow-2xl ring-2 ring-white/50 active:bg-black"
+              title="Close status composer"
+              aria-label="Close status composer"
+            >
+              <X size={20} />
+            </button>
+
+            <div className="sticky top-0 z-10 mb-3 flex items-center justify-between gap-3 rounded-t-2xl bg-card px-3 pr-16 pt-3 sm:px-4 sm:pr-16 sm:pt-4">
+              <h3 className="min-w-0 flex-1 truncate text-base font-bold text-foreground">New village status</h3>
+              <button
+                onClick={() => setStatusSettingsOpen(true)}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground hover:bg-muted/80"
+                title="Status settings"
+                aria-label="Status settings"
+              >
+                <SlidersHorizontal size={18} />
+              </button>
             </div>
 
             <div className="space-y-3 overflow-y-auto px-4 pb-4">
@@ -531,6 +646,11 @@ export default function VillageStatusBar() {
                 {mediaPreview ? (
                   mediaFile && isVideoFile(mediaFile) ? (
                     <video src={mediaPreview} className="max-h-64 w-full rounded-xl object-contain" controls />
+                  ) : mediaFile && isAudioFile(mediaFile) ? (
+                    <div className="flex min-h-40 flex-col items-center justify-center gap-3 rounded-xl bg-black/25 p-4">
+                      <FileAudio size={36} />
+                      <audio src={mediaPreview} className="w-full" controls />
+                    </div>
                   ) : (
                     <img src={mediaPreview} alt="" className="max-h-64 w-full rounded-xl object-contain" />
                   )
@@ -577,7 +697,7 @@ export default function VillageStatusBar() {
                 <input
                   ref={fileRef}
                   type="file"
-                  accept="image/*,video/*"
+                  accept="image/*,video/*,audio/*"
                   hidden
                   onChange={(event) => {
                     const file = event.target.files?.[0] ?? null;
@@ -603,45 +723,19 @@ export default function VillageStatusBar() {
                 hours
               </label>
 
-              <div className="rounded-2xl border border-border bg-background/80 p-3">
-                <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-foreground">
-                  <Users size={14} />
-                  Hide from selected people
-                </div>
-                <input
-                  value={memberSearch}
-                  onChange={(e) => setMemberSearch(e.target.value)}
-                  placeholder="Search members"
-                  className="mb-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none"
-                />
-                <div className="max-h-36 space-y-1 overflow-y-auto">
-                  {filteredVillageUsers.map((member) => {
-                    const checked = excludedUserIds.includes(member.user_id);
-                    return (
-                      <label key={member.user_id} className="flex items-center justify-between rounded-lg px-2 py-1.5 text-sm text-foreground hover:bg-muted">
-                        <span className="truncate">{member.full_name ?? 'Village member'}</span>
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={() =>
-                            setExcludedUserIds((prev) =>
-                              prev.includes(member.user_id)
-                                ? prev.filter((id) => id !== member.user_id)
-                                : [...prev, member.user_id],
-                            )
-                          }
-                        />
-                      </label>
-                    );
-                  })}
-                  {filteredVillageUsers.length === 0 && (
-                    <p className="px-2 py-1 text-xs text-muted-foreground">Everyone in the village can view this status.</p>
-                  )}
-                </div>
-                {excludedUserIds.length > 0 && (
-                  <p className="mt-2 text-xs text-muted-foreground">{excludedUserIds.length} member(s) will not see this status.</p>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => setStatusSettingsOpen(true)}
+                className="flex w-full items-center justify-between rounded-2xl border border-border bg-background/80 px-3 py-3 text-left text-sm font-semibold text-foreground"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <SlidersHorizontal size={16} className="shrink-0 text-muted-foreground" />
+                  <span>Status settings</span>
+                </span>
+                <span className="shrink-0 text-xs font-medium text-muted-foreground">
+                  {excludedUserIds.length ? `${excludedUserIds.length} hidden` : 'Everyone'}
+                </span>
+              </button>
 
               {createStatus.isPending && uploadProgress > 0 && (
                 <div className="h-2 overflow-hidden rounded-full bg-muted">
@@ -664,8 +758,108 @@ export default function VillageStatusBar() {
         </div>
       )}
 
+      {statusSettingsOpen && (
+        <div
+          className="fixed inset-0 z-[260] overflow-y-auto bg-black/70 p-2 backdrop-blur-sm sm:p-3"
+          style={{
+            paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
+            paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
+          }}
+          onClick={() => setStatusSettingsOpen(false)}
+        >
+          <div
+            className="relative mx-auto my-1 flex max-h-[calc(100dvh-1rem)] max-w-md flex-col rounded-2xl bg-card shadow-2xl sm:my-4 sm:max-h-[calc(100dvh-2rem)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-3 rounded-t-2xl border-b border-border bg-card px-4 py-3">
+              <div className="min-w-0">
+                <h3 className="truncate text-base font-bold text-foreground">Status settings</h3>
+                <p className="text-xs text-muted-foreground">Choose who should not see this status</p>
+              </div>
+              <button
+                onClick={() => setStatusSettingsOpen(false)}
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-foreground hover:bg-muted/80"
+                title="Close status settings"
+                aria-label="Close status settings"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="space-y-3 overflow-y-auto px-4 py-4">
+              <div className="rounded-2xl border border-border bg-background/80 p-3">
+                <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <Users size={14} />
+                  Hide from selected people
+                </div>
+                <input
+                  value={memberSearch}
+                  onChange={(e) => setMemberSearch(e.target.value)}
+                  placeholder="Search members"
+                  className="mb-2 w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground outline-none"
+                />
+                <div className="max-h-[52dvh] space-y-1 overflow-y-auto">
+                  {filteredVillageUsers.map((member) => {
+                    const checked = excludedUserIds.includes(member.user_id);
+                    return (
+                      <label key={member.user_id} className="flex items-center justify-between rounded-lg px-2 py-2 text-sm text-foreground hover:bg-muted">
+                        <span className="truncate">{member.full_name ?? 'Village member'}</span>
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setExcludedUserIds((prev) =>
+                              prev.includes(member.user_id)
+                                ? prev.filter((id) => id !== member.user_id)
+                                : [...prev, member.user_id],
+                            )
+                          }
+                        />
+                      </label>
+                    );
+                  })}
+                  {filteredVillageUsers.length === 0 && (
+                    <p className="px-2 py-2 text-xs text-muted-foreground">Everyone in the village can view this status.</p>
+                  )}
+                </div>
+                {excludedUserIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setExcludedUserIds([])}
+                    className="mt-3 text-xs font-semibold text-primary"
+                  >
+                    Clear hidden people
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="border-t border-border bg-card px-4 py-3">
+              <button
+                onClick={() => setStatusSettingsOpen(false)}
+                className="flex w-full items-center justify-center rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {viewerStatus && typeof document !== 'undefined' && createPortal(
         <div className="fixed inset-0 z-[9998] flex h-[100dvh] flex-col overflow-hidden bg-black text-white" onClick={closeViewer}>
+          <button
+            onClick={(event) => {
+              event.stopPropagation();
+              closeViewer();
+            }}
+            className="fixed left-3 top-3 z-[10000] flex h-12 w-12 items-center justify-center rounded-full bg-black/85 text-white shadow-2xl ring-2 ring-white/25 active:bg-black"
+            style={{ top: 'max(0.75rem, env(safe-area-inset-top))' }}
+            title="Close status"
+            aria-label="Close status"
+          >
+            <X size={24} />
+          </button>
           <div className="mx-auto flex h-full w-full max-w-md flex-col" onClick={(e) => e.stopPropagation()}>
             <div
               className="z-20 flex shrink-0 flex-col gap-2 bg-black/95 px-3 pb-3 pt-3 shadow-lg shadow-black/20 backdrop-blur-sm"
@@ -674,15 +868,7 @@ export default function VillageStatusBar() {
               <div className="h-1 overflow-hidden rounded-full bg-white/20">
                 <div className="h-full rounded-full bg-white transition-[width]" style={{ width: `${viewerProgress}%` }} />
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={closeViewer}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20"
-                  title="Close status"
-                  aria-label="Close status"
-                >
-                  <X size={20} />
-                </button>
+              <div className="flex items-center gap-2 pl-14">
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-bold leading-tight">{statusAuthorName(viewerStatus, user.id)}</p>
                   <p className="flex items-center gap-1 truncate text-xs text-white/65">
@@ -690,56 +876,8 @@ export default function VillageStatusBar() {
                     {formatDistanceToNow(new Date(viewerStatus.created_at), { addSuffix: true })}
                   </p>
                 </div>
-                {viewerStatus.media_type === 'image' && (
-                  <div className="flex shrink-0 items-center gap-1">
-                    <button
-                      onClick={() => setViewerPaused((value) => !value)}
-                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20"
-                      title={viewerPaused ? 'Resume status' : 'Pause status'}
-                      aria-label={viewerPaused ? 'Resume status' : 'Pause status'}
-                    >
-                      {viewerPaused ? <Play size={18} /> : <Pause size={18} />}
-                    </button>
-                    <button
-                      onClick={() => setImageZoom((value) => Math.max(1, value - 0.5))}
-                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20"
-                      title="Zoom out"
-                      aria-label="Zoom out"
-                    >
-                      <ZoomOut size={18} />
-                    </button>
-                    <button
-                      onClick={() => setImageZoom((value) => Math.min(4, value + 0.5))}
-                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20"
-                      title="Zoom in"
-                      aria-label="Zoom in"
-                    >
-                      <ZoomIn size={18} />
-                    </button>
-                    {imageZoom > 1 && (
-                      <button
-                        onClick={() => setImageZoom(1)}
-                        className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20"
-                        title="Reset zoom"
-                        aria-label="Reset zoom"
-                      >
-                        <RotateCcw size={18} />
-                      </button>
-                    )}
-                  </div>
-                )}
-                {viewerStatus.is_hidden && <EyeOff size={17} className="shrink-0 text-amber-300" />}
                 {canDeleteStatus(viewerStatus) && (
                   <div className="flex shrink-0 items-center gap-1.5">
-                    <button
-                      onClick={() => hideStatus.mutate(viewerStatus.id)}
-                      className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 text-white active:bg-white/20"
-                      title="Hide status"
-                      aria-label="Hide status"
-                      disabled={hideStatus.isPending}
-                    >
-                      <EyeOff size={18} />
-                    </button>
                     <button
                       onClick={() => deleteStatus.mutate(viewerStatus.id)}
                       className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500 text-white active:bg-red-600 disabled:opacity-60"
@@ -755,7 +893,10 @@ export default function VillageStatusBar() {
             </div>
 
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-black">
-              <div className="flex min-h-[56dvh] items-center justify-center p-4" style={{ background: viewerStatus.background }}>
+              <div
+                className="flex min-h-[56dvh] items-center justify-center p-4"
+                style={{ background: viewerStatus.background }}
+              >
                 {viewerStatus.media_url ? (
                   viewerStatus.media_type === 'video' ? (
                     <video
@@ -769,13 +910,39 @@ export default function VillageStatusBar() {
                       onLoadedMetadata={updateVideoProgress}
                       onEnded={closeViewer}
                     />
+                  ) : viewerStatus.media_type === 'audio' ? (
+                    <div className="flex w-full max-w-sm flex-col items-center gap-4 rounded-2xl bg-black/25 p-5">
+                      <FileAudio size={44} />
+                      <audio
+                        src={viewerStatus.media_url}
+                        className="w-full"
+                        controls
+                        autoPlay
+                        onTimeUpdate={(event) => {
+                          const audio = event.currentTarget;
+                          if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+                          setViewerProgress(Math.min(100, (audio.currentTime / audio.duration) * 100));
+                        }}
+                        onEnded={closeViewer}
+                      />
+                    </div>
                   ) : (
-                    <div className="flex max-h-[72dvh] max-w-full overflow-auto rounded-2xl">
+                    <div
+                      className="flex h-[72dvh] w-full max-w-md touch-none items-center justify-center overflow-hidden"
+                      onTouchStart={handleImageTouchStart}
+                      onTouchMove={handleImageTouchMove}
+                      onTouchEnd={handleImageTouchEnd}
+                      onDoubleClick={() => (imageZoom > 1 ? resetImageZoom() : adjustImageZoom(2))}
+                    >
                       <img
                         src={viewerStatus.media_url}
                         alt=""
-                        className="max-h-[72dvh] max-w-full object-contain transition-transform"
-                        style={{ transform: `scale(${imageZoom})`, transformOrigin: 'center' }}
+                        className="h-full w-full select-none object-contain"
+                        draggable={false}
+                        style={{
+                          transform: `translate(${imagePan.x}px, ${imagePan.y}px) scale(${imageZoom})`,
+                          transformOrigin: 'center',
+                        }}
                       />
                     </div>
                   )

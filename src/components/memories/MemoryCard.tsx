@@ -12,6 +12,7 @@ import {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { downloadFile } from "@/lib/download";
 
 interface Memory {
   id: string;
@@ -194,16 +195,16 @@ export default function MemoryCard({
         </button>
 
         {memory.image_urls?.length > 0 && (
-          <a
-            href={memory.image_urls[0]}
-            download
+          <button
+            type="button"
+            onClick={() => downloadFile(memory.image_urls[0], `memory-${memory.id}.jpg`)}
             className="flex items-center gap-1 text-muted-foreground hover:text-primary"
           >
 
             <Download size={16} />
             <span>Download</span>
 
-          </a>
+          </button>
         )}
 
         {(isAdmin || isSuperAdmin) && !memory.is_featured && (

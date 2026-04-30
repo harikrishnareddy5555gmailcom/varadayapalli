@@ -159,6 +159,47 @@ const LIVE_TABLES: LiveTableConfig[] = [
     villageScoped: true,
     queryPrefixes: ['camps', 'dons', 'exps'],
   },
+  {
+    table: 'games',
+    villageScoped: true,
+    queryPrefixes: ['games'],
+  },
+  {
+    table: 'game_teams',
+    queryPrefixes: ['games', 'game-teams', 'game-teams-all'],
+  },
+  {
+    table: 'game_team_members',
+    queryPrefixes: ['games', 'game-team-members'],
+  },
+  {
+    table: 'scores',
+    queryPrefixes: ['games', 'game-scores', 'game-scores-all'],
+  },
+  {
+    table: 'game_commentary',
+    queryPrefixes: ['game-commentary'],
+  },
+  {
+    table: 'game_permissions',
+    queryPrefixes: ['game-permissions'],
+  },
+  {
+    table: 'game_timers',
+    queryPrefixes: ['games', 'game-timer', 'game-timers-all'],
+  },
+  {
+    table: 'game_cricket_states',
+    queryPrefixes: ['game-cricket-state'],
+  },
+  {
+    table: 'game_cricket_player_stats',
+    queryPrefixes: ['game-cricket-player-stats'],
+  },
+  {
+    table: 'game_memories',
+    queryPrefixes: ['game-memories'],
+  },
 ];
 
 const ACTIVE_REFRESH_QUERY_KEYS = [
@@ -197,6 +238,19 @@ const ACTIVE_REFRESH_QUERY_KEYS = [
   ['stats-events'],
   ['stats-donations'],
   ['stats-activity'],
+  ['games'],
+  ['game-teams'],
+  ['game-teams-all'],
+  ['game-team-members'],
+  ['game-scores'],
+  ['game-scores-all'],
+  ['game-commentary'],
+  ['game-permissions'],
+  ['game-timer'],
+  ['game-timers-all'],
+  ['game-cricket-state'],
+  ['game-cricket-player-stats'],
+  ['game-memories'],
 ] as const;
 
 export const useVillageLiveUpdates = () => {

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -6,7 +6,7 @@ import 'leaflet/dist/leaflet.css';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
-import { Settings, Globe, Save, Loader2, MapPin, Users, Navigation, CheckCircle, Trash2, Mail, MessageSquare, ShieldCheck, KeyRound, Eye, EyeOff, X } from 'lucide-react';
+import { Settings, Globe, Save, Loader2, MapPin, Users, Navigation, CheckCircle, Trash2, Mail, MessageSquare, ShieldCheck, KeyRound, Eye, EyeOff, X, Upload, Download, Package } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,6 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
 import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
+import { broadcastVillageNotification } from '@/lib/notifications';
 
 // Fix Leaflet icons in Vite
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -55,6 +56,7 @@ const SettingsPage: React.FC = () => {
   const { role, profile } = useAuth();
   const { currentVillage, refreshVillage } = useVillage();
   const queryClient = useQueryClient();
+  const appFileRef = useRef<HTMLInputElement>(null);
   const isSuperAdmin = role === 'super_admin';
   const isAdmin = role === 'admin' || isSuperAdmin;
 
@@ -91,6 +93,9 @@ const SettingsPage: React.FC = () => {
   const [resetOtpEnabled, setResetOtpEnabled] = useState<boolean>(
     (currentVillage as any)?.reset_via_otp_enabled ?? true
   );
+  const [appVersion, setAppVersion] = useState((currentVillage as any)?.app_version ?? '');
+  const [appReleaseNotes, setAppReleaseNotes] = useState((currentVillage as any)?.app_release_notes ?? '');
+  const [appFile, setAppFile] = useState<File | null>(null);
 
   useEffect(() => {
     if (currentVillage) {
@@ -108,6 +113,9 @@ const SettingsPage: React.FC = () => {
       setMapKey(k => k + 1);
       setResetEmailEnabled((currentVillage as any).reset_via_email_enabled ?? true);
       setResetOtpEnabled((currentVillage as any).reset_via_otp_enabled ?? true);
+      setAppVersion((currentVillage as any).app_version ?? '');
+      setAppReleaseNotes((currentVillage as any).app_release_notes ?? '');
+      setAppFile(null);
     }
   }, [currentVillage?.id]);
 
@@ -216,6 +224,64 @@ const SettingsPage: React.FC = () => {
       toast.success('Password reset settings saved!');
     },
     onError: (e: any) => toast.error(e?.message || 'Failed to save reset settings'),
+  });
+
+  const publishAppUpdate = useMutation({
+    mutationFn: async () => {
+      if (!currentVillage?.id) throw new Error('Missing village');
+      if (!appFile) throw new Error('Choose an APK file first');
+
+      const extension = appFile.name.split('.').pop()?.toLowerCase() || 'apk';
+      if (extension !== 'apk') throw new Error('Please upload an Android APK file');
+
+      const safeVersion = (appVersion.trim() || new Date().toISOString().slice(0, 10)).replace(/[^a-zA-Z0-9._-]/g, '-');
+      const path = `${currentVillage.id}/${Date.now()}-${safeVersion}.apk`;
+
+      const { error: uploadError } = await (supabase as any).storage
+        .from('app-releases')
+        .upload(path, appFile, {
+          contentType: appFile.type || 'application/vnd.android.package-archive',
+          upsert: false,
+        });
+      if (uploadError) throw uploadError;
+
+      const { data: publicUrlData } = (supabase as any).storage
+        .from('app-releases')
+        .getPublicUrl(path);
+      const downloadUrl = publicUrlData?.publicUrl;
+      if (!downloadUrl) throw new Error('Could not create download link');
+
+      const { error: updateError } = await (supabase as any)
+        .from('villages')
+        .update({
+          app_download_url: downloadUrl,
+          app_version: appVersion.trim() || null,
+          app_release_notes: appReleaseNotes.trim() || null,
+          app_released_at: new Date().toISOString(),
+        })
+        .eq('id', currentVillage.id);
+      if (updateError) throw updateError;
+
+      await broadcastVillageNotification({
+        villageId: currentVillage.id,
+        title: appVersion.trim() ? `App update ${appVersion.trim()} available` : 'New app update available',
+        message: appReleaseNotes.trim() || 'Tap Download to install the latest Village Connect app.',
+        type: 'announcement',
+        actionUrl: downloadUrl,
+        excludeUserId: null,
+      });
+
+      return downloadUrl as string;
+    },
+    onSuccess: async () => {
+      setAppFile(null);
+      if (appFileRef.current) appFileRef.current.value = '';
+      await refreshVillage?.();
+      queryClient.invalidateQueries({ queryKey: ['villages'] });
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      toast.success('App update published and notification sent');
+    },
+    onError: (e: any) => toast.error(e?.message || 'Failed to publish app update'),
   });
 
   if (!currentVillage) {
@@ -385,6 +451,82 @@ const SettingsPage: React.FC = () => {
 
       {/* Village Location Map — editable by admin + super_admin */}
       <div className="vcp-card p-5">
+        {isAdmin && (
+          <div className="mb-5 border-b border-border pb-5">
+            <div className="flex items-center gap-2 mb-1">
+              <Package size={16} className="text-primary" />
+              <h2 className="font-semibold text-foreground">App Update Download</h2>
+            </div>
+            <p className="text-xs text-muted-foreground mb-4">
+              Upload a new APK and notify village members. The notification button downloads the app directly.
+            </p>
+
+            <div className="space-y-3">
+              {(currentVillage as any).app_download_url && (
+                <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-foreground">
+                      Latest app{(currentVillage as any).app_version ? `: ${(currentVillage as any).app_version}` : ''}
+                    </p>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {(currentVillage as any).app_release_notes || 'Ready to download'}
+                    </p>
+                  </div>
+                  <Button asChild variant="outline" size="sm" className="shrink-0">
+                    <a href={(currentVillage as any).app_download_url} download>
+                      <Download size={14} className="mr-2" /> Download
+                    </a>
+                  </Button>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <Label className="text-sm">Version</Label>
+                  <Input
+                    value={appVersion}
+                    onChange={(e) => setAppVersion(e.target.value)}
+                    placeholder="e.g. 1.0.3"
+                    className="mt-1"
+                  />
+                </div>
+                <div>
+                  <Label className="text-sm">APK File</Label>
+                  <Input
+                    ref={appFileRef}
+                    type="file"
+                    accept=".apk,application/vnd.android.package-archive"
+                    onChange={(e) => setAppFile(e.target.files?.[0] ?? null)}
+                    className="mt-1"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <Label className="text-sm">Update Message</Label>
+                <Textarea
+                  value={appReleaseNotes}
+                  onChange={(e) => setAppReleaseNotes(e.target.value)}
+                  rows={3}
+                  className="mt-1 resize-none"
+                  placeholder="Short message shown in the notification..."
+                />
+              </div>
+
+              <Button
+                className="btn-primary-gradient"
+                onClick={() => publishAppUpdate.mutate()}
+                disabled={publishAppUpdate.isPending || !appFile}
+              >
+                {publishAppUpdate.isPending
+                  ? <><Loader2 size={14} className="mr-2 animate-spin" />Publishing...</>
+                  : <><Upload size={14} className="mr-2" />Publish and Notify</>
+                }
+              </Button>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-center justify-between mb-1">
           <div className="flex items-center gap-2">
             <MapPin size={16} className="text-primary" />

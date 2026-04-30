@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Bell, Check, CheckCheck, Loader2, Megaphone, MessageSquareWarning, Vote } from 'lucide-react';
+import { Bell, Check, CheckCheck, Download, Loader2, Megaphone, MessageSquareWarning, Vote } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { useNavigate } from 'react-router-dom';
@@ -26,6 +26,10 @@ interface NotificationItem {
 
 const notificationPresentation = (notification: NotificationItem) => {
   const actionUrl = notification.action_url ?? '';
+
+  if (actionUrl.startsWith('http') || actionUrl.endsWith('.apk')) {
+    return { icon: <Download size={16} className="text-sky-600" />, badge: 'bg-sky-500/10 text-sky-700' };
+  }
 
   if (actionUrl.includes('/polls')) {
     return { icon: <Vote size={16} className="text-primary" />, badge: 'bg-primary/10 text-primary' };
@@ -99,6 +103,11 @@ const NotificationsBell: React.FC = () => {
     }
 
     if (notification.action_url) {
+      if (/^https?:\/\//i.test(notification.action_url)) {
+        window.location.assign(notification.action_url);
+        return;
+      }
+
       navigate(notification.action_url);
     }
   };
@@ -129,7 +138,7 @@ const NotificationsBell: React.FC = () => {
             description: incoming.message,
             action: incoming.action_url
               ? {
-                  label: 'Open',
+                  label: /^https?:\/\//i.test(incoming.action_url) ? 'Download' : 'Open',
                   onClick: () => openNotification(incoming),
                 }
               : undefined,

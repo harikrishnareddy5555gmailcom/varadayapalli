@@ -1,6 +1,4 @@
 import React from "react";
-import { Capacitor } from "@capacitor/core";
-
 type OverlayWindow = Window & {
   __vcOverlayOpen?: boolean;
   __vcOverlayStack?: string[];
@@ -31,11 +29,6 @@ export function useOverlayBackNavigation(
 
   React.useEffect(() => {
     if (!isOpen || typeof window === "undefined") return;
-
-    const isStandalone = window.matchMedia?.("(display-mode: standalone)")?.matches ?? false;
-    const shouldGuardBackNavigation = Capacitor.isNativePlatform() || isStandalone;
-
-    if (!shouldGuardBackNavigation) return;
 
     const overlayWindow = getOverlayWindow();
     const token = `${overlayKey}:${Date.now()}:${Math.random().toString(36).slice(2)}`;

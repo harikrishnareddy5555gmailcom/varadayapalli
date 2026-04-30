@@ -556,12 +556,35 @@ function writeAuthSnapshot(snapshot: AuthSnapshot | null) {
   window.localStorage.setItem(AUTH_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshot));
 }
 
+function normalizeMobileNumber(value: string) {
+  return value.replace(/\D/g, '').slice(0, 10);
+}
+
+function normalizeEmail(value: string) {
+  return value.trim().toLowerCase();
+}
+
+function friendlySignUpError(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error ?? '');
+  const lowerMessage = message.toLowerCase();
+
+  if (lowerMessage.includes('profiles_email_lower_unique_idx')) {
+    return new Error('Email is already registered');
+  }
+
+  if (lowerMessage.includes('profiles_mobile_number_unique_idx')) {
+    return new Error('Mobile number is already registered');
+  }
+
+  return error instanceof Error ? error : new Error(message || 'Registration failed');
+}
+
 // ================= TYPES =================
 interface SignUpData {
   fullName: string;
   mobileNumber: string;
   password: string;
-  email?: string;
+  email: string;
   gender?: string;
   villageId: string; // ✅ ADDED
 }
@@ -783,15 +806,55 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     villageId,
   }: SignUpData) => {
     try {
-      const authEmail = `${mobileNumber}@villageconnect.app`;
+      const normalizedMobile = normalizeMobileNumber(mobileNumber);
+      const normalizedEmail = normalizeEmail(email);
+
+      if (normalizedMobile.length !== 10) {
+        return { error: new Error('Enter valid 10 digit mobile number') };
+      }
+
+      if (!normalizedEmail) {
+        return { error: new Error('Email is required for password reset') };
+      }
+
+      const { data: duplicateData, error: duplicateError } = await (supabase as any).rpc(
+        'signup_identifier_exists',
+        {
+          _email: normalizedEmail,
+          _mobile_number: normalizedMobile,
+        }
+      );
+
+      if (duplicateError) return { error: duplicateError };
+
+      const duplicate = Array.isArray(duplicateData) ? duplicateData[0] : duplicateData;
+
+      if (duplicate?.email_exists) {
+        return { error: new Error('Email is already registered') };
+      }
+
+      if (duplicate?.mobile_exists) {
+        return { error: new Error('Mobile number is already registered') };
+      }
+
+      const authEmail = `${normalizedMobile}@villageconnect.app`;
 
       // 1️⃣ CREATE AUTH USER
       const { data, error } = await supabase.auth.signUp({
         email: authEmail,
         password,
+        options: {
+          data: {
+            full_name: fullName.trim(),
+            mobile_number: normalizedMobile,
+            real_email: normalizedEmail,
+            gender: gender ?? null,
+            village_id: villageId,
+          },
+        },
       });
 
-      if (error) return { error };
+      if (error) return { error: friendlySignUpError(error) };
 
       const user = data.user;
 
@@ -802,17 +865,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // 2️⃣ INSERT PROFILE (🔥 CRITICAL FIX)
       const { error: profileError } = await supabase
         .from('profiles')
-        .insert({
+        .upsert({
           user_id: user.id,
-          full_name: fullName,
-          mobile_number: mobileNumber,
-          email: email && email.trim() ? email.trim().toLowerCase() : null, // ✅ save real email
+          full_name: fullName.trim(),
+          mobile_number: normalizedMobile,
+          email: normalizedEmail,
           gender: gender ?? null,
           village_id: villageId,
           status: 'pending',
+        }, {
+          onConflict: 'user_id',
         });
 
-      if (profileError) return { error: profileError };
+      if (profileError) return { error: friendlySignUpError(profileError) };
 
       // 3️⃣ ASSIGN DEFAULT ROLE
       const { error: roleError } = await supabase

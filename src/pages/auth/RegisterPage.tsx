@@ -55,9 +55,11 @@ const RegisterPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const email = form.email.trim().toLowerCase();
 
     if (!form.fullName) return toast.error('Enter your name');
-    if (form.mobileNumber.length < 10) return toast.error('Enter valid mobile number');
+    if (form.mobileNumber.length !== 10) return toast.error('Enter valid 10 digit mobile number');
+    if (!email) return toast.error('Email is required for password reset');
     if (!form.gender) return toast.error('Select gender');
     if (!form.villageId) return toast.error('Select village');
 
@@ -69,7 +71,7 @@ const RegisterPage: React.FC = () => {
       return toast.error('Passwords do not match');
     }
 
-    if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return toast.error('Invalid email');
     }
 
@@ -78,7 +80,7 @@ const RegisterPage: React.FC = () => {
     const { error } = await signUp({
       fullName: form.fullName,
       mobileNumber: form.mobileNumber,
-      email: form.email || undefined,
+      email,
       password: form.password,
       gender: form.gender,
       villageId: form.villageId, // ✅ IMPORTANT
@@ -130,6 +132,9 @@ const RegisterPage: React.FC = () => {
               <div>
                 <Label>Mobile</Label>
                 <Input
+                  type="tel"
+                  autoComplete="tel"
+                  inputMode="numeric"
                   value={form.mobileNumber}
                   onChange={(e) =>
                     setForm(p => ({
@@ -187,8 +192,14 @@ const RegisterPage: React.FC = () => {
 
               {/* EMAIL */}
               <div>
-                <Label>Email (optional)</Label>
-                <Input value={form.email} onChange={set('email')} />
+                <Label>Email</Label>
+                <Input
+                  type="email"
+                  autoComplete="email"
+                  placeholder="your@email.com"
+                  value={form.email}
+                  onChange={set('email')}
+                />
               </div>
 
               {/* PASSWORD */}
