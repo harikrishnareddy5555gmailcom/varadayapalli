@@ -6,7 +6,13 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   plugins: {
     App: {},
-    Filesystem: {}
+    Filesystem: {},
+    PushNotifications: {
+      presentationOptions: ['badge', 'sound', 'alert']
+    },
+    LocalNotifications: {
+      iconColor: '#1f8f45'
+    }
   }
 };
 

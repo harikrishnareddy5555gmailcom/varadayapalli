@@ -15,6 +15,11 @@ import { useVillage } from "@/contexts/VillageContext";
 import { useVillageLiveUpdates } from "@/hooks/useVillageLiveUpdates";
 import { resolveSharedPostRoute } from "@/lib/shareLinks";
 import { useGlobalBackButton } from "@/hooks/useGlobalBackButton";
+import {
+  clearPushListeners,
+  registerPushNotifications,
+  updateRegisteredPushToken,
+} from "@/lib/pushNotifications";
 
 const LoginPage = React.lazy(() => import("@/pages/auth/LoginPage"));
 const RegisterPage = React.lazy(() => import("@/pages/auth/RegisterPage"));
@@ -271,6 +276,29 @@ function AppBehaviorManager() {
 
   useVillageLiveUpdates();
   useGlobalBackButton();
+
+  React.useEffect(() => {
+    if (!user?.id || profile?.status !== "active") {
+      void clearPushListeners();
+      return;
+    }
+
+    void registerPushNotifications({
+      userId: user.id,
+      villageId: currentVillage?.id,
+      navigate,
+      queryClient,
+    });
+
+    return () => {
+      void clearPushListeners();
+    };
+  }, [currentVillage?.id, navigate, profile?.status, user?.id]);
+
+  React.useEffect(() => {
+    if (!user?.id || profile?.status !== "active") return;
+    void updateRegisteredPushToken(user.id, currentVillage?.id);
+  }, [currentVillage?.id, profile?.status, user?.id]);
 
   const fallbackPath = React.useMemo(() => {
     if (!user) return "/login";

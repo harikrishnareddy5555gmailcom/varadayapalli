@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
-import { Bell, Check, CheckCheck, Download, Loader2, Megaphone, MessageSquareWarning, Vote } from 'lucide-react';
+import { Bell, Check, CheckCheck, Download, Loader2, Megaphone, MessageSquareWarning, Trash2, Vote, X } from 'lucide-react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow } from 'date-fns';
 import { useNavigate } from 'react-router-dom';
@@ -99,6 +99,31 @@ const NotificationsBell: React.FC = () => {
       if (error) throw error;
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] }),
+  });
+
+  const clearAllMutation = useMutation({
+    mutationFn: async () => {
+      const { error } = await (supabase as any)
+        .from('notifications')
+        .delete()
+        .eq('user_id', user!.id);
+      if (error) throw error;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] }),
+    onError: (error: Error) => toast.error(error.message || 'Could not clear notifications'),
+  });
+
+  const clearOneMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await (supabase as any)
+        .from('notifications')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', user!.id);
+      if (error) throw error;
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] }),
+    onError: (error: Error) => toast.error(error.message || 'Could not clear notification'),
   });
 
   const openNotification = (notification: NotificationItem) => {
@@ -204,6 +229,16 @@ const NotificationsBell: React.FC = () => {
               {markAllReadMutation.isPending ? 'Marking...' : 'Mark all read'}
             </button>
           )}
+          {notifications.length > 0 && (
+            <button
+              onClick={() => clearAllMutation.mutate()}
+              disabled={clearAllMutation.isPending}
+              className="flex items-center gap-1 text-xs text-destructive hover:text-destructive/80 transition-colors font-medium"
+            >
+              {clearAllMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+              Clear
+            </button>
+          )}
         </div>
 
         <div className="max-h-[70vh] overflow-y-auto">
@@ -222,11 +257,11 @@ const NotificationsBell: React.FC = () => {
               const presentation = notificationPresentation(notification);
 
               return (
-                <button
+                <div
                   key={notification.id}
                   onClick={() => openNotification(notification)}
                   className={cn(
-                    'w-full text-left flex items-start gap-3 px-4 py-3 border-b border-border last:border-0 transition-colors',
+                    'w-full text-left flex items-start gap-3 px-4 py-3 border-b border-border last:border-0 transition-colors cursor-pointer',
                     notification.is_read
                       ? 'bg-background hover:bg-muted/30'
                       : 'bg-primary/5 hover:bg-primary/10'
@@ -252,7 +287,19 @@ const NotificationsBell: React.FC = () => {
                   {!notification.is_read && (
                     <div className="w-2 h-2 rounded-full bg-primary flex-shrink-0 mt-2" />
                   )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      clearOneMutation.mutate(notification.id);
+                    }}
+                    disabled={clearOneMutation.isPending}
+                    className="mt-1 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-destructive/10 hover:text-destructive disabled:opacity-50"
+                    aria-label="Clear notification"
+                  >
+                    <X size={13} />
+                  </button>
+                </div>
               );
             })
           )}

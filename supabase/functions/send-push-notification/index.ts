@@ -1,0 +1,306 @@
+import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+type PushBody = {
+  villageId?: string | null;
+  userId?: string | null;
+  title?: string;
+  message?: string;
+  type?: string;
+  actionUrl?: string | null;
+  referenceId?: string | null;
+  excludeUserId?: string | null;
+};
+
+type ServiceAccount = {
+  client_email: string;
+  private_key: string;
+  project_id?: string;
+};
+
+const roleRank: Record<string, number> = {
+  super_admin: 1,
+  admin: 2,
+  moderator: 3,
+  user: 4,
+};
+
+serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  if (req.method !== "POST") {
+    return json({ error: "Method not allowed" }, 405);
+  }
+
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL");
+    const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+
+    if (!supabaseUrl || !anonKey || !serviceRoleKey) {
+      throw new Error("Missing Supabase environment variables");
+    }
+
+    const authHeader = req.headers.get("Authorization") ?? "";
+    const userClient = createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+    const adminClient = createClient(supabaseUrl, serviceRoleKey);
+
+    const { data: authData, error: authError } = await userClient.auth.getUser();
+    if (authError || !authData.user) {
+      return json({ error: "Unauthorized" }, 401);
+    }
+
+    const body = (await req.json()) as PushBody;
+    const title = (body.title ?? "").trim();
+    const message = (body.message ?? "").trim();
+    if (!title || !message) {
+      return json({ error: "Missing title or message" }, 400);
+    }
+
+    if (!body.villageId && !body.userId) {
+      return json({ error: "Missing villageId or userId" }, 400);
+    }
+
+    if (body.villageId) {
+      const allowed = await canSendForVillage(adminClient, authData.user.id, body.villageId);
+      if (!allowed) return json({ error: "Forbidden" }, 403);
+    } else if (body.userId !== authData.user.id) {
+      return json({ error: "Forbidden" }, 403);
+    }
+
+    let tokenQuery = adminClient
+      .from("user_push_tokens")
+      .select("token")
+      .eq("enabled", true);
+
+    if (body.userId) {
+      tokenQuery = tokenQuery.eq("user_id", body.userId);
+    } else {
+      tokenQuery = tokenQuery.eq("village_id", body.villageId);
+    }
+
+    if (body.excludeUserId) {
+      tokenQuery = tokenQuery.neq("user_id", body.excludeUserId);
+    }
+
+    const { data: tokenRows, error: tokenError } = await tokenQuery;
+    if (tokenError) throw tokenError;
+
+    const tokens = [...new Set((tokenRows ?? []).map((row: { token: string }) => row.token).filter(Boolean))];
+    if (tokens.length === 0) {
+      return json({ sent: 0, failed: 0 });
+    }
+
+    const accessToken = await getFcmAccessToken();
+    const serviceAccount = getServiceAccount();
+    const projectId = Deno.env.get("FCM_PROJECT_ID") || serviceAccount.project_id;
+    if (!projectId) throw new Error("Missing FCM_PROJECT_ID");
+
+    const results = await Promise.allSettled(
+      tokens.map((token) =>
+        sendFcmMessage({
+          accessToken,
+          projectId,
+          token,
+          title,
+          message,
+          data: {
+            type: body.type ?? "general",
+            action_url: body.actionUrl ?? "",
+            reference_id: body.referenceId ?? "",
+            village_id: body.villageId ?? "",
+          },
+        }),
+      ),
+    );
+
+    const failedTokens = results
+      .map((result, index) => ({ result, token: tokens[index] }))
+      .filter(({ result }) => result.status === "rejected")
+      .map(({ token }) => token);
+
+    if (failedTokens.length > 0) {
+      await adminClient.from("user_push_tokens").update({ enabled: false }).in("token", failedTokens);
+    }
+
+    return json({ sent: tokens.length - failedTokens.length, failed: failedTokens.length });
+  } catch (error) {
+    console.error(error);
+    return json({ error: error instanceof Error ? error.message : "Push notification failed" }, 500);
+  }
+});
+
+async function canSendForVillage(adminClient: ReturnType<typeof createClient>, userId: string, villageId: string) {
+  const [{ data: profile }, { data: roles }] = await Promise.all([
+    adminClient
+      .from("profiles")
+      .select("user_id")
+      .eq("user_id", userId)
+      .eq("village_id", villageId)
+      .eq("status", "active")
+      .maybeSingle(),
+    adminClient.from("user_roles").select("role").eq("user_id", userId),
+  ]);
+
+  const topRole = (roles ?? [])
+    .map((row: { role: string }) => row.role)
+    .sort((a: string, b: string) => (roleRank[a] ?? 99) - (roleRank[b] ?? 99))[0];
+
+  return Boolean(profile) || topRole === "super_admin" || topRole === "admin" || topRole === "moderator";
+}
+
+async function sendFcmMessage({
+  accessToken,
+  projectId,
+  token,
+  title,
+  message,
+  data,
+}: {
+  accessToken: string;
+  projectId: string;
+  token: string;
+  title: string;
+  message: string;
+  data: Record<string, string>;
+}) {
+  const response = await fetch(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      message: {
+        token,
+        notification: { title, body: message },
+        data,
+        android: {
+          priority: "HIGH",
+          notification: {
+            channel_id: "village_updates",
+            sound: "default",
+          },
+        },
+        apns: {
+          payload: {
+            aps: {
+              sound: "default",
+            },
+          },
+        },
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const text = await response.text();
+    throw new Error(`FCM send failed (${response.status}): ${text}`);
+  }
+}
+
+let cachedAccessToken: { token: string; expiresAt: number } | null = null;
+
+async function getFcmAccessToken() {
+  if (cachedAccessToken && Date.now() < cachedAccessToken.expiresAt - 60_000) {
+    return cachedAccessToken.token;
+  }
+
+  const serviceAccount = getServiceAccount();
+  const now = Math.floor(Date.now() / 1000);
+  const jwt = await signJwt(
+    { alg: "RS256", typ: "JWT" },
+    {
+      iss: serviceAccount.client_email,
+      scope: "https://www.googleapis.com/auth/firebase.messaging",
+      aud: "https://oauth2.googleapis.com/token",
+      iat: now,
+      exp: now + 3600,
+    },
+    serviceAccount.private_key,
+  );
+
+  const tokenResponse = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: jwt,
+    }),
+  });
+
+  const tokenJson = await tokenResponse.json();
+  if (!tokenResponse.ok) {
+    throw new Error(tokenJson?.error_description ?? "Could not get FCM access token");
+  }
+
+  cachedAccessToken = {
+    token: tokenJson.access_token,
+    expiresAt: Date.now() + Number(tokenJson.expires_in ?? 3600) * 1000,
+  };
+  return cachedAccessToken.token;
+}
+
+function getServiceAccount(): ServiceAccount {
+  const raw = Deno.env.get("FCM_SERVICE_ACCOUNT_JSON");
+  if (!raw) {
+    throw new Error("Missing FCM_SERVICE_ACCOUNT_JSON secret");
+  }
+
+  return JSON.parse(raw) as ServiceAccount;
+}
+
+async function signJwt(header: Record<string, unknown>, payload: Record<string, unknown>, privateKeyPem: string) {
+  const encodedHeader = base64UrlEncode(JSON.stringify(header));
+  const encodedPayload = base64UrlEncode(JSON.stringify(payload));
+  const input = `${encodedHeader}.${encodedPayload}`;
+  const key = await importPrivateKey(privateKeyPem);
+  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(input));
+  return `${input}.${base64UrlEncode(new Uint8Array(signature))}`;
+}
+
+async function importPrivateKey(privateKeyPem: string) {
+  const pem = privateKeyPem.replace(/\\n/g, "\n");
+  const base64 = pem
+    .replace("-----BEGIN PRIVATE KEY-----", "")
+    .replace("-----END PRIVATE KEY-----", "")
+    .replace(/\s/g, "");
+  const binary = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
+
+  return crypto.subtle.importKey(
+    "pkcs8",
+    binary.buffer,
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      hash: "SHA-256",
+    },
+    false,
+    ["sign"],
+  );
+}
+
+function base64UrlEncode(value: string | Uint8Array) {
+  const bytes = typeof value === "string" ? new TextEncoder().encode(value) : value;
+  let binary = "";
+  bytes.forEach((byte) => {
+    binary += String.fromCharCode(byte);
+  });
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
+  });
+}

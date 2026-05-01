@@ -28,7 +28,7 @@ import { MapContainer, TileLayer, Marker, useMapEvents } from 'react-leaflet';
 import { useSearchParams } from 'react-router-dom';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { broadcastVillageNotification, buildNotificationPath } from '@/lib/notifications';
+import { broadcastVillageNotification, buildNotificationPath, sendUserNotification } from '@/lib/notifications';
 
 
 // Fix Leaflet icons
@@ -154,14 +154,14 @@ const ComplaintsPage: React.FC = () => {
       if (error) throw error;
       // Send notification to reporter
       const statusLabel = status === 'in_progress' ? 'In Progress' : status === 'resolved' ? 'Resolved' : 'Reported';
-      await (supabase as any).from('notifications').insert({
-        user_id: reporterId,
-        village_id: currentVillage!.id,
+      await sendUserNotification({
+        userId: reporterId,
+        villageId: currentVillage!.id,
         type: 'complaint_update',
         title: 'Complaint Status Updated',
         message: `Your complaint "${complaintTitle}" is now marked as ${statusLabel}.`,
-        reference_id: id,
-        action_url: buildNotificationPath('/complaints', 'complaint', id),
+        referenceId: id,
+        actionUrl: buildNotificationPath('/complaints', 'complaint', id),
       });
     },
     onSuccess: () => {

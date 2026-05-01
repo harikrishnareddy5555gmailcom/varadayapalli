@@ -1,4 +1,5 @@
 import { supabase } from '@/services/supabaseService';
+import { sendPushNotification } from '@/lib/pushNotifications';
 
 type NotificationKind =
   | 'announcement'
@@ -39,6 +40,48 @@ export const broadcastVillageNotification = async ({
   });
 
   if (error) throw error;
+
+  await sendPushNotification({
+    villageId,
+    title,
+    message,
+    type,
+    actionUrl,
+    referenceId,
+    excludeUserId,
+  });
+};
+
+export const sendUserNotification = async ({
+  userId,
+  villageId,
+  title,
+  message,
+  type = 'general',
+  actionUrl = null,
+  referenceId = null,
+}: Omit<BroadcastVillageNotificationArgs, 'excludeUserId'> & { userId: string }) => {
+  const { error } = await (supabase as any).from('notifications').insert({
+    user_id: userId,
+    village_id: villageId,
+    title,
+    message,
+    type,
+    action_url: actionUrl,
+    reference_id: referenceId,
+  });
+
+  if (error) throw error;
+
+  await sendPushNotification({
+    userId,
+    villageId,
+    title,
+    message,
+    type,
+    actionUrl,
+    referenceId,
+  });
 };
 
 export const buildNotificationPath = (basePath: string, entityKey?: string, entityId?: string | null) => {
