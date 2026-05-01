@@ -1906,7 +1906,7 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
     setVideoCurrentTime(value);
   }, []);
   const toggleFullscreen = useCallback(() => {
-    const target = videoWrapRef.current ?? videoRef.current;
+    const target = videoRef.current;
     const video = videoRef.current as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null;
 
     if (document.fullscreenElement) {
@@ -2012,9 +2012,9 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
         </>
       )}
 
-      <div className="flex max-h-[85vh] w-full max-w-5xl items-center justify-center px-14 sm:px-16" onClick={(e) => e.stopPropagation()}>
+      <div className="flex h-[100dvh] w-full items-center justify-center px-3 pb-28 pt-16 sm:px-16" onClick={(e) => e.stopPropagation()}>
         {current?.type === "video" ? (
-          <div ref={videoWrapRef} className="relative max-h-[80vh] max-w-full">
+          <div ref={videoWrapRef} className="relative flex h-full w-full items-center justify-center">
             <video
               key={current.url}
               ref={videoRef}
@@ -2023,7 +2023,7 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
               preload="metadata"
               disablePictureInPicture
               controlsList="nodownload noplaybackrate noremoteplayback"
-              className="max-h-[80vh] max-w-full cursor-pointer rounded-2xl shadow-2xl"
+              className="h-full max-h-full w-full max-w-full cursor-pointer rounded-2xl object-contain shadow-2xl"
               onClick={toggleVideo}
               onLoadedMetadata={(e) => setVideoDuration(e.currentTarget.duration || 0)}
               onTimeUpdate={(e) => setVideoCurrentTime(e.currentTarget.currentTime)}
@@ -2047,7 +2047,7 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
             key={current?.url}
             src={current?.url}
             alt=""
-            className="max-h-[80vh] max-w-full select-none rounded-2xl object-contain shadow-2xl"
+            className="h-full max-h-full w-full max-w-full select-none rounded-2xl object-contain shadow-2xl"
             style={{ transform: `scale(${zoom})`, transition: "transform 120ms ease-out" }}
             draggable={false}
             onDoubleClick={() => setZoom((z) => (z > 1 ? 1 : 2))}

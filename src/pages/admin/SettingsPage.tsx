@@ -15,6 +15,7 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
 import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
 import { broadcastVillageNotification } from '@/lib/notifications';
+import { APP_RELEASE_FILENAME, downloadFile } from '@/lib/download';
 
 // Fix Leaflet icons in Vite
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -235,7 +236,7 @@ const SettingsPage: React.FC = () => {
       if (extension !== 'apk') throw new Error('Please upload an Android APK file');
 
       const safeVersion = (appVersion.trim() || new Date().toISOString().slice(0, 10)).replace(/[^a-zA-Z0-9._-]/g, '-');
-      const path = `${currentVillage.id}/${Date.now()}-${safeVersion}.apk`;
+      const path = `${currentVillage.id}/${Date.now()}-${safeVersion}/${APP_RELEASE_FILENAME}`;
 
       const { error: uploadError } = await (supabase as any).storage
         .from('app-releases')
@@ -472,10 +473,14 @@ const SettingsPage: React.FC = () => {
                       {(currentVillage as any).app_release_notes || 'Ready to download'}
                     </p>
                   </div>
-                  <Button asChild variant="outline" size="sm" className="shrink-0">
-                    <a href={(currentVillage as any).app_download_url} download>
-                      <Download size={14} className="mr-2" /> Download
-                    </a>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="shrink-0"
+                    onClick={() => downloadFile((currentVillage as any).app_download_url, APP_RELEASE_FILENAME)}
+                  >
+                    <Download size={14} className="mr-2" /> Download
                   </Button>
                 </div>
               )}

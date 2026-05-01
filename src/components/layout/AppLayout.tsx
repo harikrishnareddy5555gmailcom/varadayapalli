@@ -5,7 +5,7 @@ import {
   Briefcase, Calendar, AlertTriangle, Building2,
   LogOut, MapPin, BarChart3, Globe,
   Menu, X, DollarSign, BookUser, Sun, Moon, ShieldAlert,
-  BookHeart, Vote, CreditCard, Trophy, FolderArchive
+  BookHeart, Vote, CreditCard, Trophy, FolderArchive, Download
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils';
 import NotificationsBell from '@/components/NotificationsBell';
 import VillageStatusBar from '@/components/VillageStatusBar';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
+import { APP_RELEASE_FILENAME, downloadFile } from '@/lib/download';
 
 interface NavItem {
   to: string;
@@ -64,6 +65,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
   const { theme, toggleTheme } = useTheme();
   const location = useLocation();
   const isAdmin = role === 'admin' || role === 'super_admin' || role === 'moderator';
+  const appDownloadUrl = (currentVillage as any)?.app_download_url as string | undefined;
+  const appVersion = (currentVillage as any)?.app_version as string | undefined;
 
   const handleSignOut = async () => {
     await signOut();
@@ -155,6 +158,20 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
 
       {/* User Profile Footer */}
       <div className="px-2 py-2 border-t border-sidebar-border space-y-1">
+        {appDownloadUrl && (
+          <button
+            type="button"
+            onClick={() => {
+              void downloadFile(appDownloadUrl, APP_RELEASE_FILENAME);
+              if (onClose) onClose();
+            }}
+            className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar-primary text-sidebar-primary-foreground hover:opacity-90 transition-opacity text-xs font-semibold"
+          >
+            <Download size={13} />
+            <span className="truncate">Download App{appVersion ? ` ${appVersion}` : ''}</span>
+          </button>
+        )}
+
         {/* Dark Mode Toggle */}
         <button
           onClick={toggleTheme}

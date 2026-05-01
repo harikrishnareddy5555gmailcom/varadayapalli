@@ -3,6 +3,7 @@ import { Directory, Filesystem } from '@capacitor/filesystem';
 import { toast } from 'sonner';
 
 const DOWNLOADS_FOLDER = 'Village Connect';
+export const APP_RELEASE_FILENAME = 'Varadayapalli Village.apk';
 
 interface DownloadOptions {
   folder?: string;

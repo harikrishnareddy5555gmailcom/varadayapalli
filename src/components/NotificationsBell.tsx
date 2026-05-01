@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
+import { APP_RELEASE_FILENAME, downloadFile } from '@/lib/download';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -49,6 +50,9 @@ const notificationPresentation = (notification: NotificationItem) => {
 
   return { icon: <Bell size={16} className="text-muted-foreground" />, badge: 'bg-muted text-muted-foreground' };
 };
+
+const isAppReleaseDownload = (actionUrl: string) =>
+  /^https?:\/\//i.test(actionUrl) && (/\.apk(?:$|[?#])/i.test(actionUrl) || actionUrl.includes('/app-releases/'));
 
 const NotificationsBell: React.FC = () => {
   const { user } = useAuth();
@@ -103,6 +107,11 @@ const NotificationsBell: React.FC = () => {
     }
 
     if (notification.action_url) {
+      if (isAppReleaseDownload(notification.action_url)) {
+        void downloadFile(notification.action_url, APP_RELEASE_FILENAME);
+        return;
+      }
+
       if (/^https?:\/\//i.test(notification.action_url)) {
         window.location.assign(notification.action_url);
         return;
