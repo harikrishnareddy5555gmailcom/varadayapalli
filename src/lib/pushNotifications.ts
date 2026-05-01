@@ -34,13 +34,17 @@ export interface SendPushArgs {
 const nativeListenerHandles: Array<{ remove: () => Promise<void> }> = [];
 let activeToken: string | null = null;
 
+export function isNativePushEnabled() {
+  return Capacitor.isNativePlatform() && import.meta.env.VITE_ENABLE_PUSH_NOTIFICATIONS === 'true';
+}
+
 export async function registerPushNotifications({
   userId,
   villageId,
   navigate,
   queryClient,
 }: RegisterPushNotificationsArgs) {
-  if (!Capacitor.isNativePlatform()) return;
+  if (!isNativePushEnabled()) return;
 
   try {
     const permission = await requestNotificationPermissions({ quiet: true });
@@ -109,6 +113,7 @@ export async function registerPushNotifications({
 }
 
 export async function updateRegisteredPushToken(userId: string, villageId?: string | null) {
+  if (!isNativePushEnabled()) return;
   if (!activeToken) return;
   await savePushToken(activeToken, userId, villageId);
 }

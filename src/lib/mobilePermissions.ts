@@ -3,6 +3,7 @@ import { Filesystem } from '@capacitor/filesystem';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications } from '@capacitor/push-notifications';
 import { toast } from 'sonner';
+import { isNativePushEnabled } from '@/lib/pushNotifications';
 
 type PermissionState = 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale' | 'unknown';
 
@@ -44,6 +45,7 @@ export async function requestNotificationPermissions(
   options: PermissionRequestOptions = {},
 ): Promise<PermissionRequestResult> {
   if (!isNative()) return { granted: true, state: 'granted' };
+  if (!isNativePushEnabled()) return { granted: false, state: 'unknown' };
 
   try {
     const permissions = await PushNotifications.checkPermissions();

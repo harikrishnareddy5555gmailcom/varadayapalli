@@ -17,6 +17,7 @@ import { resolveSharedPostRoute } from "@/lib/shareLinks";
 import { useGlobalBackButton } from "@/hooks/useGlobalBackButton";
 import {
   clearPushListeners,
+  isNativePushEnabled,
   registerPushNotifications,
   updateRegisteredPushToken,
 } from "@/lib/pushNotifications";
@@ -279,12 +280,12 @@ function AppBehaviorManager() {
   useGlobalBackButton();
 
   React.useEffect(() => {
-    if (!Capacitor.isNativePlatform() || !user?.id || profile?.status !== "active") return;
+    if (!Capacitor.isNativePlatform() || !isNativePushEnabled() || !user?.id || profile?.status !== "active") return;
     void requestEssentialMobilePermissions();
   }, [profile?.status, user?.id]);
 
   React.useEffect(() => {
-    if (!user?.id || profile?.status !== "active") {
+    if (!isNativePushEnabled() || !user?.id || profile?.status !== "active") {
       void clearPushListeners();
       return;
     }
@@ -302,7 +303,7 @@ function AppBehaviorManager() {
   }, [currentVillage?.id, navigate, profile?.status, user?.id]);
 
   React.useEffect(() => {
-    if (!user?.id || profile?.status !== "active") return;
+    if (!isNativePushEnabled() || !user?.id || profile?.status !== "active") return;
     void updateRegisteredPushToken(user.id, currentVillage?.id);
   }, [currentVillage?.id, profile?.status, user?.id]);
 
