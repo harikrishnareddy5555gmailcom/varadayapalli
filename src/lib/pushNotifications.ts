@@ -4,6 +4,7 @@ import { PushNotifications, type Token } from '@capacitor/push-notifications';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { supabase } from '@/services/supabaseService';
 import { toast } from 'sonner';
+import { requestNotificationPermissions } from '@/lib/mobilePermissions';
 
 interface RegisterPushNotificationsArgs {
   userId: string;
@@ -41,83 +42,70 @@ export async function registerPushNotifications({
 }: RegisterPushNotificationsArgs) {
   if (!Capacitor.isNativePlatform()) return;
 
-  const permissions = await PushNotifications.checkPermissions();
-  const pushPermission = permissions.receive === 'prompt'
-    ? await PushNotifications.requestPermissions()
-    : permissions;
+  try {
+    const permission = await requestNotificationPermissions({ quiet: true });
+    if (!permission.granted) return;
 
-  if (pushPermission.receive !== 'granted') {
-    toast.error('Notification permission is required for mobile alerts.');
-    return;
-  }
+    await clearPushListeners();
 
-  if (Capacitor.getPlatform() === 'android') {
-    await (PushNotifications as any).createChannel?.({
-      id: 'village_updates',
-      name: 'Village Updates',
-      description: 'Village app updates and alerts',
-      importance: 5,
-      visibility: 1,
-      sound: 'default',
+    const registrationHandle = await PushNotifications.addListener('registration', async (token: Token) => {
+      activeToken = token.value;
+      await savePushToken(token.value, userId, villageId);
     });
-  }
 
-  const localPermission = await LocalNotifications.checkPermissions();
-  if (localPermission.display === 'prompt') {
-    await LocalNotifications.requestPermissions();
-  }
-
-  await clearPushListeners();
-
-  const registrationHandle = await PushNotifications.addListener('registration', async (token: Token) => {
-    activeToken = token.value;
-    await savePushToken(token.value, userId, villageId);
-  });
-
-  const registrationErrorHandle = await PushNotifications.addListener('registrationError', (error) => {
-    console.error('Push registration failed:', error);
-    toast.error('Could not enable mobile notifications.');
-  });
-
-  const receivedHandle = await PushNotifications.addListener('pushNotificationReceived', async (notification) => {
-    await queryClient.invalidateQueries({ queryKey: ['notifications', userId] });
-
-    const data = (notification.data ?? {}) as PushPayload;
-    const permission = await LocalNotifications.checkPermissions();
-    if (permission.display !== 'granted') return;
-
-    await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: Math.floor(Date.now() % 2147483647),
-          title: notification.title ?? data.title ?? 'Village update',
-          body: notification.body ?? data.body ?? '',
-          extra: data,
-          schedule: { at: new Date(Date.now() + 250) },
-        },
-      ],
+    const registrationErrorHandle = await PushNotifications.addListener('registrationError', (error) => {
+      console.error('Push registration failed:', error);
+      toast.error('Could not enable mobile notifications.');
     });
-  });
 
-  const actionHandle = await PushNotifications.addListener('pushNotificationActionPerformed', (event) => {
-    const data = (event.notification.data ?? {}) as PushPayload;
-    openPushTarget(data.action_url, navigate);
-  });
+    const receivedHandle = await PushNotifications.addListener('pushNotificationReceived', async (notification) => {
+      try {
+        await queryClient.invalidateQueries({ queryKey: ['notifications', userId] });
 
-  const localActionHandle = await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
-    const data = (event.notification.extra ?? {}) as PushPayload;
-    openPushTarget(data.action_url, navigate);
-  });
+        const data = (notification.data ?? {}) as PushPayload;
+        const permission = await LocalNotifications.checkPermissions();
+        if (permission.display !== 'granted') return;
 
-  nativeListenerHandles.push(
-    registrationHandle,
-    registrationErrorHandle,
-    receivedHandle,
-    actionHandle,
-    localActionHandle,
-  );
+        await LocalNotifications.schedule({
+          notifications: [
+            {
+              id: Math.floor(Date.now() % 2147483647),
+              title: notification.title ?? data.title ?? 'Village update',
+              body: notification.body ?? data.body ?? '',
+              extra: data,
+              channelId: 'village_updates',
+              schedule: { at: new Date(Date.now() + 250) },
+            },
+          ],
+        });
+      } catch (error) {
+        console.warn('Could not show incoming push notification:', error);
+      }
+    });
 
-  await PushNotifications.register();
+    const actionHandle = await PushNotifications.addListener('pushNotificationActionPerformed', (event) => {
+      const data = (event.notification.data ?? {}) as PushPayload;
+      openPushTarget(data.action_url, navigate);
+    });
+
+    const localActionHandle = await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
+      const data = (event.notification.extra ?? {}) as PushPayload;
+      openPushTarget(data.action_url, navigate);
+    });
+
+    nativeListenerHandles.push(
+      registrationHandle,
+      registrationErrorHandle,
+      receivedHandle,
+      actionHandle,
+      localActionHandle,
+    );
+
+    await PushNotifications.register();
+  } catch (error) {
+    console.warn('Mobile notifications are unavailable:', error);
+    await clearPushListeners();
+  }
 }
 
 export async function updateRegisteredPushToken(userId: string, villageId?: string | null) {
@@ -128,7 +116,11 @@ export async function updateRegisteredPushToken(userId: string, villageId?: stri
 export async function clearPushListeners() {
   while (nativeListenerHandles.length > 0) {
     const handle = nativeListenerHandles.pop();
-    await handle?.remove();
+    try {
+      await handle?.remove();
+    } catch (error) {
+      console.warn('Could not remove push notification listener:', error);
+    }
   }
 }
 

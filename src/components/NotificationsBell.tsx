@@ -236,7 +236,7 @@ const NotificationsBell: React.FC = () => {
               className="flex items-center gap-1 text-xs text-destructive hover:text-destructive/80 transition-colors font-medium"
             >
               {clearAllMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
-              Clear
+              Clear all
             </button>
           )}
         </div>

@@ -115,9 +115,12 @@ serve(async (req) => {
           title,
           message,
           data: {
+            title,
+            body: message,
             type: body.type ?? "general",
             action_url: body.actionUrl ?? "",
             reference_id: body.referenceId ?? "",
+            notification_id: body.referenceId ?? "",
             village_id: body.villageId ?? "",
           },
         }),

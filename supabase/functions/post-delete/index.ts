@@ -37,10 +37,31 @@ function extractCloudNameFromUrl(url: string): string | null {
   return match ? match[1] : null;
 }
 
-function extractPublicId(url: string): string | null {
+function extractCloudinaryAsset(rawUrl: string): { publicId: string; resourceType: "image" | "video" | "raw" } | null {
   try {
-    const match = url.match(/\/(?:image|video|raw)\/upload\/(?:v\d+\/)?(.+?)(?:\.[^.]+)?$/);
-    return match ? match[1] : null;
+    const url = new URL(rawUrl);
+    if (!url.hostname.includes("cloudinary.com")) return null;
+
+    const parts = url.pathname.split("/").filter(Boolean);
+    const resourceType = parts[1] === "video" || parts[1] === "raw" ? parts[1] : "image";
+    const uploadIndex = parts.findIndex((part) => part === "upload");
+    if (uploadIndex === -1 || uploadIndex === parts.length - 1) return null;
+
+    let publicIdParts = parts.slice(uploadIndex + 1);
+    const versionIndex = publicIdParts.findIndex((part) => /^v\d+$/.test(part));
+    if (versionIndex >= 0) {
+      publicIdParts = publicIdParts.slice(versionIndex + 1);
+    }
+
+    if (publicIdParts.length === 0) return null;
+
+    const last = publicIdParts[publicIdParts.length - 1];
+    publicIdParts[publicIdParts.length - 1] = last.replace(/\.[^.]+$/, "");
+
+    return {
+      publicId: decodeURIComponent(publicIdParts.join("/")),
+      resourceType,
+    };
   } catch {
     return null;
   }
@@ -54,14 +75,14 @@ async function deleteFromCloudinary(
   apiSecret: string,
 ) {
   const timestamp = Math.floor(Date.now() / 1000).toString();
-  const signString = `public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
+  const signString = `invalidate=true&public_id=${publicId}&timestamp=${timestamp}${apiSecret}`;
   const messageBuffer = new TextEncoder().encode(signString);
   const hashBuffer = await crypto.subtle.digest("SHA-1", messageBuffer);
   const signature = Array.from(new Uint8Array(hashBuffer))
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");
 
-  const body = new URLSearchParams({ public_id: publicId, timestamp, api_key: apiKey, signature });
+  const body = new URLSearchParams({ public_id: publicId, invalidate: "true", timestamp, api_key: apiKey, signature });
   const response = await fetch(
     `https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/destroy`,
     { method: "POST", body },
@@ -195,8 +216,8 @@ serve(async (req: Request) => {
     const cloudinaryResults: Record<string, string> = {};
 
     for (const mediaUrl of mediaUrls) {
-      const publicId = extractPublicId(mediaUrl);
-      if (!publicId) {
+      const asset = extractCloudinaryAsset(mediaUrl);
+      if (!asset) {
         cloudinaryResults[mediaUrl] = "skipped - no public_id";
         continue;
       }
@@ -204,18 +225,43 @@ serve(async (req: Request) => {
       const cloudName = extractCloudNameFromUrl(mediaUrl);
       const account = cloudName ? accountMap.get(cloudName) : null;
       if (!account?.cloudName || !account.apiKey || !account.apiSecret) {
-        cloudinaryResults[publicId] = `skipped - no account configured for cloud "${cloudName}"`;
+        cloudinaryResults[asset.publicId] = `skipped - no account configured for cloud "${cloudName}"`;
         continue;
       }
 
-      const resourceType = mediaUrl.includes("/video/") ? "video" : "image";
-      cloudinaryResults[publicId] = await deleteFromCloudinary(
-        publicId,
-        resourceType,
-        account.cloudName,
-        account.apiKey,
-        account.apiSecret,
-      );
+      try {
+        cloudinaryResults[asset.publicId] = await deleteFromCloudinary(
+          asset.publicId,
+          asset.resourceType,
+          account.cloudName,
+          account.apiKey,
+          account.apiSecret,
+        );
+      } catch (error) {
+        cloudinaryResults[asset.publicId] =
+          `error: ${error instanceof Error ? error.message : "Cloudinary delete failed"}`;
+      }
+    }
+
+    const { error: mediaReferenceDeleteError } = await adminClient
+      .from("media_files")
+      .delete()
+      .eq("reference_type", "post")
+      .eq("reference_id", postId);
+
+    if (mediaReferenceDeleteError) {
+      console.log(`[post-delete][${requestId}] Media reference cleanup failed`, mediaReferenceDeleteError);
+    }
+
+    if (mediaUrls.length > 0) {
+      const { error: mediaUrlDeleteError } = await adminClient
+        .from("media_files")
+        .delete()
+        .in("file_url", mediaUrls);
+
+      if (mediaUrlDeleteError) {
+        console.log(`[post-delete][${requestId}] Media URL cleanup failed`, mediaUrlDeleteError);
+      }
     }
 
     const { error: deleteError } = await adminClient

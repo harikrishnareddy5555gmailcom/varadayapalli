@@ -1,3 +1,6 @@
+import { Capacitor } from '@capacitor/core';
+import { requestLocationPermission } from '@/lib/mobilePermissions';
+
 export interface AppGeolocationResult {
   latitude: number;
   longitude: number;
@@ -40,6 +43,13 @@ export const getCurrentLocation = async (
 ): Promise<AppGeolocationResult> => {
   if (typeof navigator === 'undefined' || !navigator.geolocation) {
     throw new Error('Geolocation is not supported on this device.');
+  }
+
+  if (Capacitor.isNativePlatform()) {
+    const permission = await requestLocationPermission({ force: true, quiet: true, timeout: options?.timeout });
+    if (!permission.granted && permission.state === 'denied') {
+      throw new Error('Location permission denied. Please allow location access when prompted.');
+    }
   }
 
   return await new Promise((resolve, reject) => {

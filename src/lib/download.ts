@@ -1,6 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 import { Directory, Filesystem } from '@capacitor/filesystem';
 import { toast } from 'sonner';
+import { requestStoragePermission } from '@/lib/mobilePermissions';
 
 const DOWNLOADS_FOLDER = 'Village Connect';
 export const APP_RELEASE_FILENAME = 'Varadayapalli Village.apk';
@@ -67,21 +68,7 @@ export async function downloadBlob(blob: Blob, filename?: string, options: Downl
 }
 
 async function ensureFilesystemPermissions(): Promise<void> {
-  try {
-    const permissions = await Filesystem.checkPermissions();
-    const publicStorage = (permissions as { publicStorage?: string }).publicStorage;
-    if (!publicStorage || publicStorage === 'granted') {
-      return;
-    }
-
-    const request = await Filesystem.requestPermissions();
-    const requestedPublicStorage = (request as { publicStorage?: string }).publicStorage;
-    if (requestedPublicStorage && requestedPublicStorage !== 'granted') {
-      throw new Error('Storage permission denied');
-    }
-  } catch (error) {
-    console.warn('Filesystem permission request failed:', error);
-  }
+  await requestStoragePermission({ force: true, quiet: true });
 }
 
 async function downloadFileMobile(url: string, filename: string, folder?: string): Promise<void> {

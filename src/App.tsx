@@ -20,6 +20,7 @@ import {
   registerPushNotifications,
   updateRegisteredPushToken,
 } from "@/lib/pushNotifications";
+import { requestEssentialMobilePermissions } from "@/lib/mobilePermissions";
 
 const LoginPage = React.lazy(() => import("@/pages/auth/LoginPage"));
 const RegisterPage = React.lazy(() => import("@/pages/auth/RegisterPage"));
@@ -278,6 +279,11 @@ function AppBehaviorManager() {
   useGlobalBackButton();
 
   React.useEffect(() => {
+    if (!Capacitor.isNativePlatform() || !user?.id || profile?.status !== "active") return;
+    void requestEssentialMobilePermissions();
+  }, [profile?.status, user?.id]);
+
+  React.useEffect(() => {
     if (!user?.id || profile?.status !== "active") {
       void clearPushListeners();
       return;
@@ -388,9 +394,13 @@ function AppBehaviorManager() {
       navigate(target, { replace: true });
     };
 
-    void appPlugin.getLaunchUrl?.().then((result: { url?: string } | undefined) => {
-      openSharedRoute(result?.url);
-    });
+    void appPlugin.getLaunchUrl?.()
+      .then((result: { url?: string } | undefined) => {
+        openSharedRoute(result?.url);
+      })
+      .catch((error: unknown) => {
+        console.warn("Could not read app launch URL:", error);
+      });
 
     let removeListener: (() => void) | undefined;
 
@@ -398,6 +408,8 @@ function AppBehaviorManager() {
       openSharedRoute(event?.url);
     }).then((listener: { remove?: () => void } | undefined) => {
       removeListener = listener?.remove;
+    }).catch((error: unknown) => {
+      console.warn("Could not attach app URL listener:", error);
     });
 
     return () => {
