@@ -8,6 +8,7 @@ import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 import { APP_RELEASE_FILENAME, downloadFile } from '@/lib/download';
+import { showMobileNotification } from '@/lib/pushNotifications';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -168,6 +169,16 @@ const NotificationsBell: React.FC = () => {
           if (!incoming?.id || latestToastIdRef.current === incoming.id) return;
 
           latestToastIdRef.current = incoming.id;
+          void showMobileNotification({
+            title: incoming.title,
+            body: incoming.message,
+            data: {
+              action_url: incoming.action_url ?? '',
+              notification_id: incoming.id,
+              reference_id: incoming.reference_id ?? '',
+              type: incoming.type ?? 'general',
+            },
+          });
           toast(incoming.title, {
             description: incoming.message,
             action: incoming.action_url

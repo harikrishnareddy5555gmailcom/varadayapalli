@@ -33,10 +33,7 @@ export function useGlobalBackButton() {
         return;
       }
 
-      // If we're on the main page and no overlays, show exit confirmation
-      // For now, we'll just prevent the default behavior
-      // In a real app, you might want to show a confirmation dialog
-      console.log('Back button pressed on main screen - preventing app close');
+      // Stay on the main page instead of closing the native app.
     };
 
     const listener = App.addListener('backButton', handleBackButton);

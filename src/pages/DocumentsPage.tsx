@@ -242,7 +242,6 @@ const DocumentsPage: React.FC = () => {
             .upload(path, file, { contentType: file.type || 'application/octet-stream', upsert: false });
           if (uploadError) throw uploadError;
         } catch (error) {
-          console.warn('Supabase document upload failed, trying Cloudinary fallback:', error);
           fileUrl = await uploadFile(file, () => {});
           storageProvider = 'cloudinary';
           filePath = fileUrl;

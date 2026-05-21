@@ -72,7 +72,6 @@ function uploadToOneAccount(file, account, onProgress, signal) {
           // Cloudinary returned an error in JSON (e.g. storage limit exceeded)
           reject(new Error(`${account.label}: ${res.error.message}`));
         } else {
-          console.log(`✅ Uploaded to ${account.label}`);
           resolve(res.secure_url);
         }
       } catch {
@@ -139,12 +138,10 @@ export async function uploadToCloudinary(file, onProgress, signal) {
     if (signal?.aborted) throw new Error("Cancelled by user");
 
     try {
-      console.log(`📤 Uploading to ${account.label} (round-robin slot: ${startIdx})`);
       const url = await uploadToOneAccount(file, account, onProgress, signal);
       return url;
     } catch (err) {
       if (err.message === "Cancelled by user") throw err;
-      console.warn(`⚠️ ${account.label} failed: ${err.message} → trying next account...`);
       lastError = err;
       // Reset progress bar for retry
       if (onProgress) onProgress(0);

@@ -20,6 +20,11 @@ export function CricketMatchResult({ status, resultWinner, winnerScore, winnerWi
             <div style={{ marginTop: 8, fontSize: 28, fontWeight: 900 }}>🏆 {resultWinner.name} Won</div>
             <div style={{ marginTop: 8, fontSize: 16, fontWeight: 700 }}>{winnerScore} / {winnerWickets}</div>
           </div>
+        ) : status === 'completed' ? (
+          <div style={{ padding: '18px 16px', borderRadius: 16, background: '#e0f2fe', color: '#075985' }}>
+            <div style={{ fontSize: 14, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.1em' }}>Result</div>
+            <div style={{ marginTop: 8, fontSize: 28, fontWeight: 900 }}>Match Tied</div>
+          </div>
         ) : (
           <div style={{ color: 'var(--muted-foreground)', fontSize: 14 }}>Finish the match to lock the winner card.</div>
         )}

@@ -9,7 +9,7 @@ import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { VillageProvider } from "@/contexts/VillageContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { AppLayout } from "@/components/layout/AppLayout";
-import { Loader2 } from "lucide-react";
+import { Fingerprint, Loader2, LockKeyhole } from "lucide-react";
 import { toast } from "sonner";
 import { useVillage } from "@/contexts/VillageContext";
 import { useVillageLiveUpdates } from "@/hooks/useVillageLiveUpdates";
@@ -22,6 +22,16 @@ import {
   updateRegisteredPushToken,
 } from "@/lib/pushNotifications";
 import { requestEssentialMobilePermissions } from "@/lib/mobilePermissions";
+import {
+  getAppSecuritySettings,
+  markAppUnlocked,
+  shouldPromptForAppUnlock,
+  shouldUseAppLock,
+  unlockAppWithDeviceSecurity,
+  verifyAppPin,
+} from "@/lib/appSecurity";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 const LoginPage = React.lazy(() => import("@/pages/auth/LoginPage"));
 const RegisterPage = React.lazy(() => import("@/pages/auth/RegisterPage"));
@@ -159,6 +169,83 @@ const LoadingScreen = () => (
   </div>
 );
 
+const LegacyAppLockScreen = ({ onUnlock, unlocking }: { onUnlock: () => void; unlocking: boolean }) => (
+  <div className="fixed inset-0 z-[9999] flex min-h-screen items-center justify-center bg-background px-5">
+    <div className="w-full max-w-sm rounded-lg border bg-card p-6 text-center shadow-sm">
+      <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-2xl">🔒</div>
+      <h2 className="text-xl font-bold text-foreground">Village Connect Locked</h2>
+      <p className="mt-2 text-sm text-muted-foreground">
+        Use your fingerprint or phone screen lock to continue.
+      </p>
+      <Button className="mt-5 w-full" onClick={onUnlock} loading={unlocking} loadingText="Checking...">
+        Unlock
+      </Button>
+    </div>
+  </div>
+);
+
+const AppLockScreen = ({
+  onUnlock,
+  onPinUnlock,
+  unlocking,
+}: {
+  onUnlock: () => void;
+  onPinUnlock: (pin: string) => Promise<boolean>;
+  unlocking: boolean;
+}) => {
+  const [pin, setPin] = React.useState("");
+  const [checkingPin, setCheckingPin] = React.useState(false);
+  const settings = getAppSecuritySettings();
+
+  const submitPin = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!pin) return;
+
+    setCheckingPin(true);
+    const unlocked = await onPinUnlock(pin);
+    if (!unlocked) setPin("");
+    setCheckingPin(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[9999] flex min-h-screen items-center justify-center bg-background px-5">
+      <div className="w-full max-w-sm rounded-lg border bg-card p-6 text-center shadow-sm">
+        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-primary">
+          <LockKeyhole size={26} />
+        </div>
+        <h2 className="text-xl font-bold text-foreground">Village Connect Locked</h2>
+        <p className="mt-2 text-sm text-muted-foreground">
+          Unlock with your app PIN or phone security.
+        </p>
+
+        {settings.pinEnabled && (
+          <form className="mt-5 space-y-3" onSubmit={submitPin}>
+            <Input
+              value={pin}
+              onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              type="password"
+              placeholder="Enter app PIN"
+              className="text-center text-lg tracking-[0.25em]"
+            />
+            <Button className="w-full" type="submit" loading={checkingPin} loadingText="Checking...">
+              Unlock with PIN
+            </Button>
+          </form>
+        )}
+
+        {settings.biometricEnabled && (
+          <Button className="mt-3 w-full" variant={settings.pinEnabled ? "outline" : "default"} onClick={onUnlock} loading={unlocking} loadingText="Checking...">
+            <Fingerprint size={16} />
+            Use Phone Lock
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+};
+
 function QueryCachePersistence() {
   React.useEffect(() => {
     if (typeof window === "undefined") return;
@@ -270,6 +357,8 @@ function AppBehaviorManager() {
   const location = useLocation();
   const navigate = useNavigate();
   const reconnectPendingRef = React.useRef(typeof navigator !== "undefined" ? !navigator.onLine : false);
+  const [appLocked, setAppLocked] = React.useState(() => shouldPromptForAppUnlock());
+  const [unlocking, setUnlocking] = React.useState(false);
 
   const getHistoryIndex = React.useCallback(() => {
     const historyState = window.history.state as { idx?: number } | null;
@@ -279,10 +368,47 @@ function AppBehaviorManager() {
   useVillageLiveUpdates();
   useGlobalBackButton();
 
+  const unlockApp = React.useCallback(async () => {
+    if (!shouldUseAppLock()) {
+      setAppLocked(false);
+      return;
+    }
+
+    setUnlocking(true);
+    try {
+      const unlocked = await unlockAppWithDeviceSecurity();
+      setAppLocked(!unlocked);
+      if (!unlocked) {
+        toast.error("Phone lock or fingerprint is not available.");
+      }
+    } catch {
+      setAppLocked(true);
+      toast.error("Unlock cancelled.");
+    } finally {
+      setUnlocking(false);
+    }
+  }, []);
+
+  const unlockAppWithPin = React.useCallback(async (pin: string) => {
+    const unlocked = await verifyAppPin(pin);
+    setAppLocked(!unlocked);
+    if (!unlocked) {
+      toast.error("Incorrect app PIN.");
+    }
+    return unlocked;
+  }, []);
+
   React.useEffect(() => {
-    if (!Capacitor.isNativePlatform() || !isNativePushEnabled() || !user?.id || profile?.status !== "active") return;
+    if (!Capacitor.isNativePlatform()) return;
     void requestEssentialMobilePermissions();
-  }, [profile?.status, user?.id]);
+  }, []);
+
+  React.useEffect(() => {
+    if (!shouldUseAppLock()) return;
+    if (appLocked && getAppSecuritySettings().biometricEnabled) {
+      void unlockApp();
+    }
+  }, [appLocked, unlockApp]);
 
   React.useEffect(() => {
     if (!isNativePushEnabled() || !user?.id || profile?.status !== "active") {
@@ -399,24 +525,37 @@ function AppBehaviorManager() {
       .then((result: { url?: string } | undefined) => {
         openSharedRoute(result?.url);
       })
-      .catch((error: unknown) => {
-        console.warn("Could not read app launch URL:", error);
-      });
+      .catch(() => {});
 
     let removeListener: (() => void) | undefined;
+    let removeStateListener: (() => void) | undefined;
 
     void appPlugin.addListener?.("appUrlOpen", (event: { url?: string }) => {
       openSharedRoute(event?.url);
     }).then((listener: { remove?: () => void } | undefined) => {
       removeListener = listener?.remove;
-    }).catch((error: unknown) => {
-      console.warn("Could not attach app URL listener:", error);
-    });
+    }).catch(() => {});
+
+    void appPlugin.addListener?.("appStateChange", (event: { isActive?: boolean }) => {
+      if (event.isActive && shouldPromptForAppUnlock()) {
+        setAppLocked(true);
+      } else if (event.isActive && !shouldUseAppLock()) {
+        markAppUnlocked();
+        setAppLocked(false);
+      }
+    }).then((listener: { remove?: () => void } | undefined) => {
+      removeStateListener = listener?.remove;
+    }).catch(() => {});
 
     return () => {
       removeListener?.();
+      removeStateListener?.();
     };
   }, [navigate]);
+
+  if (appLocked) {
+    return <AppLockScreen onUnlock={unlockApp} onPinUnlock={unlockAppWithPin} unlocking={unlocking} />;
+  }
 
   return null;
 }

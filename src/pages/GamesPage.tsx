@@ -493,15 +493,16 @@ const GamesPage: React.FC = () => {
       </div>
 
       {/* Filter tabs */}
-      <div style={{ display: 'flex', gap: 6, marginBottom: 20, overflowX: 'auto', paddingBottom: 4 }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 20, overflowX: 'auto', padding: '2px 2px 8px' }}>
         {([['all', 'All'], ['ongoing', '● Live'], ['planned', 'Upcoming'], ['completed', 'Completed']] as const).map(([v, l]) => (
           <button key={v} onClick={() => setStatusFilter(v)} style={{
-            padding: '7px 16px', borderRadius: 999, fontWeight: 600, fontSize: 13,
+            padding: '9px 16px', borderRadius: 999, fontWeight: 800, fontSize: 13, minHeight: 38,
             border: '1.5px solid', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'all .15s',
-            background: statusFilter === v ? 'var(--primary)' : 'var(--background)',
-            color: statusFilter === v ? 'var(--primary-foreground)' : 'var(--muted-foreground)',
+            background: statusFilter === v ? 'var(--primary)' : 'var(--card)',
+            color: statusFilter === v ? 'var(--primary-foreground)' : 'var(--foreground)',
             borderColor: statusFilter === v ? 'var(--primary)' : 'var(--border)',
-          }}>{l}</button>
+            boxShadow: statusFilter === v ? '0 0 0 3px color-mix(in srgb, var(--primary) 24%, transparent)' : 'none',
+          }}>{statusFilter === v ? '✓ ' : ''}{l}</button>
         ))}
       </div>
 
@@ -1002,7 +1003,13 @@ const MatchScreen: React.FC<{
   const setStatus = useMutation({
     mutationFn: async (status: 'planned' | 'ongoing' | 'completed') => {
       const patch: Record<string, unknown> = { status };
-      if (status === 'completed' && leadingTeam) patch.winner_team_id = leadingTeam.id;
+      if (status === 'completed') {
+        const topScore = teams.length > 0 ? Math.max(...teams.map(t => getTeamTotal(t.id))) : 0;
+        const topTeams = teams.filter(t => getTeamTotal(t.id) === topScore);
+        patch.winner_team_id = topTeams.length === 1 ? topTeams[0].id : null;
+      } else if (status === 'ongoing') {
+        patch.winner_team_id = null;
+      }
       const { error } = await supabase.from('games').update(patch).eq('id', game.id);
       if (error) throw error;
     },
@@ -1017,7 +1024,7 @@ const MatchScreen: React.FC<{
     { key: 'commentary', label: '🎙️ Commentary' },
     { key: 'memories', label: 'Memories' },
     ...(canManage ? [{ key: 'permissions', label: '🔑 Permissions' }] : []),
-    ...(game.status === 'completed' ? [{ key: 'result', label: '🏆 Result' }] : []),
+    { key: 'result', label: 'Result' },
   ];
 
   return (
@@ -1112,7 +1119,7 @@ const MatchScreen: React.FC<{
         <PermissionsTab game={game} permissions={permissions} villageMembers={villageMembers} userId={userId} isAdminLevel={isAdminLevel} qc={qc} />
       )}
       {tab === 'result' && (
-        <ResultTab game={game} teams={teams} scores={scores} members={members} />
+        <ResultTab game={game} teams={teams} scores={scores} members={members} canEditResult={isAdminLevel} qc={qc} />
       )}
     </div>
   );
@@ -1280,6 +1287,7 @@ const LiveTab: React.FC<{
   const isWicketDialogOpen = wicketDialog;
   const closeWicketDialog = React.useCallback(() => setWicketDialog(false), []);
   useOverlayBackNavigation(isWicketDialogOpen, closeWicketDialog, 'wicket-dialog');
+  const [targetScoreInput, setTargetScoreInput] = React.useState(game.target_score?.toString() ?? '');
   // Cricket setup state
   const [cricketSetup, setCricketSetup] = React.useState({
     batting_team_id: cricketState?.batting_team_id ?? '',
@@ -1307,6 +1315,10 @@ const LiveTab: React.FC<{
     }
   }, [cricketState]);
 
+  React.useEffect(() => {
+    setTargetScoreInput(game.target_score?.toString() ?? '');
+  }, [game.target_score]);
+
   const getTeamTotal = (teamId: string) =>
     (teams.find(t => t.id === teamId)?.score_adjustment ?? 0) +
     scores.filter(s => s.team_id === teamId).reduce((sum, s) => sum + Number(s.points || 0), 0);
@@ -1324,6 +1336,47 @@ const LiveTab: React.FC<{
   };
   const getAvailableBatters = (teamId: string) => {
     return getPlayingMembers(teamId);
+  };
+  const getBowlingMembers = (teamId: string) => members.filter(m => m.team_id === teamId);
+
+  const getRemainingNextBatters = (teamId: string, outMemberId: string | null | undefined) =>
+    getAvailableBatters(teamId).filter(m =>
+      m.id !== cricketState?.striker_member_id &&
+      m.id !== cricketState?.non_striker_member_id &&
+      m.id !== outMemberId
+    );
+
+  const endCurrentCricketInnings = async (targetScore: number) => {
+    if (!cricketState?.batting_team_id || !cricketState?.bowling_team_id) {
+      throw new Error('Set batting and bowling teams first');
+    }
+
+    const { error: gameError } = await supabase
+      .from('games')
+      .update({ target_score: targetScore })
+      .eq('id', game.id);
+    if (gameError) throw gameError;
+
+    const { error: stateError } = await supabase.from('game_cricket_states').update({
+      batting_team_id: cricketState.bowling_team_id,
+      bowling_team_id: cricketState.batting_team_id,
+      striker_member_id: null,
+      non_striker_member_id: null,
+      bowler_member_id: null,
+      current_over: 0,
+      current_ball_in_over: 0,
+      last_wicket_type: null,
+      last_out_member_id: null,
+    }).eq('id', cricketState.id);
+    if (stateError) throw stateError;
+  };
+
+  const completeCricketMatch = async (winnerTeamId: string | null) => {
+    const { error } = await supabase
+      .from('games')
+      .update({ status: 'completed', winner_team_id: winnerTeamId })
+      .eq('id', game.id);
+    if (error) throw error;
   };
 
   const patchCricketPlayerStats = async (memberId: string | null | undefined, teamId: string, patch: Partial<CricketPlayerStatsRow>) => {
@@ -1379,6 +1432,7 @@ const LiveTab: React.FC<{
 
     const wicketCounts = new Map<string, number>();
     const playerStats = new Map<string, Partial<CricketPlayerStatsRow> & { team_id: string }>();
+    const currentInningsTeamId = cricketState?.batting_team_id ?? null;
     let legalBalls = 0;
 
     for (const score of orderedScores) {
@@ -1430,7 +1484,9 @@ const LiveTab: React.FC<{
           : score.score_type;
         if (isLegalCricketDelivery(normalizedEventType)) {
           current.overs_bowled_balls = (current.overs_bowled_balls ?? 0) + 1;
-          legalBalls += 1;
+          if (!currentInningsTeamId || score.team_id === currentInningsTeamId) {
+            legalBalls += 1;
+          }
         }
         if (['run', 'four', 'six', 'wide', 'no_ball', 'points'].includes(normalizedEventType)) {
           current.runs_conceded = (current.runs_conceded ?? 0) + Number(score.points ?? 0);
@@ -1439,7 +1495,7 @@ const LiveTab: React.FC<{
         if (normalizedEventType === 'no_ball') current.no_balls = (current.no_balls ?? 0) + 1;
         if (score.score_type === 'wicket') current.wickets_taken = (current.wickets_taken ?? 0) + 1;
         playerStats.set(bowlerMember.id, current);
-      } else if (isLegalCricketDelivery(score.description?.toLowerCase().includes('wide') ? 'wide' : score.description?.toLowerCase().includes('no ball') ? 'no_ball' : score.score_type)) {
+      } else if (isLegalCricketDelivery(score.description?.toLowerCase().includes('wide') ? 'wide' : score.description?.toLowerCase().includes('no ball') ? 'no_ball' : score.score_type) && (!currentInningsTeamId || score.team_id === currentInningsTeamId)) {
         legalBalls += 1;
       }
     }
@@ -1503,6 +1559,20 @@ const LiveTab: React.FC<{
       const strikerId = cricketState?.striker_member_id ?? null;
       const nonStrikerId = cricketState?.non_striker_member_id ?? null;
       const bowlerId = cricketState?.bowler_member_id ?? null;
+      const validNextBatsmanId = getRemainingNextBatters(battingTeamId, outPlayerId).some(m => m.id === nextBatsmanId)
+        ? nextBatsmanId
+        : '';
+      const inningsRunsAfterEvent = getTeamTotal(battingTeamId) + (teamId === battingTeamId ? Number(points) : 0);
+      const targetAfterEvent = inningsRunsAfterEvent + 1;
+      const nextOverNumber = completedOver ? currentOver + 1 : currentOver;
+      const oversLimitReached = !game.target_score && legalBall && !!game.overs_limit && completedOver && nextOverNumber >= game.overs_limit;
+      const inningsAllOut = !game.target_score && type === 'wicket' && getRemainingNextBatters(battingTeamId, outPlayerId).length === 0;
+      const shouldAutoEndInnings = oversLimitReached || inningsAllOut;
+      const chaseReachedTarget = !!game.target_score && inningsRunsAfterEvent >= game.target_score;
+      const chaseInningsEnded = !!game.target_score && (
+        (legalBall && !!game.overs_limit && completedOver && nextOverNumber >= game.overs_limit) ||
+        (type === 'wicket' && getRemainingNextBatters(battingTeamId, outPlayerId).length === 0)
+      );
       const payload: Record<string, unknown> = {
         game_id: game.id,
         team_id: teamId,
@@ -1579,9 +1649,9 @@ const LiveTab: React.FC<{
           nextNonStrikerId = strikerId;
         }
         if (type === 'wicket') {
-          if (outPlayerId && outPlayerId === nextStrikerId) nextStrikerId = nextBatsmanId || null;
-          else if (outPlayerId && outPlayerId === nextNonStrikerId) nextNonStrikerId = nextBatsmanId || null;
-          else nextStrikerId = nextBatsmanId || null;
+          if (outPlayerId && outPlayerId === nextStrikerId) nextStrikerId = validNextBatsmanId || null;
+          else if (outPlayerId && outPlayerId === nextNonStrikerId) nextNonStrikerId = validNextBatsmanId || null;
+          else nextStrikerId = validNextBatsmanId || null;
         }
         if (completedOver) {
           const prevStriker = nextStrikerId;
@@ -1597,10 +1667,25 @@ const LiveTab: React.FC<{
           ...(type === 'wicket' ? { last_wicket_type: wicketType, last_out_member_id: outPlayerId || null } : {}),
         }).eq('id', cricketState.id);
       }
+
+      if (game.game_type === 'cricket' && cricketState && shouldAutoEndInnings) {
+        await endCurrentCricketInnings(targetAfterEvent);
+      }
+
+      if (game.game_type === 'cricket' && cricketState && game.target_score && (chaseReachedTarget || chaseInningsEnded)) {
+        const targetToTie = game.target_score - 1;
+        const winnerTeamId = inningsRunsAfterEvent >= game.target_score
+          ? battingTeamId
+          : inningsRunsAfterEvent === targetToTie
+            ? null
+            : bowlingTeamId || null;
+        await completeCricketMatch(winnerTeamId);
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['game-scores', game.id] });
       qc.invalidateQueries({ queryKey: ['game-scores-all'] });
+      qc.invalidateQueries({ queryKey: ['games'] });
       qc.invalidateQueries({ queryKey: ['game-teams', game.id] });
       qc.invalidateQueries({ queryKey: ['game-cricket-state', game.id] });
       qc.invalidateQueries({ queryKey: ['game-cricket-player-stats', game.id] });
@@ -1627,6 +1712,10 @@ const LiveTab: React.FC<{
     mutationFn: async () => {
       if (!cricketSetup.batting_team_id || !cricketSetup.bowling_team_id)
         throw new Error('Select batting and bowling teams');
+      const inningsTeamChanged = !!cricketState && (
+        cricketSetup.batting_team_id !== (cricketState.batting_team_id ?? '') ||
+        cricketSetup.bowling_team_id !== (cricketState.bowling_team_id ?? '')
+      );
       const payload = {
         game_id: game.id,
         batting_team_id: cricketSetup.batting_team_id || null,
@@ -1634,10 +1723,10 @@ const LiveTab: React.FC<{
         striker_member_id: cricketSetup.striker_member_id || null,
         non_striker_member_id: cricketSetup.non_striker_member_id || null,
         bowler_member_id: cricketSetup.bowler_member_id || null,
-        current_over: cricketState?.current_over ?? 0,
-        current_ball_in_over: cricketState?.current_ball_in_over ?? 0,
-        last_wicket_type: cricketState?.last_wicket_type ?? null,
-        last_out_member_id: cricketState?.last_out_member_id ?? null,
+        current_over: inningsTeamChanged ? 0 : (cricketState?.current_over ?? 0),
+        current_ball_in_over: inningsTeamChanged ? 0 : (cricketState?.current_ball_in_over ?? 0),
+        last_wicket_type: inningsTeamChanged ? null : (cricketState?.last_wicket_type ?? null),
+        last_out_member_id: inningsTeamChanged ? null : (cricketState?.last_out_member_id ?? null),
       };
       const { error } = await supabase.from('game_cricket_states').upsert(payload, { onConflict: 'game_id' });
       if (error) throw error;
@@ -1668,26 +1757,7 @@ const LiveTab: React.FC<{
         throw new Error('Set batting and bowling teams first');
       }
       const firstInningsRuns = getTeamTotal(cricketState.batting_team_id);
-      const nextTarget = firstInningsRuns + 1;
-
-      const { error: gameError } = await supabase
-        .from('games')
-        .update({ target_score: nextTarget })
-        .eq('id', game.id);
-      if (gameError) throw gameError;
-
-      const { error: stateError } = await supabase.from('game_cricket_states').update({
-        batting_team_id: cricketState.bowling_team_id,
-        bowling_team_id: cricketState.batting_team_id,
-        striker_member_id: null,
-        non_striker_member_id: null,
-        bowler_member_id: null,
-        current_over: 0,
-        current_ball_in_over: 0,
-        last_wicket_type: null,
-        last_out_member_id: null,
-      }).eq('id', cricketState.id);
-      if (stateError) throw stateError;
+      await endCurrentCricketInnings(firstInningsRuns + 1);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['games'] });
@@ -1695,6 +1765,26 @@ const LiveTab: React.FC<{
       toast.success('Innings ended. Opposite team can bat now.');
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to switch innings'),
+  });
+
+  const saveTarget = useMutation({
+    mutationFn: async () => {
+      const trimmed = targetScoreInput.trim();
+      const nextTarget = trimmed ? Number(trimmed) : null;
+      if (trimmed && (!Number.isFinite(nextTarget) || nextTarget < 0)) {
+        throw new Error('Enter a valid target score');
+      }
+      const { error } = await supabase
+        .from('games')
+        .update({ target_score: nextTarget })
+        .eq('id', game.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['games'] });
+      toast.success('Target score saved');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to save target'),
   });
 
   const editBall = useMutation({
@@ -1771,11 +1861,12 @@ const LiveTab: React.FC<{
 
   const confirmWicket = () => {
     const battingTeamId = cricketState?.batting_team_id ?? selectedTeamId;
+    const nextBatterRequired = getRemainingNextBatters(battingTeamId, outPlayerId).length > 0;
     if (!outPlayerId) {
       toast.error('Select the player who is out');
       return;
     }
-    if (!nextBatsmanId) {
+    if (nextBatterRequired && !nextBatsmanId) {
       toast.error('Select the next batsman');
       return;
     }
@@ -1822,7 +1913,7 @@ const LiveTab: React.FC<{
   const topScore = teamSummaries.length > 0 ? Math.max(...teamSummaries.map(summary => summary.runs)) : 0;
   const tiedTeams = teamSummaries.filter(summary => summary.runs === topScore);
   const tieStatus = game.status === 'completed' && teamSummaries.length > 1 && tiedTeams.length > 1
-    ? `Match tied: Super Over needed between ${tiedTeams.map(team => team.teamName).join(' and ')}`
+    ? `Match tied between ${tiedTeams.map(team => team.teamName).join(' and ')}`
     : null;
   const scoreActionsCricket = [
     { label: '+1 Run', points: 1, type: 'run', color: '#e2e8f0' },
@@ -1831,17 +1922,20 @@ const LiveTab: React.FC<{
     { label: '+4 Four', points: 4, type: 'four', color: '#60a5fa' },
     { label: '+6 Six', points: 6, type: 'six', color: '#a78bfa' },
     { label: 'Dot Ball', points: 0, type: 'run', color: '#94a3b8' },
-    { label: 'Wide', points: 1, type: 'wide', color: '#fb923c' },
-    { label: 'No Ball', points: 1, type: 'no_ball', color: '#facc15' },
+    { label: 'Wide 0', points: 0, type: 'wide', color: '#fed7aa' },
+    { label: 'Wide +1', points: 1, type: 'wide', color: '#fb923c' },
+    { label: 'No Ball 0', points: 0, type: 'no_ball', color: '#fef08a' },
+    { label: 'No Ball +1', points: 1, type: 'no_ball', color: '#facc15' },
     { label: 'Bye', points: 1, type: 'bye', color: '#2dd4bf' },
     { label: 'Leg Bye', points: 1, type: 'leg_bye', color: '#22d3ee' },
   ];
   const overProgress = (() => {
     if (!cricketState?.current_over && cricketState?.current_over !== 0) return [];
-    const activeOver = cricketState.current_ball_in_over === 0 ? Math.max(0, cricketState.current_over - 1) : cricketState.current_over;
+    if (!battingTeam || cricketState.current_ball_in_over === 0) return [];
+    const activeOver = cricketState.current_over;
     return [...scores]
       .reverse()
-      .filter(s => s.over_marker?.startsWith(`${activeOver}.`))
+      .filter(s => s.team_id === battingTeam.id && s.over_marker?.startsWith(`${activeOver}.`))
       ;
   })();
   const currentInningsEvents = battingTeam ? scores.filter(s => s.team_id === battingTeam.id) : [];
@@ -1883,10 +1977,13 @@ const LiveTab: React.FC<{
     .map(row => ({ over: row.over, bowlerName: row.bowlerName as string }));
   const resultWinner = game.winner_team_id
     ? teams.find(t => t.id === game.winner_team_id)
-    : teams.reduce<TeamRow | null>((best, t) => !best || getTeamTotal(t.id) > getTeamTotal(best.id) ? t : best, null);
+    : tiedTeams.length === 1
+      ? teams.find(t => t.id === tiedTeams[0].teamId) ?? null
+      : null;
   const scoreboardReady = !!battingTeam && !!bowlingTeam && !!(cricketState?.striker_member_id || cricketSetup.striker_member_id) && !!(cricketState?.non_striker_member_id || cricketSetup.non_striker_member_id) && !!(cricketState?.bowler_member_id || cricketSetup.bowler_member_id);
   const waitingForBowlerChange = game.status === 'ongoing' && !!cricketState && cricketState.current_over + cricketState.current_ball_in_over > 0 && cricketState.current_ball_in_over === 0 && !cricketState.bowler_member_id;
-  const canEndInnings = !!cricketState?.batting_team_id && !!cricketState?.bowling_team_id && currentInningsEvents.length > 0 && !game.target_score;
+  const otherTeamsHaveScores = !!battingTeam && teams.some(team => team.id !== battingTeam.id && scores.some(score => score.team_id === team.id));
+  const canEndInnings = !!cricketState?.batting_team_id && !!cricketState?.bowling_team_id && currentInningsEvents.length > 0 && (!game.target_score || !otherTeamsHaveScores);
   const inningsSwitchLabel = battingTeam && bowlingTeam
     ? `End ${battingTeam.name} innings - ${bowlingTeam.name} batting`
     : 'End innings - switch batting team';
@@ -1958,15 +2055,20 @@ const LiveTab: React.FC<{
         cricketSetup={cricketSetup}
         setCricketSetup={setCricketSetup}
         getPlayingMembers={getPlayingMembers}
+        getBowlingMembers={getBowlingMembers}
         saveCricketSetup={saveCricketSetup}
         swapBatters={swapBatters}
         endInnings={endInnings}
+        saveTarget={saveTarget}
         onSaveSetup={() => saveCricketSetup.mutate()}
         onSwapBatters={() => swapBatters.mutate()}
         onEndInnings={() => endInnings.mutate()}
+        onSaveTarget={() => saveTarget.mutate()}
         canEndInnings={canEndInnings}
         inningsSwitchLabel={inningsSwitchLabel}
         inningsSwitchHint={inningsSwitchHint}
+        targetScoreInput={targetScoreInput}
+        setTargetScoreInput={setTargetScoreInput}
         wicketDialog={wicketDialog}
         setWicketDialog={setWicketDialog}
         wicketType={wicketType}
@@ -1978,7 +2080,7 @@ const LiveTab: React.FC<{
         confirmWicket={confirmWicket}
         wicketTypes={WICKET_TYPES}
         battingCandidates={members.filter(m => m.team_id === (cricketState?.batting_team_id ?? '') && (m.id === cricketState?.striker_member_id || m.id === cricketState?.non_striker_member_id))}
-        nextBatsmanCandidates={getAvailableBatters(cricketState?.batting_team_id ?? '').filter(m => m.id !== cricketState?.striker_member_id && m.id !== cricketState?.non_striker_member_id)}
+        nextBatsmanCandidates={getRemainingNextBatters(cricketState?.batting_team_id ?? '', outPlayerId)}
         commentaryText={commentaryText}
         setCommentaryText={setCommentaryText}
         postCommentaryPending={postCommentary.isPending}
@@ -2153,7 +2255,7 @@ const LiveTab: React.FC<{
               <Field label="Current Bowler">
                 <select style={selectStyle} value={cricketSetup.bowler_member_id} onChange={e => setCricketSetup(s => ({ ...s, bowler_member_id: e.target.value }))}>
                   <option value="">Select bowler</option>
-                  {getPlayingMembers(cricketSetup.bowling_team_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
+                  {getBowlingMembers(cricketSetup.bowling_team_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
                 </select>
               </Field>
               <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
@@ -2422,11 +2524,22 @@ const TeamsTab: React.FC<{
               <Input placeholder="Captain name (optional)" value={form.captain_name} onChange={e => setForm(f => ({ ...f, captain_name: e.target.value }))} />
               <div>
                 <p style={{ margin: '0 0 8px', fontSize: 12, fontWeight: 600, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Team Color</p>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(44px, 1fr))', gap: 10 }}>
                   {TEAM_COLORS.map(c => (
                     <button key={c} onClick={() => setForm(f => ({ ...f, color_tag: c }))} style={{
-                      width: 32, height: 32, borderRadius: '50%', background: c, border: form.color_tag === c ? '3px solid var(--foreground)' : '3px solid transparent', cursor: 'pointer', transition: 'all .15s',
-                    }} />
+                      width: 44,
+                      height: 44,
+                      borderRadius: 12,
+                      background: c,
+                      border: form.color_tag === c ? '3px solid var(--foreground)' : '2px solid var(--border)',
+                      cursor: 'pointer',
+                      transition: 'all .15s',
+                      color: '#fff',
+                      fontWeight: 900,
+                      boxShadow: form.color_tag === c ? `0 0 0 3px ${c}55` : 'none',
+                    }}>
+                      {form.color_tag === c ? '✓' : ''}
+                    </button>
                   ))}
                 </div>
               </div>
@@ -2835,6 +2948,8 @@ const PermissionsTab: React.FC<{
   userId: string; isAdminLevel: boolean; qc: ReturnType<typeof useQueryClient>;
 }> = ({ game, permissions, villageMembers, qc }) => {
   const [search, setSearch] = React.useState('');
+  const [assignedSearch, setAssignedSearch] = React.useState('');
+  const [memberPickerOpen, setMemberPickerOpen] = React.useState(false);
   const [form, setForm] = React.useState<{
     user_id: string; can_manage_game: boolean; can_manage_teams: boolean;
     can_update_scores: boolean; can_add_commentary: boolean;
@@ -2846,10 +2961,15 @@ const PermissionsTab: React.FC<{
   });
   const [editingPermId, setEditingPermId] = React.useState<string | null>(null);
 
-  const filteredMembers = villageMembers.filter(m =>
-    (m.full_name ?? '').toLowerCase().includes(search.toLowerCase()) &&
+  const memberName = (member: VillageMember) => member.full_name?.trim() || member.user_id;
+  const sortedMembers = [...villageMembers].sort((a, b) => memberName(a).localeCompare(memberName(b)));
+  const filteredMembers = sortedMembers.filter(m =>
+    memberName(m).toLowerCase().includes(search.toLowerCase()) &&
     !permissions.some(p => p.user_id === m.user_id)
   );
+  const filteredPermissions = [...permissions]
+    .sort((a, b) => permMemberName(a.user_id).localeCompare(permMemberName(b.user_id)))
+    .filter(perm => permMemberName(perm.user_id).toLowerCase().includes(assignedSearch.toLowerCase()));
 
   const save = useMutation({
     mutationFn: async () => {
@@ -2884,6 +3004,7 @@ const PermissionsTab: React.FC<{
       setForm({ user_id: '', can_manage_game: false, can_manage_teams: false, can_update_scores: true, can_add_commentary: true, can_upload_memories: false, can_control_timer: false });
       setEditingPermId(null);
       setSearch('');
+      setMemberPickerOpen(false);
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
@@ -2913,8 +3034,9 @@ const PermissionsTab: React.FC<{
     });
   };
 
-  const permMemberName = (userId: string) =>
-    villageMembers.find(m => m.user_id === userId)?.full_name ?? userId;
+  function permMemberName(userId: string) {
+    return villageMembers.find(m => m.user_id === userId)?.full_name ?? userId;
+  }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -2936,21 +3058,24 @@ const PermissionsTab: React.FC<{
               <Input
                 placeholder="Search village member…"
                 value={search}
-                onChange={e => { setSearch(e.target.value); setForm(f => ({ ...f, user_id: '' })); }}
+                onFocus={() => setMemberPickerOpen(true)}
+                onChange={e => { setSearch(e.target.value); setForm(f => ({ ...f, user_id: '' })); setMemberPickerOpen(true); }}
               />
-              {search && filteredMembers.length > 0 && (
-                <div style={{ marginTop: 4, border: '1.5px solid var(--border)', borderRadius: 10, overflow: 'hidden', maxHeight: 200, overflowY: 'auto' }}>
-                  {filteredMembers.slice(0, 8).map(m => (
+              {memberPickerOpen && (
+                <div style={{ marginTop: 6, border: '1.5px solid var(--border)', borderRadius: 12, overflow: 'hidden', maxHeight: 240, overflowY: 'auto', background: 'var(--card)' }}>
+                  {filteredMembers.length === 0 ? (
+                    <div style={{ padding: '12px 14px', color: 'var(--muted-foreground)', fontSize: 13 }}>No members found</div>
+                  ) : filteredMembers.map(m => (
                     <div
                       key={m.user_id}
-                      onClick={() => { setForm(f => ({ ...f, user_id: m.user_id })); setSearch(m.full_name ?? m.user_id); }}
+                      onClick={() => { setForm(f => ({ ...f, user_id: m.user_id })); setSearch(memberName(m)); setMemberPickerOpen(false); }}
                       style={{
                         padding: '10px 14px', cursor: 'pointer', fontSize: 14, fontWeight: form.user_id === m.user_id ? 700 : 400,
                         background: form.user_id === m.user_id ? 'var(--primary)' : 'var(--background)',
                         color: form.user_id === m.user_id ? 'var(--primary-foreground)' : 'var(--foreground)',
                       }}
                     >
-                      {m.full_name ?? m.user_id}
+                      {memberName(m)}
                     </div>
                   ))}
                 </div>
@@ -3004,11 +3129,19 @@ const PermissionsTab: React.FC<{
       <Card>
         <div style={{ padding: '16px 20px' }}>
           <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>👥 Assigned Staff</h3>
+          <Input
+            placeholder="Search assigned staff..."
+            value={assignedSearch}
+            onChange={e => setAssignedSearch(e.target.value)}
+            style={{ marginBottom: 12 }}
+          />
           {permissions.length === 0 ? (
             <p style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>No special permissions assigned yet.</p>
+          ) : filteredPermissions.length === 0 ? (
+            <p style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>No assigned staff match your search.</p>
           ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {permissions.map(perm => {
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 360, overflowY: 'auto', paddingRight: 2 }}>
+              {filteredPermissions.map(perm => {
                 const memberName = permMemberName(perm.user_id);
                 const grantedLabels = PERMISSION_LABELS.filter(({ key }) => (perm as Record<string, unknown>)[key]).map(({ label }) => label);
                 return (
@@ -3041,19 +3174,80 @@ const PermissionsTab: React.FC<{
 
 const ResultTab: React.FC<{
   game: GameRow; teams: TeamRow[]; scores: ScoreRow[]; members: MemberRow[];
-}> = ({ game, teams, scores, members }) => {
+  canEditResult: boolean; qc: ReturnType<typeof useQueryClient>;
+}> = ({ game, teams, scores, members, canEditResult, qc }) => {
   const getTotal = (teamId: string) =>
     (teams.find(t => t.id === teamId)?.score_adjustment ?? 0) +
     scores.filter(s => s.team_id === teamId).reduce((sum, s) => sum + Number(s.points || 0), 0);
 
+  const topScore = teams.length > 0 ? Math.max(...teams.map(t => getTotal(t.id))) : 0;
+  const topTeams = teams.filter(t => getTotal(t.id) === topScore);
+  const isTie = game.status === 'completed' && !game.winner_team_id && teams.length > 1;
   const winner = game.winner_team_id
     ? teams.find(t => t.id === game.winner_team_id)
-    : teams.reduce<TeamRow | null>((best, t) => !best || getTotal(t.id) > getTotal(best.id) ? t : best, null);
+    : game.status !== 'completed' && topTeams.length === 1 ? topTeams[0] : null;
   const winnerColor = winner?.color_tag ?? '#eab308';
+  const [resultDraft, setResultDraft] = React.useState(game.winner_team_id ?? (isTie ? 'tie' : ''));
+
+  React.useEffect(() => {
+    setResultDraft(game.winner_team_id ?? (isTie ? 'tie' : ''));
+  }, [game.winner_team_id, isTie]);
+
+  const saveResult = useMutation({
+    mutationFn: async () => {
+      const winnerTeamId = resultDraft === 'tie'
+        ? null
+        : resultDraft || (topTeams.length === 1 ? topTeams[0].id : null);
+      const { error } = await supabase
+        .from('games')
+        .update({ status: 'completed', winner_team_id: winnerTeamId })
+        .eq('id', game.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['games'] });
+      toast.success('Result saved');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to save result'),
+  });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20, maxWidth: 560, margin: '0 auto' }}>
-      {winner && (
+      {canEditResult && (
+        <Card>
+          <div style={{ padding: '18px 20px' }}>
+            <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>Edit Result</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10 }}>
+              <select style={selectStyle} value={resultDraft} onChange={e => setResultDraft(e.target.value)}>
+                <option value="">Auto by score</option>
+                <option value="tie">Tie</option>
+                {teams.map(team => <option key={team.id} value={team.id}>{team.name} wins</option>)}
+              </select>
+              <button
+                onClick={() => saveResult.mutate()}
+                disabled={saveResult.isPending}
+                style={{ padding: '10px 16px', borderRadius: 10, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 800, cursor: 'pointer', opacity: saveResult.isPending ? 0.55 : 1 }}
+              >
+                {saveResult.isPending ? 'Saving...' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {isTie && (
+        <div style={{
+          padding: '32px 20px', borderRadius: 20, textAlign: 'center',
+          background: '#e0f2fe',
+          border: '2px solid #7dd3fc',
+        }}>
+          <div style={{ fontSize: 56, marginBottom: 8 }}>âš–ï¸</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--muted-foreground)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 6 }}>Result</div>
+          <div style={{ fontSize: 32, fontWeight: 900, color: '#075985', letterSpacing: '-0.02em' }}>Match Tied</div>
+        </div>
+      )}
+
+      {!isTie && winner && (
         <div style={{
           padding: '32px 20px', borderRadius: 20, textAlign: 'center',
           background: `linear-gradient(135deg, ${winnerColor}20, ${winnerColor}05)`,

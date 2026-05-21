@@ -24,7 +24,6 @@ export async function downloadFile(url: string, filename?: string, options: Down
       try {
         await downloadFileMobile(url, finalFilename, folder);
       } catch (error) {
-        console.warn('Direct mobile download failed, falling back to blob save:', error);
         const response = await fetch(url);
         if (!response.ok) {
           throw new Error(`Failed to fetch file: ${response.status}`);
@@ -42,7 +41,6 @@ export async function downloadFile(url: string, filename?: string, options: Down
     const blob = await response.blob();
     await downloadBlob(blob, finalFilename);
   } catch (error) {
-    console.error('Download failed:', error);
     toast.error(error instanceof Error ? error.message : 'Download failed');
   }
 }
@@ -62,7 +60,6 @@ export async function downloadBlob(blob: Blob, filename?: string, options: Downl
 
     downloadFileWeb(blob, finalFilename);
   } catch (error) {
-    console.error('Download failed:', error);
     toast.error(error instanceof Error ? error.message : 'Download failed');
   }
 }
@@ -72,12 +69,12 @@ async function ensureFilesystemPermissions(): Promise<void> {
 }
 
 async function downloadFileMobile(url: string, filename: string, folder?: string): Promise<void> {
-  const path = buildDownloadPath(filename, folder);
   const directories = [Directory.Documents, Directory.External, Directory.Data];
   let lastError: unknown = null;
 
   for (const directory of directories) {
     try {
+      const path = await getAvailableDownloadPath(filename, folder, directory);
       await Filesystem.downloadFile({
         url,
         path,
@@ -89,7 +86,6 @@ async function downloadFileMobile(url: string, filename: string, folder?: string
       return;
     } catch (error) {
       lastError = error;
-      console.warn(`Mobile download failed for ${directory}:`, error);
     }
   }
 
@@ -97,13 +93,13 @@ async function downloadFileMobile(url: string, filename: string, folder?: string
 }
 
 async function saveBlobMobile(blob: Blob, filename: string, folder?: string): Promise<void> {
-  const path = buildDownloadPath(filename, folder);
   const base64Data = await blobToBase64(blob);
   const directories = [Directory.Documents, Directory.External, Directory.Data];
   let lastError: unknown = null;
 
   for (const directory of directories) {
     try {
+      const path = await getAvailableDownloadPath(filename, folder, directory);
       await Filesystem.writeFile({
         path,
         data: base64Data,
@@ -115,7 +111,6 @@ async function saveBlobMobile(blob: Blob, filename: string, folder?: string): Pr
       return;
     } catch (error) {
       lastError = error;
-      console.warn(`Mobile blob save failed for ${directory}:`, error);
     }
   }
 
@@ -135,6 +130,33 @@ function downloadFileWeb(blob: Blob, filename: string): void {
 
 function buildDownloadPath(filename: string, folder?: string): string {
   return [DOWNLOADS_FOLDER, folder, filename].filter(Boolean).join('/');
+}
+
+async function getAvailableDownloadPath(filename: string, folder: string | undefined, directory: Directory): Promise<string> {
+  const { baseName, extension } = splitFilename(filename);
+
+  for (let index = 0; index < 1000; index += 1) {
+    const candidateName = index === 0 ? filename : `${baseName} (${index + 1})${extension}`;
+    const candidatePath = buildDownloadPath(candidateName, folder);
+    try {
+      await Filesystem.stat({ path: candidatePath, directory });
+    } catch {
+      return candidatePath;
+    }
+  }
+
+  return buildDownloadPath(`${baseName}-${Date.now()}${extension}`, folder);
+}
+
+function splitFilename(filename: string): { baseName: string; extension: string } {
+  const dotIndex = filename.lastIndexOf('.');
+  if (dotIndex <= 0 || dotIndex === filename.length - 1) {
+    return { baseName: filename, extension: '' };
+  }
+  return {
+    baseName: filename.slice(0, dotIndex),
+    extension: filename.slice(dotIndex),
+  };
 }
 
 function getDirectoryLabel(directory: Directory): string {

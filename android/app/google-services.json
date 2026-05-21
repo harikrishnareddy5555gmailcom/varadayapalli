@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "425796988324",
+    "project_id": "varadayapalli-96ada",
+    "storage_bucket": "varadayapalli-96ada.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:425796988324:android:877edcfa39e36f4702e531",
+        "android_client_info": {
+          "package_name": "com.village.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDikjpQ-ZK5l-bh2wuxApwCVw9knB7UKX8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

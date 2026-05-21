@@ -24,15 +24,20 @@ type Props = {
   setCricketSetup: SetCricketSetup;
   teams: TeamRow[];
   getPlayingMembers: (teamId: string) => MemberRow[];
+  getBowlingMembers: (teamId: string) => MemberRow[];
   saveCricketSetup: MutationState;
   swapBatters: MutationState;
   endInnings: MutationState;
+  saveTarget: MutationState;
   onSaveSetup: () => void;
   onSwapBatters: () => void;
   onEndInnings: () => void;
+  onSaveTarget: () => void;
   canEndInnings: boolean;
   inningsSwitchLabel: string;
   inningsSwitchHint: string;
+  targetScoreInput: string;
+  setTargetScoreInput: (value: string) => void;
   wicketDialog: boolean;
   setWicketDialog: (open: boolean) => void;
   wicketType: string;
@@ -70,15 +75,20 @@ export function CricketScoreControls(props: Props) {
     setCricketSetup,
     teams,
     getPlayingMembers,
+    getBowlingMembers,
     saveCricketSetup,
     swapBatters,
     endInnings,
+    saveTarget,
     onSaveSetup,
     onSwapBatters,
     onEndInnings,
+    onSaveTarget,
     canEndInnings,
     inningsSwitchLabel,
     inningsSwitchHint,
+    targetScoreInput,
+    setTargetScoreInput,
     wicketDialog,
     setWicketDialog,
     wicketType,
@@ -166,7 +176,7 @@ export function CricketScoreControls(props: Props) {
             <Field label="Current Bowler">
               <select style={selectStyle} value={cricketSetup.bowler_member_id} onChange={e => setCricketSetup(s => ({ ...s, bowler_member_id: e.target.value }))}>
                 <option value="">Select bowler</option>
-                {getPlayingMembers(cricketSetup.bowling_team_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
+                {getBowlingMembers(cricketSetup.bowling_team_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
             </Field>
           </div>
@@ -180,6 +190,23 @@ export function CricketScoreControls(props: Props) {
           </div>
           <div style={{ marginTop: 14, padding: 12, borderRadius: 12, background: '#ecfeff', border: '1px solid #67e8f9' }}>
             <div style={{ fontSize: 13, fontWeight: 800, color: '#155e75' }}>{inningsSwitchHint}</div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 1fr) auto', gap: 10, marginTop: 10 }}>
+              <input
+                type="number"
+                min="0"
+                value={targetScoreInput}
+                onChange={e => setTargetScoreInput(e.target.value)}
+                placeholder="Target score"
+                style={{ ...selectStyle, background: '#fff' }}
+              />
+              <button
+                onClick={onSaveTarget}
+                disabled={saveTarget.isPending}
+                style={{ padding: '10px 14px', borderRadius: 10, background: '#0f766e', color: '#fff', border: 'none', fontWeight: 800, cursor: 'pointer', opacity: saveTarget.isPending ? 0.55 : 1 }}
+              >
+                {saveTarget.isPending ? 'Saving...' : 'Save Target'}
+              </button>
+            </div>
             <button
               onClick={onEndInnings}
               disabled={!canEndInnings || endInnings.isPending}
@@ -195,7 +222,7 @@ export function CricketScoreControls(props: Props) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Record Wicket</AlertDialogTitle>
-            <AlertDialogDescription>Select how the batter got out and choose the next batsman.</AlertDialogDescription>
+            <AlertDialogDescription>Select how the batter got out. Choose the next batsman only if one is available.</AlertDialogDescription>
           </AlertDialogHeader>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12, padding: '8px 0' }}>
             <Field label="Wicket Type">
@@ -209,12 +236,18 @@ export function CricketScoreControls(props: Props) {
                 {battingCandidates.map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
             </Field>
-            <Field label="Next Batsman">
-              <select style={selectStyle} value={nextBatsmanId} onChange={e => setNextBatsmanId(e.target.value)}>
-                <option value="">Select next batsman</option>
-                {nextBatsmanCandidates.map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
-              </select>
-            </Field>
+            {nextBatsmanCandidates.length > 0 ? (
+              <Field label="Next Batsman">
+                <select style={selectStyle} value={nextBatsmanId} onChange={e => setNextBatsmanId(e.target.value)}>
+                  <option value="">Select next batsman</option>
+                  {nextBatsmanCandidates.map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
+                </select>
+              </Field>
+            ) : (
+              <div style={{ padding: 12, borderRadius: 12, background: '#fee2e2', border: '1px solid #fecaca', color: '#991b1b', fontSize: 13, fontWeight: 700 }}>
+                Last wicket. No next batsman is available, so the innings can finish here.
+              </div>
+            )}
           </div>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>

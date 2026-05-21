@@ -16,6 +16,5 @@ export async function writeAuditLog(entry: AuditLogEntry) {
     await (supabase as any).from('admin_audit_log').insert(entry);
   } catch (e) {
     // silently fail — audit log is non-blocking
-    console.warn('Audit log write failed:', e);
   }
 }

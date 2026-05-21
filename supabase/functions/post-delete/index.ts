@@ -101,20 +101,11 @@ async function deleteFromCloudinary(
 }
 
 serve(async (req: Request) => {
-  const requestId = crypto.randomUUID();
-
   if (req.method === "OPTIONS") {
-    console.log(`[post-delete][${requestId}] OPTIONS`);
     return new Response("ok", { headers: corsHeaders });
   }
 
   try {
-    console.log(`[post-delete][${requestId}] Request received`, {
-      method: req.method,
-      hasAuthorizationHeader: req.headers.has("Authorization"),
-      contentType: req.headers.get("content-type"),
-    });
-
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 
@@ -145,7 +136,6 @@ serve(async (req: Request) => {
     } = await adminClient.auth.getUser(token);
 
     if (authError || !user) {
-      console.log(`[post-delete][${requestId}] Auth failed`, { authError, hasUser: !!user });
       return new Response(JSON.stringify({ error: authError?.message ?? "Unauthorized" }), {
         status: 401,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -153,7 +143,6 @@ serve(async (req: Request) => {
     }
 
     const { postId } = await req.json();
-    console.log(`[post-delete][${requestId}] Parsed body`, { postId, userId: user.id });
     if (!postId) {
       return new Response(JSON.stringify({ error: "postId is required" }), {
         status: 400,
@@ -168,7 +157,6 @@ serve(async (req: Request) => {
       .maybeSingle();
 
     if (postError) {
-      console.log(`[post-delete][${requestId}] Post lookup failed`, postError);
       return new Response(JSON.stringify({ error: postError.message }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -189,7 +177,6 @@ serve(async (req: Request) => {
       .in("role", ["super_admin", "admin"]);
 
     if (roleError) {
-      console.log(`[post-delete][${requestId}] Role lookup failed`, roleError);
       return new Response(JSON.stringify({ error: roleError.message }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -197,12 +184,6 @@ serve(async (req: Request) => {
     }
 
     const canDelete = post.author_id === user.id || (roleRows?.length ?? 0) > 0;
-    console.log(`[post-delete][${requestId}] Permission check`, {
-      postAuthorId: post.author_id,
-      userId: user.id,
-      roleCount: roleRows?.length ?? 0,
-      canDelete,
-    });
     if (!canDelete) {
       return new Response(JSON.stringify({ error: "You do not have permission to delete this post" }), {
         status: 403,
@@ -243,25 +224,17 @@ serve(async (req: Request) => {
       }
     }
 
-    const { error: mediaReferenceDeleteError } = await adminClient
+    await adminClient
       .from("media_files")
       .delete()
       .eq("reference_type", "post")
       .eq("reference_id", postId);
 
-    if (mediaReferenceDeleteError) {
-      console.log(`[post-delete][${requestId}] Media reference cleanup failed`, mediaReferenceDeleteError);
-    }
-
     if (mediaUrls.length > 0) {
-      const { error: mediaUrlDeleteError } = await adminClient
+      await adminClient
         .from("media_files")
         .delete()
         .in("file_url", mediaUrls);
-
-      if (mediaUrlDeleteError) {
-        console.log(`[post-delete][${requestId}] Media URL cleanup failed`, mediaUrlDeleteError);
-      }
     }
 
     const { error: deleteError } = await adminClient
@@ -270,19 +243,16 @@ serve(async (req: Request) => {
       .eq("id", postId);
 
     if (deleteError) {
-      console.log(`[post-delete][${requestId}] Post delete failed`, deleteError);
       return new Response(JSON.stringify({ error: deleteError.message }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    console.log(`[post-delete][${requestId}] Success`, { postId });
     return new Response(JSON.stringify({ success: true, postId, cloudinaryResults }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (error) {
-    console.log(`[post-delete][${requestId}] Unexpected failure`, error);
     return new Response(JSON.stringify({
       error: error instanceof Error ? error.message : "Unexpected error",
     }), {

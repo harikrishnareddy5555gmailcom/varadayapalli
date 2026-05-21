@@ -295,7 +295,6 @@ async function deleteFromCloudinary(
     { method: "POST", body },
   );
   const json = await res.json();
-  console.log(`  Cloudinary destroy [${cloudName}/${publicId}]: ${json.result}`);
   return json.result ?? "unknown";
 }
 
@@ -315,7 +314,6 @@ serve(async (req: Request) => {
     });
 
     const { memoryId } = await req.json();
-    console.log("Permanent delete requested for memoryId:", memoryId);
 
     if (!memoryId) {
       return new Response(JSON.stringify({ error: "memoryId is required" }), {
@@ -338,11 +336,9 @@ serve(async (req: Request) => {
     }
 
     const urls: string[] = memory.image_urls ?? [];
-    console.log(`Found ${urls.length} media URLs to delete`);
 
     // Load all configured Cloudinary accounts
     const accounts = getCloudinaryAccounts();
-    console.log(`Loaded ${accounts.length} Cloudinary accounts:`, accounts.map((a) => a.label));
 
     // Build a map of cloudName → account credentials for fast lookup
     const accountMap = new Map(accounts.map((a) => [a.cloudName, a]));
@@ -352,23 +348,16 @@ serve(async (req: Request) => {
     for (const url of urls) {
       const publicId = extractPublicId(url);
       if (!publicId) {
-        console.warn("  Could not extract public_id from:", url);
         cloudinaryResults[url] = "skipped - no public_id";
         continue;
       }
 
       // Detect which Cloudinary account this URL belongs to
       const urlCloudName = extractCloudNameFromUrl(url);
-      console.log(`  URL cloud name: ${urlCloudName}, public_id: ${publicId}`);
 
       const account = urlCloudName ? accountMap.get(urlCloudName) : null;
 
       if (!account) {
-        // Log which cloud names we have vs what we found in the URL
-        const knownCloudNames = accounts.map((a) => a.cloudName).join(", ");
-        console.warn(
-          `  No matching account found for cloud name "${urlCloudName}". Known: ${knownCloudNames}`
-        );
         cloudinaryResults[publicId] = `skipped - no account configured for cloud "${urlCloudName}"`;
         continue;
       }
@@ -383,7 +372,6 @@ serve(async (req: Request) => {
           account.apiSecret!,
         );
       } catch (e: any) {
-        console.error(`  Delete failed for ${publicId}:`, e.message);
         cloudinaryResults[publicId] = `error: ${e.message}`;
       }
     }
@@ -400,8 +388,6 @@ serve(async (req: Request) => {
 
     if (delErr) throw new Error(`DB delete error: ${delErr.message}`);
 
-    console.log("✅ Memory permanently deleted:", memoryId);
-    console.log("Cloudinary results:", cloudinaryResults);
 
     return new Response(
       JSON.stringify({ success: true, memoryId, cloudinaryResults }),
@@ -409,7 +395,6 @@ serve(async (req: Request) => {
     );
 
   } catch (err: any) {
-    console.error("Fatal error:", err.message);
     return new Response(
       JSON.stringify({ error: err.message ?? "Internal server error" }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },

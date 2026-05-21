@@ -32,7 +32,12 @@ export interface SendPushArgs {
 }
 
 const nativeListenerHandles: Array<{ remove: () => Promise<void> }> = [];
+const TOKEN_SAVE_RETRY_DELAYS = [0, 1500, 4000];
+
 let activeToken: string | null = null;
+let listenersReady = false;
+let registrationInFlight: Promise<void> | null = null;
+let registeredUserId: string | null = null;
 
 export function isNativePushEnabled() {
   return Capacitor.isNativePlatform() && import.meta.env.VITE_ENABLE_PUSH_NOTIFICATIONS === 'true';
@@ -44,78 +49,46 @@ export async function registerPushNotifications({
   navigate,
   queryClient,
 }: RegisterPushNotificationsArgs) {
-  if (!isNativePushEnabled()) return;
+  if (!isNativePushEnabled() || !userId) return;
 
-  try {
-    const permission = await requestNotificationPermissions({ quiet: true });
-    if (!permission.granted) return;
-
-    await clearPushListeners();
-
-    const registrationHandle = await PushNotifications.addListener('registration', async (token: Token) => {
-      activeToken = token.value;
-      await savePushToken(token.value, userId, villageId);
-    });
-
-    const registrationErrorHandle = await PushNotifications.addListener('registrationError', (error) => {
-      console.error('Push registration failed:', error);
-      toast.error('Could not enable mobile notifications.');
-    });
-
-    const receivedHandle = await PushNotifications.addListener('pushNotificationReceived', async (notification) => {
-      try {
-        await queryClient.invalidateQueries({ queryKey: ['notifications', userId] });
-
-        const data = (notification.data ?? {}) as PushPayload;
-        const permission = await LocalNotifications.checkPermissions();
-        if (permission.display !== 'granted') return;
-
-        await LocalNotifications.schedule({
-          notifications: [
-            {
-              id: Math.floor(Date.now() % 2147483647),
-              title: notification.title ?? data.title ?? 'Village update',
-              body: notification.body ?? data.body ?? '',
-              extra: data,
-              channelId: 'village_updates',
-              schedule: { at: new Date(Date.now() + 250) },
-            },
-          ],
-        });
-      } catch (error) {
-        console.warn('Could not show incoming push notification:', error);
-      }
-    });
-
-    const actionHandle = await PushNotifications.addListener('pushNotificationActionPerformed', (event) => {
-      const data = (event.notification.data ?? {}) as PushPayload;
-      openPushTarget(data.action_url, navigate);
-    });
-
-    const localActionHandle = await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
-      const data = (event.notification.extra ?? {}) as PushPayload;
-      openPushTarget(data.action_url, navigate);
-    });
-
-    nativeListenerHandles.push(
-      registrationHandle,
-      registrationErrorHandle,
-      receivedHandle,
-      actionHandle,
-      localActionHandle,
-    );
-
-    await PushNotifications.register();
-  } catch (error) {
-    console.warn('Mobile notifications are unavailable:', error);
-    await clearPushListeners();
+  if (registrationInFlight && registeredUserId === userId) {
+    await registrationInFlight;
+    if (activeToken) {
+      await savePushTokenWithRetry(activeToken, userId, villageId);
+    }
+    return;
   }
+
+  registeredUserId = userId;
+  registrationInFlight = (async () => {
+    try {
+      const permission = await requestNotificationPermissions({ force: true });
+      if (!permission.granted) {
+        toast.error('Notifications are disabled. You can allow them later to receive village updates.');
+        return;
+      }
+
+      await ensurePushChannel();
+      await ensurePushListeners({ userId, villageId, navigate, queryClient });
+      await PushNotifications.register();
+
+      if (activeToken) {
+        await savePushTokenWithRetry(activeToken, userId, villageId);
+      }
+    } catch (error) {
+      toast.error('Could not enable mobile notifications.');
+      await clearPushListeners();
+    } finally {
+      registrationInFlight = null;
+    }
+  })();
+
+  await registrationInFlight;
 }
 
 export async function updateRegisteredPushToken(userId: string, villageId?: string | null) {
-  if (!isNativePushEnabled()) return;
-  if (!activeToken) return;
-  await savePushToken(activeToken, userId, villageId);
+  if (!isNativePushEnabled() || !userId || !activeToken) return;
+  await savePushTokenWithRetry(activeToken, userId, villageId);
 }
 
 export async function clearPushListeners() {
@@ -124,9 +97,11 @@ export async function clearPushListeners() {
     try {
       await handle?.remove();
     } catch (error) {
-      console.warn('Could not remove push notification listener:', error);
     }
   }
+
+  listenersReady = false;
+  registeredUserId = null;
 }
 
 export async function sendPushNotification(args: SendPushArgs) {
@@ -136,31 +111,154 @@ export async function sendPushNotification(args: SendPushArgs) {
     });
 
     if (error) {
-      console.warn('Push notification delivery failed:', error);
     }
   } catch (error) {
-    console.warn('Push notification delivery failed:', error);
   }
 }
 
+async function ensurePushListeners({
+  userId,
+  villageId,
+  navigate,
+  queryClient,
+}: RegisterPushNotificationsArgs) {
+  if (listenersReady) return;
+
+  await clearPushListeners();
+
+  const registrationHandle = await PushNotifications.addListener('registration', async (token: Token) => {
+    activeToken = token.value;
+    await savePushTokenWithRetry(token.value, userId, villageId);
+  });
+
+  const registrationErrorHandle = await PushNotifications.addListener('registrationError', (error) => {
+    toast.error('Could not register this device for notifications.');
+  });
+
+  const receivedHandle = await PushNotifications.addListener('pushNotificationReceived', async (notification) => {
+    try {
+      await queryClient.invalidateQueries({ queryKey: ['notifications', userId] });
+
+      const data = (notification.data ?? {}) as PushPayload;
+      await showMobileNotification({
+        title: notification.title ?? data.title ?? 'Village update',
+        body: notification.body ?? data.body ?? '',
+        data,
+      });
+    } catch (error) {
+    }
+  });
+
+  const actionHandle = await PushNotifications.addListener('pushNotificationActionPerformed', (event) => {
+    const data = (event.notification.data ?? {}) as PushPayload;
+    openPushTarget(data.action_url, navigate);
+  });
+
+  const localActionHandle = await LocalNotifications.addListener('localNotificationActionPerformed', (event) => {
+    const data = (event.notification.extra ?? {}) as PushPayload;
+    openPushTarget(data.action_url, navigate);
+  });
+
+  nativeListenerHandles.push(
+    registrationHandle,
+    registrationErrorHandle,
+    receivedHandle,
+    actionHandle,
+    localActionHandle,
+  );
+
+  listenersReady = true;
+}
+
+async function ensurePushChannel() {
+  if (Capacitor.getPlatform() !== 'android') return;
+
+  try {
+    await (LocalNotifications as any).createChannel?.({
+      id: 'village_updates',
+      name: 'Village Updates',
+      description: 'Village app updates and alerts',
+      importance: 5,
+      visibility: 1,
+      sound: 'default',
+      vibration: true,
+      lights: true,
+    });
+
+    await (PushNotifications as any).createChannel?.({
+      id: 'village_updates',
+      name: 'Village Updates',
+      description: 'Village app updates and alerts',
+      importance: 5,
+      visibility: 1,
+      sound: 'default',
+    });
+  } catch (error) {
+  }
+}
+
+export async function showMobileNotification({
+  title,
+  body,
+  data = {},
+}: {
+  title: string;
+  body: string;
+  data?: Record<string, unknown>;
+}) {
+  if (!Capacitor.isNativePlatform()) return;
+
+  const permission = await requestNotificationPermissions({ force: true });
+  if (!permission.granted) return;
+
+  await ensurePushChannel();
+  await LocalNotifications.schedule({
+    notifications: [
+      {
+        id: Math.floor((Date.now() + Math.random() * 1000) % 2147483647),
+        title: title || 'Village update',
+        body: body || '',
+        extra: data,
+        channelId: 'village_updates',
+        sound: 'default',
+      },
+    ],
+  });
+}
+
+async function savePushTokenWithRetry(token: string, userId: string, villageId?: string | null) {
+  for (let index = 0; index < TOKEN_SAVE_RETRY_DELAYS.length; index += 1) {
+    const delayMs = TOKEN_SAVE_RETRY_DELAYS[index];
+    if (delayMs > 0) {
+      await wait(delayMs);
+    }
+
+    const success = await savePushToken(token, userId, villageId);
+    if (success) return;
+  }
+
+  toast.error('Could not save this device for notifications. Please try again later.');
+}
+
 async function savePushToken(token: string, userId: string, villageId?: string | null) {
+  const payload = {
+    token,
+    user_id: userId,
+    village_id: villageId ?? null,
+    platform: Capacitor.getPlatform(),
+    enabled: true,
+    last_seen_at: new Date().toISOString(),
+  };
+
   const { error } = await (supabase as any)
     .from('user_push_tokens')
-    .upsert(
-      {
-        token,
-        user_id: userId,
-        village_id: villageId ?? null,
-        platform: Capacitor.getPlatform(),
-        enabled: true,
-        last_seen_at: new Date().toISOString(),
-      },
-      { onConflict: 'token' },
-    );
+    .upsert(payload, { onConflict: 'token' });
 
   if (error) {
-    console.error('Failed to save push token:', error);
+    return false;
   }
+
+  return true;
 }
 
 function openPushTarget(actionUrl: string | undefined, navigate: RegisterPushNotificationsArgs['navigate']) {
@@ -172,4 +270,8 @@ function openPushTarget(actionUrl: string | undefined, navigate: RegisterPushNot
   }
 
   navigate(actionUrl, { replace: false });
+}
+
+function wait(ms: number) {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }

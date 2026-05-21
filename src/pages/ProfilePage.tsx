@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/services/supabaseService';
 import { useMutation } from '@tanstack/react-query';
-import { Camera, Phone, Briefcase, Edit2, Save, X, Loader2, KeyRound, Eye, EyeOff, ShieldCheck } from 'lucide-react';
+import { Camera, Phone, Briefcase, Edit2, Save, X, Loader2, KeyRound, Eye, EyeOff, ShieldCheck, Fingerprint, Lock } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -11,6 +11,14 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
 import { formatIndiaMonthYear } from '@/lib/dateTime';
+import {
+  authenticateWithDeviceSecurity,
+  clearPinLock,
+  getAppSecuritySettings,
+  isAppLockSupported,
+  setBiometricLockEnabled,
+  setPinLock,
+} from '@/lib/appSecurity';
 
 const ProfilePage: React.FC = () => {
   const { profile, role, refreshProfile } = useAuth();
@@ -28,6 +36,12 @@ const ProfilePage: React.FC = () => {
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
+  const [securitySettings, setSecuritySettings] = useState(() => getAppSecuritySettings());
+  const [settingBiometric, setSettingBiometric] = useState(false);
+  const [appPin, setAppPin] = useState('');
+  const [confirmAppPin, setConfirmAppPin] = useState('');
+  const [savingPin, setSavingPin] = useState(false);
+  const appLockSupported = isAppLockSupported();
 
   const updateMutation = useMutation({
     mutationFn: async () => {
@@ -70,6 +84,56 @@ const ProfilePage: React.FC = () => {
     if (newPw !== confirmPw) return toast.error('Passwords do not match');
     if (newPw === currentPw) return toast.error('New password must differ from current password');
     passwordMutation.mutate();
+  };
+
+  const refreshSecuritySettings = () => {
+    setSecuritySettings(getAppSecuritySettings());
+  };
+
+  const handleEnableBiometric = async () => {
+    setSettingBiometric(true);
+    try {
+      const unlocked = await authenticateWithDeviceSecurity();
+      if (!unlocked) {
+        toast.error('Fingerprint or phone screen lock is not available on this device.');
+        return;
+      }
+      setBiometricLockEnabled(true);
+      refreshSecuritySettings();
+      toast.success('Phone lock enabled for app open.');
+    } catch {
+      toast.error('Phone lock setup was cancelled.');
+    } finally {
+      setSettingBiometric(false);
+    }
+  };
+
+  const handleDisableBiometric = () => {
+    setBiometricLockEnabled(false);
+    refreshSecuritySettings();
+    toast.success('Phone lock disabled.');
+  };
+
+  const handleSetAppPin = async () => {
+    if (!/^\d{4,6}$/.test(appPin)) return toast.error('Enter a 4 to 6 digit PIN');
+    if (appPin !== confirmAppPin) return toast.error('PINs do not match');
+
+    setSavingPin(true);
+    try {
+      await setPinLock(appPin);
+      setAppPin('');
+      setConfirmAppPin('');
+      refreshSecuritySettings();
+      toast.success('App PIN enabled.');
+    } finally {
+      setSavingPin(false);
+    }
+  };
+
+  const handleClearAppPin = () => {
+    clearPinLock();
+    refreshSecuritySettings();
+    toast.success('App PIN removed.');
   };
 
   const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -217,6 +281,85 @@ const ProfilePage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {appLockSupported && (
+      <div className="vcp-card p-5 space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex items-start gap-2">
+            <Lock size={17} className="mt-0.5 text-primary" />
+            <div>
+              <h3 className="font-semibold text-foreground">App Lock</h3>
+              <p className="text-sm text-muted-foreground">Protect opening this app on this phone.</p>
+            </div>
+          </div>
+          <Badge variant={securitySettings.biometricEnabled || securitySettings.pinEnabled ? 'default' : 'secondary'}>
+            {securitySettings.biometricEnabled || securitySettings.pinEnabled ? 'Enabled' : 'Off'}
+          </Badge>
+        </div>
+
+        <div className="rounded-md border border-border p-3">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-2">
+              <Fingerprint size={16} className="text-primary" />
+              <div>
+                <p className="text-sm font-medium text-foreground">Fingerprint / phone screen lock</p>
+                <p className="text-xs text-muted-foreground">Uses your mobile device security.</p>
+              </div>
+            </div>
+            {securitySettings.biometricEnabled ? (
+              <Button type="button" variant="outline" size="sm" onClick={handleDisableBiometric}>
+                Disable
+              </Button>
+            ) : (
+              <Button type="button" size="sm" onClick={handleEnableBiometric} loading={settingBiometric} loadingText="Checking...">
+                Enable
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="rounded-md border border-border p-3 space-y-3">
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-medium text-foreground">App PIN</p>
+              <p className="text-xs text-muted-foreground">Set a 4 to 6 digit PIN for app open.</p>
+            </div>
+            {securitySettings.pinEnabled && (
+              <Button type="button" variant="outline" size="sm" onClick={handleClearAppPin}>
+                Remove PIN
+              </Button>
+            )}
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Input
+              type="password"
+              inputMode="numeric"
+              autoComplete="new-password"
+              value={appPin}
+              onChange={e => setAppPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder={securitySettings.pinEnabled ? 'New PIN' : '4-6 digit PIN'}
+            />
+            <Input
+              type="password"
+              inputMode="numeric"
+              autoComplete="new-password"
+              value={confirmAppPin}
+              onChange={e => setConfirmAppPin(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="Confirm PIN"
+            />
+          </div>
+          <Button
+            type="button"
+            className="w-full sm:w-auto"
+            onClick={handleSetAppPin}
+            loading={savingPin}
+            loadingText="Saving..."
+          >
+            {securitySettings.pinEnabled ? 'Update PIN' : 'Set PIN'}
+          </Button>
+        </div>
+      </div>
+      )}
 
       {/* Change Password */}
       <div className="vcp-card p-5 space-y-4">

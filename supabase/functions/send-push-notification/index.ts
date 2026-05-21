@@ -138,7 +138,6 @@ serve(async (req) => {
 
     return json({ sent: tokens.length - failedTokens.length, failed: failedTokens.length });
   } catch (error) {
-    console.error(error);
     return json({ error: error instanceof Error ? error.message : "Push notification failed" }, 500);
   }
 });

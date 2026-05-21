@@ -68,15 +68,20 @@ type Props = {
   cricketSetup: CricketSetupState;
   setCricketSetup: SetCricketSetup;
   getPlayingMembers: (teamId: string) => MemberRow[];
+  getBowlingMembers: (teamId: string) => MemberRow[];
   saveCricketSetup: MutationState;
   swapBatters: MutationState;
   endInnings: MutationState;
+  saveTarget: MutationState;
   onSaveSetup: () => void;
   onSwapBatters: () => void;
   onEndInnings: () => void;
+  onSaveTarget: () => void;
   canEndInnings: boolean;
   inningsSwitchLabel: string;
   inningsSwitchHint: string;
+  targetScoreInput: string;
+  setTargetScoreInput: (value: string) => void;
   wicketDialog: boolean;
   setWicketDialog: (open: boolean) => void;
   wicketType: string;
@@ -167,15 +172,20 @@ export function CricketMatchPage(props: Props) {
         setCricketSetup={props.setCricketSetup}
         teams={props.teams}
         getPlayingMembers={props.getPlayingMembers}
+        getBowlingMembers={props.getBowlingMembers}
         saveCricketSetup={props.saveCricketSetup}
         swapBatters={props.swapBatters}
         endInnings={props.endInnings}
+        saveTarget={props.saveTarget}
         onSaveSetup={props.onSaveSetup}
         onSwapBatters={props.onSwapBatters}
         onEndInnings={props.onEndInnings}
+        onSaveTarget={props.onSaveTarget}
         canEndInnings={props.canEndInnings}
         inningsSwitchLabel={props.inningsSwitchLabel}
         inningsSwitchHint={props.inningsSwitchHint}
+        targetScoreInput={props.targetScoreInput}
+        setTargetScoreInput={props.setTargetScoreInput}
         wicketDialog={props.wicketDialog}
         setWicketDialog={props.setWicketDialog}
         wicketType={props.wicketType}
