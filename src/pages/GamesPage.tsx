@@ -26,6 +26,7 @@ import { uploadFile } from '@/services/storageService';
 
 type GameRow = {
   id: string; title: string; description: string | null;
+  created_by: string;
   festival_date: string | null; venue: string | null;
   game_type: string; scoring_mode: string; target_score: number | null;
   match_duration_minutes: number | null; overs_limit: number | null;
@@ -84,7 +85,7 @@ type PermissionRow = {
   can_upload_memories: boolean; can_control_timer?: boolean;
 };
 
-type VillageMember = { user_id: string; full_name: string | null };
+type VillageMember = { user_id: string; full_name: string | null; role?: string | null };
 
 type GameMemoryRow = {
   id: string; game_id: string; user_id: string;
@@ -333,11 +334,33 @@ const GamesPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = React.useState<'all' | 'ongoing' | 'planned' | 'completed'>('ongoing');
   const [deleteGameId, setDeleteGameId] = React.useState<string | null>(null);
   const [now, setNow] = React.useState(Date.now);
+  const [serverNowOffsetMs, setServerNowOffsetMs] = React.useState(0);
 
   React.useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+
+  const serverTimeQuery = useQuery({
+    queryKey: ['server-time'],
+    enabled: !!user?.id,
+    refetchInterval: 30_000,
+    queryFn: async () => {
+      const { data, error } = await (supabase as any).rpc('get_server_time');
+      if (error) throw error;
+      return data as string;
+    },
+  });
+
+  React.useEffect(() => {
+    if (!serverTimeQuery.data) return;
+    const serverMs = new Date(serverTimeQuery.data).getTime();
+    if (Number.isFinite(serverMs)) {
+      setServerNowOffsetMs(serverMs - Date.now());
+    }
+  }, [serverTimeQuery.data]);
+
+  const syncedNow = now + serverNowOffsetMs;
 
   const gamesQuery = useQuery({
     queryKey: ['games', villageId],
@@ -399,7 +422,7 @@ const GamesPage: React.FC = () => {
   };
 
   const getTimerSeconds = (game: GameRow, timer: TimerRow | null): number | null => {
-    return timerRemainingSeconds(game, timer, now);
+    return timerRemainingSeconds(game, timer, syncedNow);
   };
 
   const deleteGame = useMutation({
@@ -454,7 +477,8 @@ const GamesPage: React.FC = () => {
         onDelete={() => setDeleteGameId(game.id)}
         userId={user?.id ?? ''}
         isAdminLevel={isAdminLevel}
-        now={now}
+        isSuperAdmin={role === 'super_admin'}
+        now={syncedNow}
       />
     );
   }
@@ -521,6 +545,7 @@ const GamesPage: React.FC = () => {
             const gTeams = teamsForGame(game.id);
             const timer = timerForGame(game.id);
             const timerSecs = getTimerSeconds(game, timer);
+            const canEditGameCard = isAdminLevel || game.created_by === user?.id;
 
             return (
               <Card key={game.id} style={{ borderLeft: `4px solid ${statusColor(game.status)}` }}>
@@ -587,7 +612,7 @@ const GamesPage: React.FC = () => {
                     >
                       {game.status === 'ongoing' ? <><Radio size={14} /> View Live</> : <><ChevronRight size={14} /> Open Match</>}
                     </button>
-                    {isAdminLevel && (
+                    {canEditGameCard && (
                       <>
                         <IconBtn icon={<Edit2 size={14} />} onClick={() => setScreen({ type: 'create', editing: game })} title="Edit" />
                         <IconBtn icon={<Trash2 size={14} />} onClick={() => setDeleteGameId(game.id)} color="#ef4444" title="Delete" />
@@ -773,8 +798,8 @@ const MatchScreen: React.FC<{
   game: GameRow; tab: string;
   onTabChange: (t: 'live' | 'teams' | 'players' | 'commentary' | 'memories' | 'permissions' | 'result') => void;
   onBack: () => void; onEdit: () => void; onDelete: () => void;
-  userId: string; isAdminLevel: boolean; now: number;
-}> = ({ game, tab, onTabChange, onBack, onEdit, onDelete, userId, isAdminLevel, now }) => {
+  userId: string; isAdminLevel: boolean; isSuperAdmin: boolean; now: number;
+}> = ({ game, tab, onTabChange, onBack, onEdit, onDelete, userId, isAdminLevel, isSuperAdmin, now }) => {
   const qc = useQueryClient();
 
   const teamsQuery = useQuery({
@@ -863,9 +888,18 @@ const MatchScreen: React.FC<{
   const villageMembersQuery = useQuery({
     queryKey: ['village-members-game'],
     queryFn: async () => {
-      const { data, error } = await supabase.from('profiles').select('user_id, full_name').eq('status', 'active').order('full_name');
-      if (error) throw error;
-      return (data ?? []) as VillageMember[];
+      const [{ data: profiles, error: profilesError }, { data: roles, error: rolesError }] = await Promise.all([
+        supabase.from('profiles').select('user_id, full_name').eq('status', 'active').order('full_name'),
+        supabase.from('user_roles').select('user_id, role').eq('role', 'super_admin'),
+      ]);
+      if (profilesError) throw profilesError;
+      if (rolesError) throw rolesError;
+
+      const superAdminIds = new Set((roles ?? []).map((entry: any) => entry.user_id));
+      return (profiles ?? []).map((member: any) => ({
+        ...member,
+        role: superAdminIds.has(member.user_id) ? 'super_admin' : null,
+      })) as VillageMember[];
     },
   });
 
@@ -881,11 +915,13 @@ const MatchScreen: React.FC<{
   const villageMembers = villageMembersQuery.data ?? [];
 
   const myPerm = permissions.find(p => p.user_id === userId);
-  const canManage = isAdminLevel || !!myPerm?.can_manage_game;
+  const isGameCreator = game.created_by === userId;
+  const canManage = isAdminLevel || isGameCreator || !!myPerm?.can_manage_game;
+  const canGrantPermissions = isSuperAdmin || isGameCreator;
   const canScores = canManage || !!myPerm?.can_update_scores;
   const canCommentary = canManage || !!myPerm?.can_add_commentary;
   const canMemories = canManage || !!myPerm?.can_upload_memories || !!userId;
-  const canTimer = canManage || !!myPerm?.can_control_timer || canScores;
+  const canTimer = canManage || !!myPerm?.can_control_timer;
   const canTeams = canManage || !!myPerm?.can_manage_teams;
 
   const getTeamTotal = (teamId: string) =>
@@ -913,7 +949,7 @@ const MatchScreen: React.FC<{
 
   const startTimer = useMutation({
     mutationFn: async () => {
-      const nowIso = new Date().toISOString();
+      const nowIso = new Date(now).toISOString();
       if (timer) {
         const { error } = await supabase.from('game_timers').update({ is_active: true, start_time: nowIso }).eq('id', timer.id);
         if (error) throw error;
@@ -958,11 +994,13 @@ const MatchScreen: React.FC<{
   const setTimerDuration = useMutation({
     mutationFn: async (minutes: number) => {
       const safeMinutes = Math.max(1, Math.min(240, Math.round(minutes)));
+      const currentTimer = timer;
+      const elapsed = timerElapsedSeconds(currentTimer, now);
       const payload = {
         game_id: game.id,
-        is_active: false,
-        start_time: null,
-        paused_elapsed_seconds: 0,
+        is_active: currentTimer?.is_active ?? false,
+        start_time: currentTimer?.is_active ? new Date(now).toISOString() : null,
+        paused_elapsed_seconds: Math.min(elapsed, safeMinutes * 60),
         timer_mode: 'countdown',
         duration: `${safeMinutes} minutes`,
       };
@@ -988,7 +1026,7 @@ const MatchScreen: React.FC<{
       const payload = {
         game_id: game.id,
         is_active: currentTimer?.is_active ?? false,
-        start_time: currentTimer?.is_active ? new Date().toISOString() : null,
+        start_time: currentTimer?.is_active ? new Date(now).toISOString() : null,
         paused_elapsed_seconds: nextElapsed,
         timer_mode: mode,
         duration: currentTimer?.duration ?? (game.match_duration_minutes ? `${game.match_duration_minutes} minutes` : null),
@@ -1023,7 +1061,7 @@ const MatchScreen: React.FC<{
     { key: 'players', label: '👤 Players' },
     { key: 'commentary', label: '🎙️ Commentary' },
     { key: 'memories', label: 'Memories' },
-    ...(canManage ? [{ key: 'permissions', label: '🔑 Permissions' }] : []),
+    ...(canGrantPermissions ? [{ key: 'permissions', label: '🔑 Permissions' }] : []),
     { key: 'result', label: 'Result' },
   ];
 
@@ -1115,11 +1153,11 @@ const MatchScreen: React.FC<{
       {tab === 'memories' && (
         <GameMemoriesTab game={game} memories={memories} villageMembers={villageMembers} canMemories={canMemories} canManage={canManage} userId={userId} qc={qc} />
       )}
-      {tab === 'permissions' && canManage && (
+      {tab === 'permissions' && canGrantPermissions && (
         <PermissionsTab game={game} permissions={permissions} villageMembers={villageMembers} userId={userId} isAdminLevel={isAdminLevel} qc={qc} />
       )}
       {tab === 'result' && (
-        <ResultTab game={game} teams={teams} scores={scores} members={members} canEditResult={isAdminLevel} qc={qc} />
+        <ResultTab game={game} teams={teams} scores={scores} members={members} canEditResult={canManage} qc={qc} />
       )}
     </div>
   );
@@ -1151,61 +1189,76 @@ const TimerControlPanel: React.FC<{
   pending,
 }) => {
   const quickMinutes = [10, 15, 20, 30, 45, 60];
+  const quickSeconds = [10, 30, 60];
   const currentMinutes = Math.max(1, Number(timerMinutesDraft) || 30);
+  const isRunning = !!timer?.is_active;
 
   return (
-    <Card style={{ margin: '14px 0 18px', borderRadius: 18 }}>
-      <div style={{ padding: 14, display: 'grid', gridTemplateColumns: 'minmax(130px, 0.8fr) minmax(0, 1.6fr)', gap: 14, alignItems: 'center' }}>
-        <div style={{ borderRadius: 16, padding: '14px 12px', background: timer?.is_active ? '#22c55e14' : '#f59e0b14', border: `1.5px solid ${timer?.is_active ? '#22c55e44' : '#f59e0b44'}`, textAlign: 'center' }}>
-          <div style={{ fontSize: 11, fontWeight: 900, letterSpacing: '0.12em', textTransform: 'uppercase', color: timer?.is_active ? '#22c55e' : '#f59e0b' }}>
-            {timer?.is_active ? 'Timer Running' : 'Timer Ready'}
+    <Card style={{ margin: '14px 0 18px', borderRadius: 16 }}>
+      <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ borderRadius: 14, padding: '14px 12px', background: isRunning ? '#22c55e14' : '#f59e0b14', border: `1.5px solid ${isRunning ? '#22c55e44' : '#f59e0b44'}`, textAlign: 'center' }}>
+          <div style={{ fontSize: 11, fontWeight: 900, letterSpacing: '0.08em', textTransform: 'uppercase', color: isRunning ? '#16a34a' : '#d97706' }}>
+            {isRunning ? 'Timer Running' : 'Timer Paused'}
           </div>
-          <div style={{ marginTop: 4, fontSize: 36, lineHeight: 1, fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: 'var(--foreground)' }}>
+          <div style={{ marginTop: 4, fontSize: 42, lineHeight: 1, fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: 'var(--foreground)' }}>
             {timerSecs !== null ? formatSecs(timerSecs) : '--:--'}
           </div>
         </div>
 
-        <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {timer?.is_active ? (
-              <button onClick={onPause} disabled={pending} style={timerButtonStyle('#f59e0b')}>
-                <Pause size={14} /> Pause
-              </button>
-            ) : (
-              <button onClick={onStart} disabled={pending} style={timerButtonStyle('#22c55e')}>
-                <Play size={14} /> {timer ? 'Resume' : 'Start'}
-              </button>
-            )}
-            <button onClick={onReset} disabled={pending || !timer} style={timerOutlineButtonStyle}>
-              <RotateCcw size={14} /> Reset
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+          {isRunning ? (
+            <button onClick={onPause} disabled={pending} style={timerButtonStyle('#f59e0b')}>
+              <Pause size={16} /> Pause
             </button>
-            <button onClick={() => onAdjustSeconds(30)} disabled={pending} style={timerOutlineButtonStyle}>
-              <Plus size={14} /> 30s
+          ) : (
+            <button onClick={onStart} disabled={pending} style={timerButtonStyle('#22c55e')}>
+              <Play size={16} /> {timer ? 'Resume' : 'Start'}
             </button>
-            <button onClick={() => onAdjustSeconds(-30)} disabled={pending} style={timerOutlineButtonStyle}>
-              <Minus size={14} /> 30s
-            </button>
-          </div>
+          )}
+          <button onClick={onReset} disabled={pending || !timer} style={timerOutlineButtonStyle}>
+            <RotateCcw size={16} /> Reset
+          </button>
+        </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(90px, 120px) minmax(0, 1fr)', gap: 8, alignItems: 'center' }}>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 900, color: 'var(--muted-foreground)', textTransform: 'uppercase' }}>Add Time</div>
+            {quickSeconds.map(seconds => (
+              <button key={`add-${seconds}`} onClick={() => onAdjustSeconds(seconds)} disabled={pending} style={timerOutlineButtonStyle}>
+                <Plus size={15} /> {seconds}s
+              </button>
+            ))}
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div style={{ fontSize: 12, fontWeight: 900, color: 'var(--muted-foreground)', textTransform: 'uppercase' }}>Reduce Time</div>
+            {quickSeconds.map(seconds => (
+              <button key={`minus-${seconds}`} onClick={() => onAdjustSeconds(-seconds)} disabled={pending} style={timerOutlineButtonStyle}>
+                <Minus size={15} /> {seconds}s
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 0.9fr)', gap: 8, alignItems: 'center' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-              <Clock size={14} style={{ color: 'var(--muted-foreground)', flexShrink: 0 }} />
+              <Clock size={15} style={{ color: 'var(--muted-foreground)', flexShrink: 0 }} />
               <Input
                 type="number"
                 min={1}
                 max={240}
                 value={timerMinutesDraft}
                 onChange={e => setTimerMinutesDraft(e.target.value)}
-                style={{ height: 36, fontSize: 13 }}
+                style={{ height: 42, fontSize: 16, fontWeight: 800 }}
                 aria-label="Timer duration minutes"
               />
             </label>
-            <button onClick={() => onSetDuration(currentMinutes)} disabled={pending} style={{ ...timerButtonStyle('#3b82f6'), justifyContent: 'center', width: '100%' }}>
-              Set {currentMinutes} min
+            <button onClick={() => onSetDuration(currentMinutes)} disabled={pending} style={{ ...timerButtonStyle('#3b82f6'), width: '100%' }}>
+              Save {currentMinutes}m
             </button>
           </div>
 
-          <div style={{ display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
             {quickMinutes.map(minutes => (
               <button
                 key={minutes}
@@ -1214,20 +1267,9 @@ const TimerControlPanel: React.FC<{
                   onSetDuration(minutes);
                 }}
                 disabled={pending}
-                style={{
-                  flexShrink: 0,
-                  padding: '7px 10px',
-                  borderRadius: 999,
-                  border: '1px solid var(--border)',
-                  background: 'var(--background)',
-                  color: 'var(--foreground)',
-                  fontSize: 12,
-                  fontWeight: 800,
-                  cursor: pending ? 'not-allowed' : 'pointer',
-                  opacity: pending ? 0.55 : 1,
-                }}
+                style={timerChipStyle(pending)}
               >
-                {minutes}m
+                {minutes} min
               </button>
             ))}
           </div>
@@ -1243,7 +1285,7 @@ const timerButtonStyle = (background: string): React.CSSProperties => ({
   justifyContent: 'center',
   gap: 6,
   minHeight: 36,
-  padding: '8px 12px',
+  padding: '10px 12px',
   borderRadius: 10,
   border: 'none',
   background,
@@ -1258,8 +1300,8 @@ const timerOutlineButtonStyle: React.CSSProperties = {
   alignItems: 'center',
   justifyContent: 'center',
   gap: 6,
-  minHeight: 36,
-  padding: '8px 11px',
+  minHeight: 42,
+  padding: '10px 11px',
   borderRadius: 10,
   border: '1.5px solid var(--border)',
   background: 'var(--background)',
@@ -1268,6 +1310,19 @@ const timerOutlineButtonStyle: React.CSSProperties = {
   fontSize: 13,
   cursor: 'pointer',
 };
+
+const timerChipStyle = (pending: boolean): React.CSSProperties => ({
+  minHeight: 38,
+  padding: '8px 6px',
+  borderRadius: 10,
+  border: '1px solid var(--border)',
+  background: 'var(--background)',
+  color: 'var(--foreground)',
+  fontSize: 12,
+  fontWeight: 900,
+  cursor: pending ? 'not-allowed' : 'pointer',
+  opacity: pending ? 0.55 : 1,
+});
 
 const LiveTab: React.FC<{
   game: GameRow; teams: TeamRow[]; scores: ScoreRow[]; timer: TimerRow | null;
@@ -2946,7 +3001,7 @@ const GameMemoriesTab: React.FC<{
 const PermissionsTab: React.FC<{
   game: GameRow; permissions: PermissionRow[]; villageMembers: VillageMember[];
   userId: string; isAdminLevel: boolean; qc: ReturnType<typeof useQueryClient>;
-}> = ({ game, permissions, villageMembers, qc }) => {
+}> = ({ game, permissions, villageMembers, userId, qc }) => {
   const [search, setSearch] = React.useState('');
   const [assignedSearch, setAssignedSearch] = React.useState('');
   const [memberPickerOpen, setMemberPickerOpen] = React.useState(false);
@@ -2962,12 +3017,17 @@ const PermissionsTab: React.FC<{
   const [editingPermId, setEditingPermId] = React.useState<string | null>(null);
 
   const memberName = (member: VillageMember) => member.full_name?.trim() || member.user_id;
-  const sortedMembers = [...villageMembers].sort((a, b) => memberName(a).localeCompare(memberName(b)));
+  const assignableMembers = villageMembers.filter(member => member.role !== 'super_admin' && member.user_id !== userId);
+  const visiblePermissions = permissions.filter(perm => {
+    const member = villageMembers.find(entry => entry.user_id === perm.user_id);
+    return member?.role !== 'super_admin';
+  });
+  const sortedMembers = [...assignableMembers].sort((a, b) => memberName(a).localeCompare(memberName(b)));
   const filteredMembers = sortedMembers.filter(m =>
     memberName(m).toLowerCase().includes(search.toLowerCase()) &&
-    !permissions.some(p => p.user_id === m.user_id)
+    !visiblePermissions.some(p => p.user_id === m.user_id)
   );
-  const filteredPermissions = [...permissions]
+  const filteredPermissions = [...visiblePermissions]
     .sort((a, b) => permMemberName(a.user_id).localeCompare(permMemberName(b.user_id)))
     .filter(perm => permMemberName(perm.user_id).toLowerCase().includes(assignedSearch.toLowerCase()));
 
@@ -2988,6 +3048,7 @@ const PermissionsTab: React.FC<{
         const { error } = await supabase.from('game_permissions').insert({
           game_id: game.id,
           user_id: form.user_id,
+          granted_by: userId,
           can_manage_game: form.can_manage_game,
           can_manage_teams: form.can_manage_teams,
           can_update_scores: form.can_update_scores,
@@ -3043,7 +3104,7 @@ const PermissionsTab: React.FC<{
       {/* Info */}
       <div style={{ padding: '12px 16px', borderRadius: 12, background: '#3b82f610', border: '1.5px solid #3b82f630', fontSize: 13 }}>
         <Shield size={14} style={{ display: 'inline', marginRight: 6, color: '#3b82f6' }} />
-        Admins always have full access. Here you can grant specific permissions to regular village members for this match.
+        The game creator can grant specific permissions to village members for this match. Staff can only use the actions you enable here.
       </div>
 
       {/* Assign form */}
@@ -3135,7 +3196,7 @@ const PermissionsTab: React.FC<{
             onChange={e => setAssignedSearch(e.target.value)}
             style={{ marginBottom: 12 }}
           />
-          {permissions.length === 0 ? (
+          {visiblePermissions.length === 0 ? (
             <p style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>No special permissions assigned yet.</p>
           ) : filteredPermissions.length === 0 ? (
             <p style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>No assigned staff match your search.</p>

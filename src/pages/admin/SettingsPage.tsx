@@ -452,7 +452,7 @@ const SettingsPage: React.FC = () => {
 
       {/* Village Location Map — editable by admin + super_admin */}
       <div className="vcp-card p-5">
-        {isAdmin && (
+        {isSuperAdmin && (
           <div className="mb-5 border-b border-border pb-5">
             <div className="flex items-center gap-2 mb-1">
               <Package size={16} className="text-primary" />

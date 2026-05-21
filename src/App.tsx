@@ -25,7 +25,9 @@ import { requestEssentialMobilePermissions } from "@/lib/mobilePermissions";
 import {
   getAppSecuritySettings,
   markAppUnlocked,
+  markAppBackgrounded,
   shouldPromptForAppUnlock,
+  shouldPromptForAppUnlockAfterResume,
   shouldUseAppLock,
   unlockAppWithDeviceSecurity,
   verifyAppPin,
@@ -537,7 +539,12 @@ function AppBehaviorManager() {
     }).catch(() => {});
 
     void appPlugin.addListener?.("appStateChange", (event: { isActive?: boolean }) => {
-      if (event.isActive && shouldPromptForAppUnlock()) {
+      if (event.isActive === false) {
+        markAppBackgrounded();
+        return;
+      }
+
+      if (event.isActive && shouldPromptForAppUnlockAfterResume()) {
         setAppLocked(true);
       } else if (event.isActive && !shouldUseAppLock()) {
         markAppUnlocked();

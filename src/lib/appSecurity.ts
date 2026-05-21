@@ -5,8 +5,9 @@ type BiometricAuthPlugin = {
   authenticate: (options?: { title?: string; subtitle?: string }) => Promise<{ authenticated: boolean }>;
 };
 
-const LOCK_AFTER_MS = 30_000;
+const LOCK_AFTER_MS = 5 * 60_000;
 const LAST_UNLOCK_KEY = 'vc-security:last-unlock';
+const LAST_BACKGROUND_KEY = 'vc-security:last-background';
 const BIOMETRIC_ENABLED_KEY = 'vc-security:biometric-enabled';
 const PIN_HASH_KEY = 'vc-security:pin-hash';
 const BiometricAuth = registerPlugin<BiometricAuthPlugin>('BiometricAuth');
@@ -34,6 +35,12 @@ export function shouldPromptForAppUnlock() {
   if (!shouldUseAppLock() || typeof window === 'undefined') return false;
   const lastUnlock = Number(window.localStorage.getItem(LAST_UNLOCK_KEY) ?? 0);
   return !lastUnlock || Date.now() - lastUnlock > LOCK_AFTER_MS;
+}
+
+export function shouldPromptForAppUnlockAfterResume() {
+  if (!shouldUseAppLock() || typeof window === 'undefined') return false;
+  const lastBackground = Number(window.localStorage.getItem(LAST_BACKGROUND_KEY) ?? 0);
+  return Boolean(lastBackground) && Date.now() - lastBackground > LOCK_AFTER_MS;
 }
 
 function getStorageValue(key: string) {
@@ -137,9 +144,15 @@ export async function unlockAppWithDeviceSecurity() {
 export function markAppUnlocked() {
   if (typeof window === 'undefined') return;
   window.localStorage.setItem(LAST_UNLOCK_KEY, String(Date.now()));
+  window.localStorage.removeItem(LAST_BACKGROUND_KEY);
 }
 
 export function markAppLocked() {
   if (typeof window === 'undefined') return;
   window.localStorage.removeItem(LAST_UNLOCK_KEY);
+}
+
+export function markAppBackgrounded() {
+  if (typeof window === 'undefined' || !shouldUseAppLock()) return;
+  window.localStorage.setItem(LAST_BACKGROUND_KEY, String(Date.now()));
 }
