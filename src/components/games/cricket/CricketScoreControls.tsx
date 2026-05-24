@@ -1,4 +1,5 @@
 import React from 'react';
+import { Loader2 } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,6 +21,7 @@ type Props = {
   onAction: (action: CricketScoreAction) => void;
   onWicket: () => void;
   addScorePending: boolean;
+  pendingScoreActionKey: string | null;
   cricketSetup: CricketSetupState;
   setCricketSetup: SetCricketSetup;
   teams: TeamRow[];
@@ -71,6 +73,7 @@ export function CricketScoreControls(props: Props) {
     onAction,
     onWicket,
     addScorePending,
+    pendingScoreActionKey,
     cricketSetup,
     setCricketSetup,
     teams,
@@ -124,21 +127,27 @@ export function CricketScoreControls(props: Props) {
             </div>
           )}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 }}>
-            {scoreActions.map((action) => (
-              <button
-                key={`${action.type}-${action.points}`}
-                onClick={() => onAction(action)}
-                disabled={addScorePending || !scoreboardReady || waitingForBowlerChange}
-                style={{ padding: '14px 8px', borderRadius: 14, border: 'none', background: action.color, color: '#0f172a', fontWeight: 800, fontSize: 14, cursor: 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1 }}
-              >
-                {action.label}
-              </button>
-            ))}
+            {scoreActions.map((action) => {
+              const actionKey = `${action.type}:${action.points}`;
+              const isPressed = pendingScoreActionKey === actionKey;
+              return (
+                <button
+                  key={`${action.type}-${action.points}`}
+                  onClick={() => onAction(action)}
+                  disabled={addScorePending || !scoreboardReady || waitingForBowlerChange}
+                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 50, padding: '14px 8px', borderRadius: 14, border: 'none', background: action.color, color: '#0f172a', fontWeight: 800, fontSize: 14, cursor: addScorePending ? 'wait' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1, transform: isPressed ? 'scale(0.98)' : undefined }}
+                >
+                  {isPressed && <Loader2 size={15} className="animate-spin" />}
+                  {action.label}
+                </button>
+              );
+            })}
             <button
               onClick={onWicket}
               disabled={addScorePending || !scoreboardReady || waitingForBowlerChange}
-              style={{ padding: '14px 8px', borderRadius: 14, border: 'none', background: '#ef4444', color: '#fff', fontWeight: 800, fontSize: 14, cursor: 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1 }}
+              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 50, padding: '14px 8px', borderRadius: 14, border: 'none', background: '#ef4444', color: '#fff', fontWeight: 800, fontSize: 14, cursor: addScorePending ? 'wait' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1 }}
             >
+              {pendingScoreActionKey === 'wicket:0' && <Loader2 size={15} className="animate-spin" />}
               Wicket
             </button>
           </div>

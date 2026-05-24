@@ -34,6 +34,7 @@ import {
 } from "@/lib/appSecurity";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { supabase } from "@/services/supabaseService";
 
 const LoginPage = React.lazy(() => import("@/pages/auth/LoginPage"));
 const RegisterPage = React.lazy(() => import("@/pages/auth/RegisterPage"));
@@ -359,6 +360,7 @@ function AppBehaviorManager() {
   const location = useLocation();
   const navigate = useNavigate();
   const reconnectPendingRef = React.useRef(typeof navigator !== "undefined" ? !navigator.onLine : false);
+  const activityStartedAtRef = React.useRef<number | null>(null);
   const [appLocked, setAppLocked] = React.useState(() => shouldPromptForAppUnlock());
   const [unlocking, setUnlocking] = React.useState(false);
 
@@ -434,6 +436,58 @@ function AppBehaviorManager() {
     if (!isNativePushEnabled() || !user?.id || profile?.status !== "active") return;
     void updateRegisteredPushToken(user.id, currentVillage?.id);
   }, [currentVillage?.id, profile?.status, user?.id]);
+
+  React.useEffect(() => {
+    if (!user?.id || profile?.status !== "active") {
+      activityStartedAtRef.current = null;
+      return;
+    }
+
+    const recordActivity = (includeElapsed: boolean) => {
+      const now = Date.now();
+      const startedAt = activityStartedAtRef.current ?? now;
+      const elapsedSeconds = includeElapsed ? Math.max(0, Math.round((now - startedAt) / 1000)) : 0;
+      activityStartedAtRef.current = now;
+
+      void (supabase as any).rpc("record_user_activity", {
+        _active_seconds: Math.min(elapsedSeconds, 120),
+      }).then(() => {
+        queryClient.invalidateQueries({ queryKey: ["all-users"] });
+      });
+    };
+
+    activityStartedAtRef.current = Date.now();
+    recordActivity(false);
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        recordActivity(true);
+      }
+    }, 20_000);
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        recordActivity(true);
+      } else {
+        activityStartedAtRef.current = Date.now();
+        recordActivity(false);
+      }
+    };
+
+    const onBeforeUnload = () => recordActivity(true);
+
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("beforeunload", onBeforeUnload);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("beforeunload", onBeforeUnload);
+      if (document.visibilityState === "visible") {
+        recordActivity(true);
+      }
+    };
+  }, [profile?.status, user?.id]);
 
   const fallbackPath = React.useMemo(() => {
     if (!user) return "/login";

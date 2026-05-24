@@ -1,4 +1,5 @@
 import React from 'react';
+import { Loader2 } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
 
 type GameRow = {
@@ -54,6 +55,7 @@ type Props = {
   canCommentary: boolean;
   actions: ScoreAction[];
   addScorePending: boolean;
+  pendingScoreActionKey: string | null;
   onAction: (teamId: string, action: ScoreAction) => void;
   commentaryText: string;
   setCommentaryText: (value: string) => void;
@@ -74,6 +76,7 @@ export function KabaddiMatchPage({
   canCommentary,
   actions,
   addScorePending,
+  pendingScoreActionKey,
   onAction,
   commentaryText,
   setCommentaryText,
@@ -145,6 +148,7 @@ export function KabaddiMatchPage({
           canScores={canScores && game.status === 'ongoing'}
           actions={actions}
           pending={addScorePending}
+          pendingScoreActionKey={pendingScoreActionKey}
           onAction={onAction}
         />
         <KabaddiMomentum teams={teams} scores={scores} />
@@ -173,6 +177,7 @@ function KabaddiControls({
   canScores,
   actions,
   pending,
+  pendingScoreActionKey,
   onAction,
 }: {
   teams: TeamRow[];
@@ -181,6 +186,7 @@ function KabaddiControls({
   canScores: boolean;
   actions: ScoreAction[];
   pending: boolean;
+  pendingScoreActionKey: string | null;
   onAction: (teamId: string, action: ScoreAction) => void;
 }) {
   return (
@@ -203,11 +209,15 @@ function KabaddiControls({
               })}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 }}>
-              {actions.map(action => (
-                <button key={`${action.type}-${action.points}`} onClick={() => onAction(selectedTeamId, action)} disabled={!selectedTeamId || pending} style={{ padding: '14px 8px', borderRadius: 14, border: `1.5px solid ${action.color}55`, background: `${action.color}18`, color: action.color, fontWeight: 900, cursor: 'pointer', opacity: !selectedTeamId || pending ? 0.55 : 1 }}>
-                  {action.label}
-                </button>
-              ))}
+              {actions.map(action => {
+                const isPressed = pendingScoreActionKey === `${action.type}:${action.points}`;
+                return (
+                  <button key={`${action.type}-${action.points}`} onClick={() => onAction(selectedTeamId, action)} disabled={!selectedTeamId || pending} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 50, padding: '14px 8px', borderRadius: 14, border: `1.5px solid ${action.color}55`, background: `${action.color}18`, color: action.color, fontWeight: 900, cursor: pending ? 'wait' : 'pointer', opacity: !selectedTeamId ? 0.55 : 1, transform: isPressed ? 'scale(0.98)' : undefined }}>
+                    {isPressed && <Loader2 size={15} className="animate-spin" />}
+                    {action.label}
+                  </button>
+                );
+              })}
             </div>
           </>
         )}

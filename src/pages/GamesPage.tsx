@@ -2,7 +2,7 @@ import React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft, ChevronRight, Clock, Edit2, Play, Pause, Square,
-  Plus, Minus, Trash2, Trophy, Zap, RotateCcw, Radio, Shield,
+  Plus, Minus, Trash2, Trophy, Zap, RotateCcw, Radio, Shield, Loader2,
 } from 'lucide-react';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel,
@@ -165,6 +165,10 @@ function getActionDescription(type: string, points: number): string | undefined 
   return undefined;
 }
 
+function scoreActionKey(type: string, points: number) {
+  return `${type}:${points}`;
+}
+
 function formatOvers(over: number, ball: number): string {
   return `${over}.${ball}`;
 }
@@ -295,13 +299,17 @@ const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, 
   </div>
 );
 
-const IconBtn: React.FC<{ icon: React.ReactNode; onClick: () => void; color?: string; title?: string; size?: number }> = ({ icon, onClick, color, title, size = 32 }) => (
-  <button onClick={onClick} title={title} style={{
+const SmallSpinner = ({ size = 14, color }: { size?: number; color?: string }) => (
+  <Loader2 size={size} color={color} style={{ animation: 'spin 0.8s linear infinite' }} />
+);
+
+const IconBtn: React.FC<{ icon: React.ReactNode; onClick: () => void; color?: string; title?: string; size?: number; disabled?: boolean; loading?: boolean }> = ({ icon, onClick, color, title, size = 32, disabled, loading }) => (
+  <button onClick={onClick} title={title} disabled={disabled || loading} style={{
     width: size, height: size, borderRadius: 8, border: '1.5px solid var(--border)',
-    background: 'var(--background)', cursor: 'pointer', display: 'flex',
+    background: 'var(--background)', cursor: disabled || loading ? 'wait' : 'pointer', display: 'flex',
     alignItems: 'center', justifyContent: 'center', color: color ?? 'var(--muted-foreground)',
-    transition: 'all .15s', flexShrink: 0,
-  }}>{icon}</button>
+    transition: 'all .15s', flexShrink: 0, opacity: disabled ? 0.55 : 1,
+  }}>{loading ? <SmallSpinner size={Math.max(12, size - 18)} color={color ?? 'var(--muted-foreground)'} /> : icon}</button>
 );
 
 const Divider: React.FC = () => (
@@ -935,6 +943,7 @@ const MatchScreen: React.FC<{
   const timerSecs = getTimerSecs();
   const leadingTeam = teams.length > 0 ? teams.reduce((best, t) => getTeamTotal(t.id) > getTeamTotal(best.id) ? t : best, teams[0]) : null;
   const [timerMinutesDraft, setTimerMinutesDraft] = React.useState(() => String(game.match_duration_minutes ?? 30));
+  const [pendingTimerAction, setPendingTimerAction] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     const seconds = timerDurationSeconds(game, timer);
@@ -948,6 +957,7 @@ const MatchScreen: React.FC<{
   };
 
   const startTimer = useMutation({
+    onMutate: () => setPendingTimerAction('start'),
     mutationFn: async () => {
       const nowIso = new Date(now).toISOString();
       if (timer) {
@@ -967,10 +977,12 @@ const MatchScreen: React.FC<{
       }
     },
     onSuccess: invalidateTimerQueries,
+    onSettled: () => setPendingTimerAction(null),
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
   const pauseTimer = useMutation({
+    onMutate: () => setPendingTimerAction('pause'),
     mutationFn: async () => {
       if (!timer) return;
       const elapsed = timerElapsedSeconds(timer, now);
@@ -978,20 +990,24 @@ const MatchScreen: React.FC<{
       if (error) throw error;
     },
     onSuccess: invalidateTimerQueries,
+    onSettled: () => setPendingTimerAction(null),
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
   const resetTimer = useMutation({
+    onMutate: () => setPendingTimerAction('reset'),
     mutationFn: async () => {
       if (!timer) return;
       const { error } = await supabase.from('game_timers').update({ is_active: false, start_time: null, paused_elapsed_seconds: 0 }).eq('id', timer.id);
       if (error) throw error;
     },
     onSuccess: invalidateTimerQueries,
+    onSettled: () => setPendingTimerAction(null),
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
   const setTimerDuration = useMutation({
+    onMutate: (minutes: number) => setPendingTimerAction(`duration:${Math.max(1, Math.min(240, Math.round(minutes)))}`),
     mutationFn: async (minutes: number) => {
       const safeMinutes = Math.max(1, Math.min(240, Math.round(minutes)));
       const currentTimer = timer;
@@ -1011,10 +1027,12 @@ const MatchScreen: React.FC<{
       invalidateTimerQueries();
       toast.success('Timer duration set');
     },
+    onSettled: () => setPendingTimerAction(null),
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
   const adjustTimerSeconds = useMutation({
+    onMutate: (deltaSeconds: number) => setPendingTimerAction(`adjust:${deltaSeconds}`),
     mutationFn: async (deltaSeconds: number) => {
       const currentTimer = timer;
       const total = timerDurationSeconds(game, currentTimer);
@@ -1035,6 +1053,7 @@ const MatchScreen: React.FC<{
       if (error) throw error;
     },
     onSuccess: invalidateTimerQueries,
+    onSettled: () => setPendingTimerAction(null),
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
 
@@ -1121,6 +1140,7 @@ const MatchScreen: React.FC<{
           onSetDuration={(minutes) => setTimerDuration.mutate(minutes)}
           onAdjustSeconds={(seconds) => adjustTimerSeconds.mutate(seconds)}
           pending={startTimer.isPending || pauseTimer.isPending || resetTimer.isPending || setTimerDuration.isPending || adjustTimerSeconds.isPending}
+          pendingAction={pendingTimerAction}
         />
       )}
 
@@ -1176,6 +1196,7 @@ const TimerControlPanel: React.FC<{
   onSetDuration: (minutes: number) => void;
   onAdjustSeconds: (seconds: number) => void;
   pending: boolean;
+  pendingAction?: string | null;
 }> = ({
   timer,
   timerSecs,
@@ -1187,6 +1208,7 @@ const TimerControlPanel: React.FC<{
   onSetDuration,
   onAdjustSeconds,
   pending,
+  pendingAction,
 }) => {
   const quickMinutes = [10, 15, 20, 30, 45, 60];
   const quickSeconds = [10, 30, 60];
@@ -1208,15 +1230,15 @@ const TimerControlPanel: React.FC<{
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
           {isRunning ? (
             <button onClick={onPause} disabled={pending} style={timerButtonStyle('#f59e0b')}>
-              <Pause size={16} /> Pause
+              {pendingAction === 'pause' ? <SmallSpinner size={16} color="#fff" /> : <Pause size={16} />} Pause
             </button>
           ) : (
             <button onClick={onStart} disabled={pending} style={timerButtonStyle('#22c55e')}>
-              <Play size={16} /> {timer ? 'Resume' : 'Start'}
+              {pendingAction === 'start' ? <SmallSpinner size={16} color="#fff" /> : <Play size={16} />} {timer ? 'Resume' : 'Start'}
             </button>
           )}
           <button onClick={onReset} disabled={pending || !timer} style={timerOutlineButtonStyle}>
-            <RotateCcw size={16} /> Reset
+            {pendingAction === 'reset' ? <SmallSpinner size={16} /> : <RotateCcw size={16} />} Reset
           </button>
         </div>
 
@@ -1225,7 +1247,7 @@ const TimerControlPanel: React.FC<{
             <div style={{ fontSize: 12, fontWeight: 900, color: 'var(--muted-foreground)', textTransform: 'uppercase' }}>Add Time</div>
             {quickSeconds.map(seconds => (
               <button key={`add-${seconds}`} onClick={() => onAdjustSeconds(seconds)} disabled={pending} style={timerOutlineButtonStyle}>
-                <Plus size={15} /> {seconds}s
+                {pendingAction === `adjust:${seconds}` ? <SmallSpinner size={15} /> : <Plus size={15} />} {seconds}s
               </button>
             ))}
           </div>
@@ -1233,7 +1255,7 @@ const TimerControlPanel: React.FC<{
             <div style={{ fontSize: 12, fontWeight: 900, color: 'var(--muted-foreground)', textTransform: 'uppercase' }}>Reduce Time</div>
             {quickSeconds.map(seconds => (
               <button key={`minus-${seconds}`} onClick={() => onAdjustSeconds(-seconds)} disabled={pending} style={timerOutlineButtonStyle}>
-                <Minus size={15} /> {seconds}s
+                {pendingAction === `adjust:${-seconds}` ? <SmallSpinner size={15} /> : <Minus size={15} />} {seconds}s
               </button>
             ))}
           </div>
@@ -1254,7 +1276,7 @@ const TimerControlPanel: React.FC<{
               />
             </label>
             <button onClick={() => onSetDuration(currentMinutes)} disabled={pending} style={{ ...timerButtonStyle('#3b82f6'), width: '100%' }}>
-              Save {currentMinutes}m
+              {pendingAction === `duration:${currentMinutes}` && <SmallSpinner size={15} color="#fff" />} Save {currentMinutes}m
             </button>
           </div>
 
@@ -1269,6 +1291,7 @@ const TimerControlPanel: React.FC<{
                 disabled={pending}
                 style={timerChipStyle(pending)}
               >
+                {pendingAction === `duration:${minutes}` ? <SmallSpinner size={13} /> : null}
                 {minutes} min
               </button>
             ))}
@@ -1312,6 +1335,10 @@ const timerOutlineButtonStyle: React.CSSProperties = {
 };
 
 const timerChipStyle = (pending: boolean): React.CSSProperties => ({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 4,
   minHeight: 38,
   padding: '8px 6px',
   borderRadius: 10,
@@ -1601,6 +1628,31 @@ const LiveTab: React.FC<{
   // The 400 error was caused by missing required fields or wrong column names.
   // We send only the fields the table expects; timestamp uses DB default.
   const addScore = useMutation({
+    onMutate: async (variables: { teamId: string; points: number; type: string; description?: string }) => {
+      if (game.game_type === 'cricket') return {};
+
+      const optimisticScore: ScoreRow = {
+        id: `pending-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        game_id: game.id,
+        team_id: variables.teamId,
+        points: Number(variables.points),
+        description: variables.description ?? getActionDescription(variables.type, variables.points) ?? null,
+        score_type: normalizeScoreType(variables.type),
+        over_marker: null,
+        timestamp: new Date().toISOString(),
+      };
+
+      await qc.cancelQueries({ queryKey: ['game-scores', game.id] });
+      await qc.cancelQueries({ queryKey: ['game-scores-all'] });
+
+      const previousScores = qc.getQueryData<ScoreRow[]>(['game-scores', game.id]);
+      const previousAllScores = qc.getQueriesData<ScoreRow[]>({ queryKey: ['game-scores-all'] });
+
+      qc.setQueryData<ScoreRow[]>(['game-scores', game.id], (old = []) => [optimisticScore, ...old]);
+      qc.setQueriesData<ScoreRow[]>({ queryKey: ['game-scores-all'] }, (old = []) => [optimisticScore, ...old]);
+
+      return { previousScores, previousAllScores };
+    },
     mutationFn: async ({ teamId, points, type, description }: { teamId: string; points: number; type: string; description?: string }) => {
       if (!teamId) throw new Error('Select a team first');
       const normalizedType = normalizeScoreType(type);
@@ -1746,8 +1798,18 @@ const LiveTab: React.FC<{
       qc.invalidateQueries({ queryKey: ['game-cricket-player-stats', game.id] });
       qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to add score'),
+    onError: (e, _variables, context) => {
+      qc.setQueryData(['game-scores', game.id], context?.previousScores ?? []);
+      context?.previousAllScores?.forEach(([queryKey, data]) => {
+        qc.setQueryData(queryKey, data);
+      });
+      toast.error(e instanceof Error ? e.message : 'Failed to add score');
+    },
   });
+
+  const pendingScoreActionKey = addScore.isPending && addScore.variables
+    ? scoreActionKey(addScore.variables.type, addScore.variables.points)
+    : null;
 
   const undoScore = useMutation({
     mutationFn: async (scoreId: string) => {
@@ -2107,6 +2169,7 @@ const LiveTab: React.FC<{
         }}
         onWicket={handleWicketClick}
         addScorePending={addScore.isPending}
+        pendingScoreActionKey={pendingScoreActionKey}
         cricketSetup={cricketSetup}
         setCricketSetup={setCricketSetup}
         getPlayingMembers={getPlayingMembers}
@@ -2163,6 +2226,7 @@ const LiveTab: React.FC<{
         canCommentary={canCommentary}
         actions={scoreActions}
         addScorePending={addScore.isPending}
+        pendingScoreActionKey={pendingScoreActionKey}
         onAction={(teamId, action) => {
           if (!teamId) { toast.error('Select a team first'); return; }
           addScore.mutate({ teamId, points: action.points, type: action.type, description: action.label });
@@ -2382,10 +2446,13 @@ const LiveTab: React.FC<{
                     }}
                     disabled={addScore.isPending || (game.game_type === 'cricket' ? !cricketState?.batting_team_id : !selectedTeamId)}
                     style={{
+                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 58,
                       padding: '16px 8px', borderRadius: 12, fontWeight: 800, fontSize: 15,
                       border: `2px solid ${action.color}40`, background: `${action.color}15`,
-                      color: action.color, cursor: 'pointer', transition: 'all .15s',
+                      color: action.color, cursor: addScore.isPending ? 'wait' : 'pointer', transition: 'all .15s',
+                      transform: pendingScoreActionKey === scoreActionKey(action.type, action.points) ? 'scale(0.98)' : undefined,
                     }}>
+                    {pendingScoreActionKey === scoreActionKey(action.type, action.points) && <SmallSpinner size={15} color={action.color} />}
                     {action.label}
                   </button>
                 ))}
@@ -2470,7 +2537,7 @@ const LiveTab: React.FC<{
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
                       <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{new Date(s.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
-                      {canScores && <IconBtn icon={<RotateCcw size={12} />} onClick={() => undoScore.mutate(s.id)} title="Undo" size={26} />}
+                      {canScores && <IconBtn icon={<RotateCcw size={12} />} onClick={() => undoScore.mutate(s.id)} title="Undo" size={26} loading={undoScore.isPending && undoScore.variables === s.id} disabled={undoScore.isPending} />}
                     </div>
                   </div>
                 );
@@ -2638,7 +2705,7 @@ const TeamsTab: React.FC<{
                 {canTeams && (
                   <div style={{ display: 'flex', gap: 6 }}>
                     <IconBtn icon={<Edit2 size={14} />} onClick={() => { setEditId(team.id); setForm({ name: team.name, captain_name: team.captain_name ?? '', color_tag: team.color_tag ?? TEAM_COLORS[0] }); }} title="Edit" />
-                    <IconBtn icon={<Trash2 size={14} />} onClick={() => del.mutate(team.id)} color="#ef4444" title="Delete" />
+                    <IconBtn icon={<Trash2 size={14} />} onClick={() => del.mutate(team.id)} color="#ef4444" title="Delete" loading={del.isPending && del.variables === team.id} disabled={del.isPending} />
                   </div>
                 )}
               </div>
@@ -2765,7 +2832,7 @@ const PlayersTab: React.FC<{
                           {canTeams && (
                             <div style={{ display: 'flex', gap: 4 }}>
                               <IconBtn icon={<Edit2 size={12} />} onClick={() => { setEditingId(m.id); setEditDraft({ member_name: m.member_name, role: m.role, jersey_number: m.jersey_number ?? '' }); }} title="Edit" size={28} />
-                              <IconBtn icon={<Trash2 size={12} />} onClick={() => deleteMember.mutate(m.id)} color="#ef4444" title="Remove" size={28} />
+                              <IconBtn icon={<Trash2 size={12} />} onClick={() => deleteMember.mutate(m.id)} color="#ef4444" title="Remove" size={28} loading={deleteMember.isPending && deleteMember.variables === m.id} disabled={deleteMember.isPending} />
                             </div>
                           )}
                         </div>
@@ -3218,7 +3285,7 @@ const PermissionsTab: React.FC<{
                     </div>
                     <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
                       <IconBtn icon={<Edit2 size={12} />} onClick={() => startEdit(perm)} title="Edit" size={28} />
-                      <IconBtn icon={<Trash2 size={12} />} onClick={() => revoke.mutate(perm.id)} color="#ef4444" title="Revoke" size={28} />
+                      <IconBtn icon={<Trash2 size={12} />} onClick={() => revoke.mutate(perm.id)} color="#ef4444" title="Revoke" size={28} loading={revoke.isPending && revoke.variables === perm.id} disabled={revoke.isPending} />
                     </div>
                   </div>
                 );

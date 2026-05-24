@@ -65,6 +65,7 @@ type Props = {
   onAction: (action: CricketScoreAction) => void;
   onWicket: () => void;
   addScorePending: boolean;
+  pendingScoreActionKey: string | null;
   cricketSetup: CricketSetupState;
   setCricketSetup: SetCricketSetup;
   getPlayingMembers: (teamId: string) => MemberRow[];
@@ -168,6 +169,7 @@ export function CricketMatchPage(props: Props) {
         onAction={props.onAction}
         onWicket={props.onWicket}
         addScorePending={props.addScorePending}
+        pendingScoreActionKey={props.pendingScoreActionKey}
         cricketSetup={props.cricketSetup}
         setCricketSetup={props.setCricketSetup}
         teams={props.teams}

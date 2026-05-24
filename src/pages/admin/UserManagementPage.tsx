@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
-import { Users, Search, Ban, CheckCircle, Loader2, Trash2, Key, PauseCircle, Eye, EyeOff, MoreVertical, ShieldAlert } from 'lucide-react';
+import { Users, Search, Ban, CheckCircle, Loader2, Trash2, Key, PauseCircle, Eye, EyeOff, MoreVertical, ShieldAlert, BellRing, Activity, Clock } from 'lucide-react';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +19,7 @@ import {
   AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
-import { formatDistanceToNow } from 'date-fns';
+import { formatDistance, formatDistanceToNow } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { writeAuditLog } from '@/lib/auditLog';
 
@@ -35,6 +35,28 @@ const ROLE_ORDER: Record<string, number> = {
   admin: 2,
   moderator: 3,
   user: 4,
+};
+
+const ONLINE_WINDOW_MS = 2 * 60 * 1000;
+
+const isUserOnline = (lastSeenAt?: string | null, nowMs = Date.now()) => {
+  if (!lastSeenAt) return false;
+  const lastSeenMs = new Date(lastSeenAt).getTime();
+  if (!Number.isFinite(lastSeenMs)) return false;
+  return nowMs - lastSeenMs <= ONLINE_WINDOW_MS;
+};
+
+const formatLastSeen = (lastSeenAt: string, nowMs: number) =>
+  formatDistance(new Date(lastSeenAt), new Date(nowMs), { addSuffix: true });
+
+const formatActiveHours = (seconds?: number | null) => {
+  const totalSeconds = Math.max(0, Number(seconds ?? 0));
+  if (totalSeconds < 60) return '< 1 min';
+
+  const hours = totalSeconds / 3600;
+  if (hours < 1) return `${Math.floor(totalSeconds / 60)} min`;
+  if (hours < 10) return `${hours.toFixed(1)} hrs`;
+  return `${Math.round(hours)} hrs`;
 };
 
 // const ROLE_BADGE: Record<string, string> = {
@@ -67,8 +89,23 @@ const UserManagementPage: React.FC = () => {
   const [banUserId,     setBanUserId]     = useState<string | null>(null);
   const [showMobiles, setShowMobiles] = useState(false);
 
+  const { data: serverNow } = useQuery({
+    queryKey: ['server-time', 'admin-users-activity'],
+    enabled: isSuperAdmin,
+    refetchInterval: 20_000,
+    queryFn: async () => {
+      const { data, error } = await (supabase as any).rpc('get_server_time');
+      if (error) throw error;
+      const serverMs = new Date(data as string).getTime();
+      return Number.isFinite(serverMs) ? serverMs : Date.now();
+    },
+  });
+
+  const activityNowMs = serverNow ?? Date.now();
+
   const { data: users = [], isLoading } = useQuery({
     queryKey: ['all-users', filterStatus, currentVillage?.id, isSuperAdmin],
+    refetchInterval: isSuperAdmin ? 20_000 : false,
     queryFn: async () => {
       let q = supabase
         .from('profiles')
@@ -119,6 +156,55 @@ const UserManagementPage: React.FC = () => {
 
       return result;
     },
+  });
+
+  const { data: registrationRecipients = [], isLoading: recipientsLoading } = useQuery({
+    queryKey: ['registration-notification-recipients', currentVillage?.id],
+    enabled: isSuperAdmin && !!currentVillage?.id,
+    queryFn: async () => {
+      const { data, error } = await (supabase as any)
+        .from('registration_notification_recipients')
+        .select('user_id, village_id, enabled')
+        .eq('village_id', currentVillage!.id)
+        .eq('enabled', true);
+
+      if (error) throw error;
+      return (data ?? []) as Array<{ user_id: string; village_id: string | null; enabled: boolean }>;
+    },
+  });
+
+  const registrationRecipientIds = new Set(registrationRecipients.map((recipient) => recipient.user_id));
+
+  const toggleRegistrationRecipient = useMutation({
+    mutationFn: async ({ userId, enabled }: { userId: string; enabled: boolean; userName?: string }) => {
+      if (!isSuperAdmin) throw new Error('Only super admins can change registration alerts');
+      if (!currentVillage?.id) throw new Error('Select a village first');
+
+      if (enabled) {
+        const { error } = await (supabase as any)
+          .from('registration_notification_recipients')
+          .upsert({
+            user_id: userId,
+            village_id: currentVillage.id,
+            enabled: true,
+            selected_by: currentUser?.id ?? null,
+          }, { onConflict: 'user_id,village_id' });
+        if (error) throw error;
+        return;
+      }
+
+      const { error } = await (supabase as any)
+        .from('registration_notification_recipients')
+        .update({ enabled: false, selected_by: currentUser?.id ?? null })
+        .eq('user_id', userId)
+        .eq('village_id', currentVillage.id);
+      if (error) throw error;
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['registration-notification-recipients'] });
+      toast.success(variables.enabled ? 'Admin will receive registration alerts' : 'Registration alerts disabled for admin');
+    },
+    onError: (error: Error) => toast.error(error.message || 'Failed to update registration alerts'),
   });
 
   const updateStatus = useMutation({
@@ -279,6 +365,9 @@ const UserManagementPage: React.FC = () => {
     return u.full_name?.toLowerCase().includes(search.toLowerCase()) ||
       u.mobile_number?.includes(search);
   });
+  const activeNowCount = (users as any[]).filter((u: any) => isUserOnline(u.last_seen_at, activityNowMs)).length;
+  const inactiveCount = Math.max(0, (users as any[]).length - activeNowCount);
+  const alertEligibleAdmins = (users as any[]).filter((u: any) => u._topRole === 'admin' && u.status === 'active');
 
   const deleteTarget  = (users as any[]).find((u: any) => u.user_id === deleteUserId);
   const resetTarget   = (users as any[]).find((u: any) => u.user_id === resetUserId);
@@ -356,6 +445,78 @@ const UserManagementPage: React.FC = () => {
         </div>
       )}
 
+      {isSuperAdmin && (
+        <div className="mb-4 grid gap-3">
+          <div className="grid grid-cols-3 gap-2">
+            <div className="rounded-lg border bg-card p-3">
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <Activity size={13} className="text-green-600" />
+                Active now
+              </div>
+              <p className="mt-1 text-xl font-bold text-foreground">{activeNowCount}</p>
+            </div>
+            <div className="rounded-lg border bg-card p-3">
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <Users size={13} className="text-muted-foreground" />
+                Not active
+              </div>
+              <p className="mt-1 text-xl font-bold text-foreground">{inactiveCount}</p>
+            </div>
+            <div className="rounded-lg border bg-card p-3">
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <BellRing size={13} className="text-primary" />
+                Alert admins
+              </div>
+              <p className="mt-1 text-xl font-bold text-foreground">{registrationRecipientIds.size}</p>
+            </div>
+          </div>
+
+          <div className="rounded-lg border bg-card p-3">
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-sm font-semibold text-foreground">New Registration Alerts</h2>
+                <p className="text-xs text-muted-foreground">Super admins always get alerts. Choose active admins who should also receive them.</p>
+              </div>
+              {recipientsLoading && <Loader2 size={16} className="animate-spin text-muted-foreground" />}
+            </div>
+
+            {alertEligibleAdmins.length === 0 ? (
+              <p className="py-2 text-xs text-muted-foreground">No active admins available for alert access.</p>
+            ) : (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {alertEligibleAdmins.map((admin: any) => {
+                  const enabled = registrationRecipientIds.has(admin.user_id);
+                  const updating = toggleRegistrationRecipient.isPending && toggleRegistrationRecipient.variables?.userId === admin.user_id;
+
+                  return (
+                    <button
+                      type="button"
+                      key={admin.user_id}
+                      disabled={updating}
+                      onClick={() => toggleRegistrationRecipient.mutate({ userId: admin.user_id, userName: admin.full_name, enabled: !enabled })}
+                      className={cn(
+                        'flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors disabled:opacity-60',
+                        enabled ? 'border-primary/40 bg-primary/10' : 'border-border hover:bg-muted/40'
+                      )}
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-sm font-medium text-foreground">{admin.full_name}</span>
+                        <span className="block text-[11px] text-muted-foreground">{enabled ? 'Will receive signup alerts' : 'Alerts off'}</span>
+                      </span>
+                      {updating ? (
+                        <Loader2 size={15} className="animate-spin text-primary" />
+                      ) : (
+                        <BellRing size={15} className={enabled ? 'text-primary' : 'text-muted-foreground'} />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Search & Filter */}
       <div className="flex gap-2 mb-4">
         <div className="relative flex-1 min-w-0">
@@ -394,6 +555,7 @@ const UserManagementPage: React.FC = () => {
               const isFemale   = u.gender === 'Female';
               const isRoleUpdating = assignRole.isPending && assignRole.variables?.userId === u.user_id;
               const isProtectionUpdating = toggleRoleProtection.isPending && toggleRoleProtection.variables?.userId === u.user_id;
+              const online = isUserOnline(u.last_seen_at, activityNowMs);
 
               return (
                 <div key={u.id} className="flex items-center gap-3 p-3 sm:p-4 hover:bg-muted/30 transition-colors">
@@ -435,6 +597,17 @@ const UserManagementPage: React.FC = () => {
                       <span className="text-[10px] text-muted-foreground">
                         {formatDistanceToNow(new Date(u.created_at), { addSuffix: true })}
                       </span>
+                      {isSuperAdmin && (
+                        <>
+                          <span className={cn('text-[10px] font-medium', online ? 'text-green-600' : 'text-muted-foreground')}>
+                            {online ? 'Active now' : (u.last_seen_at ? `Last active ${formatLastSeen(u.last_seen_at, activityNowMs)}` : 'Not active yet')}
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                            <Clock size={10} />
+                            {formatActiveHours(u.active_seconds_total)}
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
 

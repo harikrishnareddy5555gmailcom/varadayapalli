@@ -82,6 +82,7 @@ export type CricketScoreAction = {
   points: number;
   type: string;
   color: string;
+  pendingKey?: string;
 };
 
 export type CricketTeamScoreSummary = {
