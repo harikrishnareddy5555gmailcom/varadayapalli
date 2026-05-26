@@ -16,6 +16,7 @@ type PushBody = {
   actionUrl?: string | null;
   referenceId?: string | null;
   excludeUserId?: string | null;
+  audience?: "registration_admins";
 };
 
 type ServiceAccount = {
@@ -23,6 +24,18 @@ type ServiceAccount = {
   private_key: string;
   project_id?: string;
 };
+
+const ANDROID_NOTIFICATION_CHANNEL_ID = "village_alerts";
+
+class FcmSendError extends Error {
+  disableToken: boolean;
+
+  constructor(message: string, disableToken: boolean) {
+    super(message);
+    this.name = "FcmSendError";
+    this.disableToken = disableToken;
+  }
+}
 
 const roleRank: Record<string, number> = {
   super_admin: 1,
@@ -71,7 +84,12 @@ serve(async (req) => {
       return json({ error: "Missing villageId or userId" }, 400);
     }
 
-    if (body.villageId) {
+    const isRegistrationAdminAlert = body.type === "new_registration" && body.audience === "registration_admins";
+
+    if (isRegistrationAdminAlert) {
+      const allowed = await canSendRegistrationAlert(adminClient, authData.user.id, body.villageId, body.referenceId);
+      if (!allowed) return json({ error: "Forbidden" }, 403);
+    } else if (body.villageId) {
       const allowed = await canSendForVillage(adminClient, authData.user.id, body.villageId);
       if (!allowed) return json({ error: "Forbidden" }, 403);
     } else if (body.userId !== authData.user.id) {
@@ -80,10 +98,14 @@ serve(async (req) => {
 
     let tokenQuery = adminClient
       .from("user_push_tokens")
-      .select("token")
+      .select("token, user_id")
       .eq("enabled", true);
 
-    if (body.userId) {
+    if (isRegistrationAdminAlert) {
+      const recipientIds = await getRegistrationAlertRecipientIds(adminClient, body.villageId);
+      if (recipientIds.length === 0) return json({ sent: 0, failed: 0 });
+      tokenQuery = tokenQuery.in("user_id", recipientIds);
+    } else if (body.userId) {
       tokenQuery = tokenQuery.eq("user_id", body.userId);
     } else {
       tokenQuery = tokenQuery.eq("village_id", body.villageId);
@@ -129,7 +151,10 @@ serve(async (req) => {
 
     const failedTokens = results
       .map((result, index) => ({ result, token: tokens[index] }))
-      .filter(({ result }) => result.status === "rejected")
+      .filter(({ result }) => {
+        if (result.status !== "rejected") return false;
+        return result.reason instanceof FcmSendError && result.reason.disableToken;
+      })
       .map(({ token }) => token);
 
     if (failedTokens.length > 0) {
@@ -161,6 +186,43 @@ async function canSendForVillage(adminClient: ReturnType<typeof createClient>, u
   return Boolean(profile) || topRole === "super_admin" || topRole === "admin" || topRole === "moderator";
 }
 
+async function canSendRegistrationAlert(
+  adminClient: ReturnType<typeof createClient>,
+  userId: string,
+  villageId?: string | null,
+  referenceId?: string | null,
+) {
+  if (!villageId || !referenceId || referenceId !== userId) return false;
+
+  const { data: profile } = await adminClient
+    .from("profiles")
+    .select("user_id")
+    .eq("user_id", userId)
+    .eq("village_id", villageId)
+    .eq("status", "pending")
+    .maybeSingle();
+
+  return Boolean(profile);
+}
+
+async function getRegistrationAlertRecipientIds(adminClient: ReturnType<typeof createClient>, villageId?: string | null) {
+  const [{ data: superAdmins }, { data: selectedAdmins }] = await Promise.all([
+    adminClient.from("user_roles").select("user_id").eq("role", "super_admin"),
+    adminClient
+      .from("registration_notification_recipients")
+      .select("user_id")
+      .eq("enabled", true)
+      .eq("village_id", villageId),
+  ]);
+
+  return [
+    ...new Set([
+      ...(superAdmins ?? []).map((row: { user_id: string }) => row.user_id),
+      ...(selectedAdmins ?? []).map((row: { user_id: string }) => row.user_id),
+    ]),
+  ];
+}
+
 async function sendFcmMessage({
   accessToken,
   projectId,
@@ -190,13 +252,23 @@ async function sendFcmMessage({
         android: {
           priority: "HIGH",
           notification: {
-            channel_id: "village_updates",
+            channel_id: ANDROID_NOTIFICATION_CHANNEL_ID,
             sound: "default",
+            default_sound: true,
+            default_vibrate_timings: true,
           },
         },
         apns: {
+          headers: {
+            "apns-push-type": "alert",
+            "apns-priority": "10",
+          },
           payload: {
             aps: {
+              alert: {
+                title,
+                body: message,
+              },
               sound: "default",
             },
           },
@@ -207,7 +279,23 @@ async function sendFcmMessage({
 
   if (!response.ok) {
     const text = await response.text();
-    throw new Error(`FCM send failed (${response.status}): ${text}`);
+    console.error("FCM send failed", { status: response.status, body: text, token, title, message });
+    throw new FcmSendError(`FCM send failed (${response.status}): ${text}`, shouldDisableToken(response.status, text));
+  }
+}
+
+function shouldDisableToken(status: number, responseText: string) {
+  if (status === 404 || status === 410) return true;
+  if (status !== 400) return false;
+
+  try {
+    const parsed = JSON.parse(responseText);
+    const details = Array.isArray(parsed?.error?.details) ? parsed.error.details : [];
+    return details.some((detail: { errorCode?: string }) =>
+      ["UNREGISTERED", "INVALID_ARGUMENT", "SENDER_ID_MISMATCH"].includes(detail.errorCode ?? ""),
+    );
+  } catch {
+    return responseText.includes("UNREGISTERED") || responseText.includes("SENDER_ID_MISMATCH");
   }
 }
 

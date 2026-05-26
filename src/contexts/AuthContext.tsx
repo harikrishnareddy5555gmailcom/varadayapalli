@@ -514,6 +514,7 @@ import React, { createContext, useContext, useEffect, useState, useRef } from 'r
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/services/supabaseService';
 import type { Database } from '@/integrations/supabase/types';
+import { sendPushNotification } from '@/lib/pushNotifications';
 
 type Profile = Database['public']['Tables']['profiles']['Row'];
 type AppRole = 'super_admin' | 'admin' | 'moderator' | 'user';
@@ -878,6 +879,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         });
 
       if (profileError) return { error: friendlySignUpError(profileError) };
+
+      await sendPushNotification({
+        villageId,
+        title: 'New registration',
+        message: `${fullName.trim() || 'A new member'} is waiting for approval.`,
+        type: 'new_registration',
+        actionUrl: '/admin/users',
+        referenceId: user.id,
+        excludeUserId: user.id,
+        audience: 'registration_admins',
+      }).catch((pushError) => {
+        console.error('New registration push failed', pushError);
+      });
 
       // 3️⃣ ASSIGN DEFAULT ROLE
       const { error: roleError } = await supabase

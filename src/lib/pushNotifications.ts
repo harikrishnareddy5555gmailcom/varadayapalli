@@ -29,10 +29,12 @@ export interface SendPushArgs {
   actionUrl?: string | null;
   referenceId?: string | null;
   excludeUserId?: string | null;
+  audience?: 'registration_admins';
 }
 
 const nativeListenerHandles: Array<{ remove: () => Promise<void> }> = [];
 const TOKEN_SAVE_RETRY_DELAYS = [0, 1500, 4000];
+const ANDROID_NOTIFICATION_CHANNEL_ID = 'village_alerts';
 
 let activeToken: string | null = null;
 let listenersReady = false;
@@ -106,13 +108,19 @@ export async function clearPushListeners() {
 
 export async function sendPushNotification(args: SendPushArgs) {
   try {
-    const { error } = await supabase.functions.invoke('send-push-notification', {
+    const { data, error } = await supabase.functions.invoke('send-push-notification', {
       body: args,
     });
 
     if (error) {
+      console.error('Push notification request failed', error, args);
+      throw error;
     }
+
+    return data;
   } catch (error) {
+    console.error('Failed to invoke send-push-notification', error, args);
+    throw error;
   }
 }
 
@@ -132,6 +140,7 @@ async function ensurePushListeners({
   });
 
   const registrationErrorHandle = await PushNotifications.addListener('registrationError', (error) => {
+    console.error('Push registration failed', error);
     toast.error('Could not register this device for notifications.');
   });
 
@@ -175,9 +184,9 @@ async function ensurePushChannel() {
 
   try {
     await (LocalNotifications as any).createChannel?.({
-      id: 'village_updates',
-      name: 'Village Updates',
-      description: 'Village app updates and alerts',
+      id: ANDROID_NOTIFICATION_CHANNEL_ID,
+      name: 'Village Alerts',
+      description: 'Important village app updates and alerts',
       importance: 5,
       visibility: 1,
       sound: 'default',
@@ -186,9 +195,9 @@ async function ensurePushChannel() {
     });
 
     await (PushNotifications as any).createChannel?.({
-      id: 'village_updates',
-      name: 'Village Updates',
-      description: 'Village app updates and alerts',
+      id: ANDROID_NOTIFICATION_CHANNEL_ID,
+      name: 'Village Alerts',
+      description: 'Important village app updates and alerts',
       importance: 5,
       visibility: 1,
       sound: 'default',
@@ -219,7 +228,7 @@ export async function showMobileNotification({
         title: title || 'Village update',
         body: body || '',
         extra: data,
-        channelId: 'village_updates',
+        channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
         sound: 'default',
       },
     ],
