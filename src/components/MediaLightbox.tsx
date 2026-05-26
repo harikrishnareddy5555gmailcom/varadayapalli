@@ -22,6 +22,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const [imageLoading, setImageLoading] = useState(true);
   const viewerRef = useRef<HTMLDivElement>(null);
+  const touchRef = useRef<{ distance: number; zoom: number; x: number; y: number; lastTap: number } | null>(null);
 
   useOverlayBackNavigation(true, onClose, 'media-lightbox');
 
@@ -67,6 +68,54 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
     if (isPanning) setPan({ x: e.clientX - panStart.x, y: e.clientY - panStart.y });
   };
   const onMouseUp = () => setIsPanning(false);
+  const getTouchDistance = (touches: React.TouchList) => {
+    const dx = touches[0].clientX - touches[1].clientX;
+    const dy = touches[0].clientY - touches[1].clientY;
+    return Math.sqrt(dx * dx + dy * dy);
+  };
+  const onTouchStart = (e: React.TouchEvent) => {
+    if (current?.type !== 'image') return;
+    if (e.touches.length === 2) {
+      touchRef.current = {
+        distance: getTouchDistance(e.touches),
+        zoom,
+        x: pan.x,
+        y: pan.y,
+        lastTap: touchRef.current?.lastTap ?? 0,
+      };
+      return;
+    }
+    if (e.touches.length === 1) {
+      const now = Date.now();
+      const lastTap = touchRef.current?.lastTap ?? 0;
+      if (now - lastTap < 280) {
+        reset();
+        setZoom(z => (z > 1 ? 1 : 2));
+      }
+      touchRef.current = {
+        distance: 0,
+        zoom,
+        x: e.touches[0].clientX - pan.x,
+        y: e.touches[0].clientY - pan.y,
+        lastTap: now,
+      };
+    }
+  };
+  const onTouchMove = (e: React.TouchEvent) => {
+    if (current?.type !== 'image' || !touchRef.current) return;
+    e.preventDefault();
+    if (e.touches.length === 2 && touchRef.current.distance > 0) {
+      const scale = getTouchDistance(e.touches) / touchRef.current.distance;
+      setZoom(Math.min(Math.max(touchRef.current.zoom * scale, 1), 4));
+      return;
+    }
+    if (e.touches.length === 1 && zoom > 1) {
+      setPan({
+        x: e.touches[0].clientX - touchRef.current.x,
+        y: e.touches[0].clientY - touchRef.current.y,
+      });
+    }
+  };
 
   if (typeof document === 'undefined') return null;
 
@@ -134,6 +183,8 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
         onMouseMove={onMouseMove}
         onMouseUp={onMouseUp}
         onMouseLeave={onMouseUp}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
         onClick={(e) => e.stopPropagation()}
         style={{ cursor: zoom > 1 ? (isPanning ? 'grabbing' : 'grab') : 'default' }}
       >

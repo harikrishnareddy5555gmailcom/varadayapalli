@@ -25,8 +25,6 @@ type ServiceAccount = {
   project_id?: string;
 };
 
-const ANDROID_NOTIFICATION_CHANNEL_ID = "village_alerts";
-
 class FcmSendError extends Error {
   disableToken: boolean;
 
@@ -120,6 +118,12 @@ serve(async (req) => {
 
     const tokens = [...new Set((tokenRows ?? []).map((row: { token: string }) => row.token).filter(Boolean))];
     if (tokens.length === 0) {
+      console.log("No push tokens found", {
+        villageId: body.villageId ?? null,
+        userId: body.userId ?? null,
+        type: body.type ?? "general",
+        audience: body.audience ?? null,
+      });
       return json({ sent: 0, failed: 0 });
     }
 
@@ -160,6 +164,13 @@ serve(async (req) => {
     if (failedTokens.length > 0) {
       await adminClient.from("user_push_tokens").update({ enabled: false }).in("token", failedTokens);
     }
+
+    console.log("Push notification result", {
+      requested: tokens.length,
+      sent: tokens.length - failedTokens.length,
+      failed: failedTokens.length,
+      type: body.type ?? "general",
+    });
 
     return json({ sent: tokens.length - failedTokens.length, failed: failedTokens.length });
   } catch (error) {
@@ -252,10 +263,11 @@ async function sendFcmMessage({
         android: {
           priority: "HIGH",
           notification: {
-            channel_id: ANDROID_NOTIFICATION_CHANNEL_ID,
             sound: "default",
             default_sound: true,
             default_vibrate_timings: true,
+            notification_priority: "PRIORITY_HIGH",
+            visibility: "PUBLIC",
           },
         },
         apns: {
@@ -343,11 +355,16 @@ async function getFcmAccessToken() {
 
 function getServiceAccount(): ServiceAccount {
   const raw = Deno.env.get("FCM_SERVICE_ACCOUNT_JSON");
-  if (!raw) {
-    throw new Error("Missing FCM_SERVICE_ACCOUNT_JSON secret");
+  if (raw) {
+    return JSON.parse(raw) as ServiceAccount;
   }
 
-  return JSON.parse(raw) as ServiceAccount;
+  const base64 = Deno.env.get("FCM_SERVICE_ACCOUNT_JSON_BASE64");
+  if (!base64) {
+    throw new Error("Missing FCM_SERVICE_ACCOUNT_JSON or FCM_SERVICE_ACCOUNT_JSON_BASE64 secret");
+  }
+
+  return JSON.parse(atob(base64)) as ServiceAccount;
 }
 
 async function signJwt(header: Record<string, unknown>, payload: Record<string, unknown>, privateKeyPem: string) {

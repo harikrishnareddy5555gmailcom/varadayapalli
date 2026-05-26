@@ -19,6 +19,7 @@ import {
   setBiometricLockEnabled,
   setPinLock,
 } from '@/lib/appSecurity';
+import MediaLightbox from '@/components/MediaLightbox';
 
 const ProfilePage: React.FC = () => {
   const { profile, role, refreshProfile } = useAuth();
@@ -37,6 +38,7 @@ const ProfilePage: React.FC = () => {
   const [showNew, setShowNew] = useState(false);
   const [showConfirm, setShowConfirm] = useState(false);
   const [securitySettings, setSecuritySettings] = useState(() => getAppSecuritySettings());
+  const [avatarZoomOpen, setAvatarZoomOpen] = useState(false);
   const [settingBiometric, setSettingBiometric] = useState(false);
   const [appPin, setAppPin] = useState('');
   const [confirmAppPin, setConfirmAppPin] = useState('');
@@ -190,6 +192,16 @@ const ProfilePage: React.FC = () => {
             <div className="absolute -bottom-1 -right-1 w-7 h-7 bg-primary rounded-full flex items-center justify-center border-2 border-background pointer-events-none">
               {uploading ? <Loader2 size={12} className="text-primary-foreground animate-spin" /> : <Camera size={12} className="text-primary-foreground" />}
             </div>
+            {profile.avatar_url && (
+              <button
+                type="button"
+                onClick={() => setAvatarZoomOpen(true)}
+                className="absolute -bottom-1 -left-1 w-7 h-7 bg-background rounded-full flex items-center justify-center border-2 border-primary/30 text-primary shadow-sm"
+                aria-label="View profile photo"
+              >
+                <Eye size={12} />
+              </button>
+            )}
           </div>
           <div className="text-center sm:text-left flex-1">
             <h2 className="text-2xl font-bold text-foreground">{profile.full_name}</h2>
@@ -497,6 +509,9 @@ const ProfilePage: React.FC = () => {
           <span className="text-xs text-muted-foreground">Joined {formatIndiaMonthYear(profile.created_at)}</span>
         </div>
       </div>
+      {avatarZoomOpen && profile.avatar_url && (
+        <MediaLightbox items={[{ url: profile.avatar_url, type: 'image' }]} onClose={() => setAvatarZoomOpen(false)} />
+      )}
     </div>
   );
 };

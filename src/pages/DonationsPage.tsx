@@ -1103,6 +1103,7 @@ import { cn } from '@/lib/utils';
 import { compressImage } from '@/lib/imageCompression';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 import { formatIndiaDate, formatIndiaDateTime, getIndiaTodayDateInputValue } from '@/lib/dateTime';
+import MediaLightbox, { MediaItem } from '@/components/MediaLightbox';
 
 // ─── Bilingual labels (Telugu + English) ─────────────────────────────────────
 const LABELS = {
@@ -1926,6 +1927,7 @@ const SearchBar: React.FC<{ value: string; onChange: (v: string) => void; placeh
 // ─── Image Gallery with lightbox ──────────────────────────────────────────────
 const ImageGallery: React.FC<{ urls: string[] }> = ({ urls }) => {
   const [lb, setLb] = useState<number | null>(null);
+  const items: MediaItem[] = urls.map((url) => ({ url, type: 'image' }));
   if (!urls.length) return null;
   return (
     <>
@@ -1941,20 +1943,7 @@ const ImageGallery: React.FC<{ urls: string[] }> = ({ urls }) => {
         ))}
       </div>
       {lb !== null && (
-        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setLb(null)}>
-          <button onClick={() => setLb(null)} className="absolute top-4 right-4 w-9 h-9 bg-white/20 rounded-full flex items-center justify-center text-white hover:bg-white/30 transition-colors z-10">
-            <X size={18} />
-          </button>
-          <img src={urls[lb]} alt="" className="max-w-full max-h-[80vh] rounded-2xl object-contain" onClick={e => e.stopPropagation()} />
-          {urls.length > 1 && (
-            <div className="absolute bottom-6 flex gap-2">
-              {urls.map((_, i) => (
-                <button key={i} onClick={e => { e.stopPropagation(); setLb(i); }}
-                  className={cn('w-2 h-2 rounded-full transition-colors', i === lb ? 'bg-white' : 'bg-white/40')} />
-              ))}
-            </div>
-          )}
-        </div>
+        <MediaLightbox items={items} initialIndex={lb} onClose={() => setLb(null)} />
       )}
     </>
   );
@@ -1979,13 +1968,7 @@ const QRDisplay: React.FC<{ qrCodeUrl: string; upiId: string | null }> = ({ qrCo
         </div>
       </div>
       {zoom && (
-        <div className="fixed inset-0 z-50 bg-black/85 flex items-center justify-center p-4" onClick={() => setZoom(false)}>
-          <button onClick={() => setZoom(false)} className="absolute top-4 right-4 w-9 h-9 bg-white/20 rounded-full flex items-center justify-center text-white"><X size={18} /></button>
-          <div className="bg-white rounded-2xl p-6 flex flex-col items-center gap-3 max-w-xs w-full" onClick={e => e.stopPropagation()}>
-            <img src={qrCodeUrl} alt="QR" className="w-64 h-64 object-contain" />
-            {upiId && <p className="font-mono font-bold text-center">{upiId}</p>}
-          </div>
-        </div>
+        <MediaLightbox items={[{ url: qrCodeUrl, type: 'image' }]} onClose={() => setZoom(false)} />
       )}
     </>
   );
@@ -2171,6 +2154,7 @@ const CampaignDetailView: React.FC<{
   const [dateF,  setDateF]              = useState<DateFilter>('all');
   const [amtF,   setAmtF]               = useState<AmountFilter>('all');
   const [tab,    setTab]                = useState('donations');
+  const [proofZoomUrl, setProofZoomUrl] = useState<string | null>(null);
   const c = col(colorIndex);
   const progress = campaign.target_amount ? Math.min((stats.totalDonations / campaign.target_amount) * 100, 100) : null;
 
@@ -2305,7 +2289,7 @@ const CampaignDetailView: React.FC<{
                 <div className="flex items-center gap-1.5 flex-shrink-0">
                   <div className="text-right">
                     <p className="font-bold text-emerald-600 text-sm">{fmt(Number(d.amount))}</p>
-                    {d.proof_url && <a href={d.proof_url} target="_blank" rel="noreferrer" className="text-xs text-primary flex items-center gap-0.5 mt-0.5"><Eye size={10} />{T.proof}</a>}
+                    {d.proof_url && <button type="button" onClick={() => setProofZoomUrl(d.proof_url)} className="text-xs text-primary flex items-center gap-0.5 mt-0.5"><Eye size={10} />{T.proof}</button>}
                   </div>
                   {canEdit && <button onClick={() => onEditDonation(d)} className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"><Edit size={13} /></button>}
                   {canDelete && <button onClick={() => onDeleteDonation(d)} className="p-1.5 rounded-lg hover:bg-red-50 text-muted-foreground hover:text-red-500"><Trash2 size={13} /></button>}
@@ -2335,7 +2319,7 @@ const CampaignDetailView: React.FC<{
                 <div className="flex items-center gap-1.5 flex-shrink-0">
                   <div className="text-right">
                     <p className="font-bold text-red-500 text-sm">-{fmt(Number(e.amount))}</p>
-                    {e.proof_url && <a href={e.proof_url} target="_blank" rel="noreferrer" className="text-xs text-primary flex items-center gap-0.5 mt-0.5"><Eye size={10} />రుజువు</a>}
+                    {e.proof_url && <button type="button" onClick={() => setProofZoomUrl(e.proof_url)} className="text-xs text-primary flex items-center gap-0.5 mt-0.5"><Eye size={10} />రుజువు</button>}
                   </div>
                   {canEdit && <button onClick={() => onEditExpense(e)} className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground"><Edit size={13} /></button>}
                   {canDelete && <button onClick={() => onDeleteExpense(e)} className="p-1.5 rounded-lg hover:bg-red-50 text-muted-foreground hover:text-red-500"><Trash2 size={13} /></button>}
@@ -2366,6 +2350,9 @@ const CampaignDetailView: React.FC<{
           </div>
         </TabsContent>
       </Tabs>
+      {proofZoomUrl && (
+        <MediaLightbox items={[{ url: proofZoomUrl, type: 'image' }]} onClose={() => setProofZoomUrl(null)} />
+      )}
     </div>
   );
 };
@@ -2557,6 +2544,7 @@ const DonationDialog: React.FC<{
   const blank = { donor_name: '', amount: '', date: getIndiaTodayDateInputValue(), payment_method: 'cash', proof_url: '', notes: '', is_anonymous: false, campaign_id: defaultCampaignId ?? campaigns[0]?.id ?? '' };
   const [form, setForm] = useState(blank);
   const [uploading, setUploading] = useState(false);
+  const [proofZoomUrl, setProofZoomUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const set = (k: string, v: unknown) => setForm(p => ({ ...p, [k]: v }));
 
@@ -2621,7 +2609,7 @@ const DonationDialog: React.FC<{
               className={cn('mt-1.5 w-full flex items-center justify-center gap-2 px-3 py-2.5 border-2 border-dashed rounded-xl text-sm transition-colors', form.proof_url ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-border text-muted-foreground hover:bg-muted')}>
               {uploading ? <><Loader2 size={14} className="animate-spin" />{T.uploading}</> : form.proof_url ? <><CheckCircle size={14} />{T.uploaded}</> : <><Upload size={14} />{T.uploadProof}</>}
             </button>
-            {form.proof_url && <a href={form.proof_url} target="_blank" rel="noreferrer" className="text-xs text-primary flex items-center gap-1 mt-1"><Eye size={11} />{T.viewProof}</a>}
+            {form.proof_url && <button type="button" onClick={() => setProofZoomUrl(form.proof_url)} className="text-xs text-primary flex items-center gap-1 mt-1"><Eye size={11} />{T.viewProof}</button>}
             <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={upload} />
           </div>
           <div><Label className="text-sm font-medium">{T.notes}</Label><Textarea value={form.notes} onChange={e => set('notes', e.target.value)} placeholder={T.optionalNotes} className="mt-1.5" rows={2} /></div>
@@ -2634,6 +2622,9 @@ const DonationDialog: React.FC<{
           </Button>
         </DialogFooter>
       </DialogContent>
+      {proofZoomUrl && (
+        <MediaLightbox items={[{ url: proofZoomUrl, type: 'image' }]} onClose={() => setProofZoomUrl(null)} />
+      )}
     </Dialog>
   );
 };
@@ -2651,6 +2642,7 @@ const ExpenseDialog: React.FC<{
   const blank = { description: '', amount: '', date: getIndiaTodayDateInputValue(), category: 'General', notes: '', proof_url: '', campaign_id: defaultCampaignId ?? campaigns[0]?.id ?? '' };
   const [form, setForm] = useState(blank);
   const [uploading, setUploading] = useState(false);
+  const [proofZoomUrl, setProofZoomUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const set = (k: string, v: string) => setForm(p => ({ ...p, [k]: v }));
 
@@ -2705,7 +2697,7 @@ const ExpenseDialog: React.FC<{
               className={cn('mt-1.5 w-full flex items-center justify-center gap-2 px-3 py-2.5 border-2 border-dashed rounded-xl text-sm transition-colors', form.proof_url ? 'border-emerald-300 bg-emerald-50 text-emerald-700' : 'border-border text-muted-foreground hover:bg-muted')}>
               {uploading ? <><Loader2 size={14} className="animate-spin" />{T.uploading}</> : form.proof_url ? <><CheckCircle size={14} />{T.uploaded}</> : <><Upload size={14} />{T.uploadReceipt}</>}
             </button>
-            {form.proof_url && <a href={form.proof_url} target="_blank" rel="noreferrer" className="text-xs text-primary flex items-center gap-1 mt-1"><Eye size={11} />{T.viewProof}</a>}
+            {form.proof_url && <button type="button" onClick={() => setProofZoomUrl(form.proof_url)} className="text-xs text-primary flex items-center gap-1 mt-1"><Eye size={11} />{T.viewProof}</button>}
             <input ref={fileRef} type="file" accept="image/*,.pdf" className="hidden" onChange={upload} />
           </div>
           <div><Label className="text-sm font-medium">{T.notes}</Label><Textarea value={form.notes} onChange={e => set('notes', e.target.value)} placeholder={T.optionalNotes} className="mt-1.5" rows={2} /></div>
@@ -2718,6 +2710,9 @@ const ExpenseDialog: React.FC<{
           </Button>
         </DialogFooter>
       </DialogContent>
+      {proofZoomUrl && (
+        <MediaLightbox items={[{ url: proofZoomUrl, type: 'image' }]} onClose={() => setProofZoomUrl(null)} />
+      )}
     </Dialog>
   );
 };

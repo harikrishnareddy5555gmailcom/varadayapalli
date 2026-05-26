@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Loader2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import MediaLightbox from '@/components/MediaLightbox';
 
 interface Member {
   user_id: string;
@@ -146,6 +147,7 @@ const MembersPage: React.FC = () => {
 };
 
 const MemberCard: React.FC<{ member: Member; isSuperAdmin: boolean }> = ({ member, isSuperAdmin }) => {
+  const [avatarZoomOpen, setAvatarZoomOpen] = useState(false);
   const initials = member.full_name
     ?.split(' ')
     .map(w => w[0])
@@ -163,15 +165,22 @@ const MemberCard: React.FC<{ member: Member; isSuperAdmin: boolean }> = ({ membe
   return (
     <div className="vcp-card p-4 flex gap-3 hover:shadow-card-hover transition-shadow">
       <div className="flex-shrink-0">
-        <Avatar className="w-14 h-14 ring-2 ring-primary/10">
-          <AvatarImage src={member.avatar_url ?? ''} alt={member.full_name} />
-          <AvatarFallback className={cn(
-            'font-bold text-lg',
-            isFemale ? 'bg-pink-100 text-pink-700' : 'bg-primary/10 text-primary'
-          )}>
-            {initials}
-          </AvatarFallback>
-        </Avatar>
+        <button
+          type="button"
+          disabled={!member.avatar_url}
+          onClick={() => member.avatar_url && setAvatarZoomOpen(true)}
+          className={cn('rounded-full', member.avatar_url && 'cursor-zoom-in')}
+        >
+          <Avatar className="w-14 h-14 ring-2 ring-primary/10">
+            <AvatarImage src={member.avatar_url ?? ''} alt={member.full_name} />
+            <AvatarFallback className={cn(
+              'font-bold text-lg',
+              isFemale ? 'bg-pink-100 text-pink-700' : 'bg-primary/10 text-primary'
+            )}>
+              {initials}
+            </AvatarFallback>
+          </Avatar>
+        </button>
       </div>
 
       <div className="flex-1 min-w-0">
@@ -228,6 +237,9 @@ const MemberCard: React.FC<{ member: Member; isSuperAdmin: boolean }> = ({ membe
           </div>
         ) : null}
       </div>
+      {avatarZoomOpen && member.avatar_url && (
+        <MediaLightbox items={[{ url: member.avatar_url, type: 'image' }]} onClose={() => setAvatarZoomOpen(false)} />
+      )}
     </div>
   );
 };

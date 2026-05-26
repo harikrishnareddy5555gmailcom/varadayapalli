@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
+import MediaLightbox from '@/components/MediaLightbox';
 
 const VillagePaymentSettingsPage: React.FC = () => {
   const { user, role } = useAuth();
@@ -19,6 +20,7 @@ const VillagePaymentSettingsPage: React.FC = () => {
   const [upiId, setUpiId] = useState('');
   const [qrFile, setQrFile] = useState<File | null>(null);
   const [qrPreview, setQrPreview] = useState<string | null>(null);
+  const [zoomQrUrl, setZoomQrUrl] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
   const { data: village, isLoading } = useQuery({
@@ -109,11 +111,17 @@ const VillagePaymentSettingsPage: React.FC = () => {
           <div className="mt-1.5 space-y-3">
             {(qrPreview || (village as any)?.qr_code_url) && (
               <div className="relative inline-block">
-                <img
-                  src={qrPreview ?? (village as any)?.qr_code_url}
-                  alt="Payment QR Code"
-                  className="w-40 h-40 object-contain border border-border rounded-xl bg-white p-2"
-                />
+                <button
+                  type="button"
+                  onClick={() => setZoomQrUrl(qrPreview ?? (village as any)?.qr_code_url)}
+                  className="group block rounded-xl"
+                >
+                  <img
+                    src={qrPreview ?? (village as any)?.qr_code_url}
+                    alt="Payment QR Code"
+                    className="w-40 h-40 object-contain border border-border rounded-xl bg-white p-2 transition-opacity group-hover:opacity-90"
+                  />
+                </button>
                 {qrPreview && (
                   <button
                     onClick={() => { setQrFile(null); setQrPreview(null); }}
@@ -144,6 +152,9 @@ const VillagePaymentSettingsPage: React.FC = () => {
           }
         </Button>
       </div>
+      {zoomQrUrl && (
+        <MediaLightbox items={[{ url: zoomQrUrl, type: 'image' }]} onClose={() => setZoomQrUrl(null)} />
+      )}
     </div>
   );
 };
