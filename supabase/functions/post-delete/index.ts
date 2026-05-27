@@ -174,7 +174,7 @@ serve(async (req: Request) => {
       .from("user_roles")
       .select("role")
       .eq("user_id", user.id)
-      .in("role", ["super_admin", "admin"]);
+      .eq("role", "super_admin");
 
     if (roleError) {
       return new Response(JSON.stringify({ error: roleError.message }), {
@@ -183,9 +183,9 @@ serve(async (req: Request) => {
       });
     }
 
-    const canDelete = post.author_id === user.id || (roleRows?.length ?? 0) > 0;
+    const canDelete = (roleRows?.length ?? 0) > 0;
     if (!canDelete) {
-      return new Response(JSON.stringify({ error: "You do not have permission to delete this post" }), {
+      return new Response(JSON.stringify({ error: "Only super admins can permanently delete posts" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });

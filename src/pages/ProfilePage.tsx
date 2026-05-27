@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/services/supabaseService';
 import { useMutation } from '@tanstack/react-query';
-import { Camera, Phone, Briefcase, Edit2, Save, X, Loader2, KeyRound, Eye, EyeOff, ShieldCheck, Fingerprint, Lock } from 'lucide-react';
+import { Camera, Phone, Briefcase, Edit2, Save, X, Loader2, KeyRound, Eye, EyeOff, ShieldCheck, Fingerprint, Lock, Trash2 } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -10,7 +10,10 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
+import { cn } from '@/lib/utils';
 import { formatIndiaMonthYear } from '@/lib/dateTime';
+import { compressImage } from '@/lib/imageCompression';
+import { uploadFile } from '@/services/storageService';
 import {
   authenticateWithDeviceSecurity,
   clearPinLock,
@@ -28,6 +31,8 @@ const ProfilePage: React.FC = () => {
   const [bio, setBio] = useState(profile?.bio ?? '');
   const [occupation, setOccupation] = useState(profile?.occupation ?? '');
   const [uploading, setUploading] = useState(false);
+  const [removingAvatar, setRemovingAvatar] = useState(false);
+  const [localAvatarUrl, setLocalAvatarUrl] = useState<string | null | undefined>(undefined);
 
   // Password change state
   const [pwOpen, setPwOpen] = useState(false);
@@ -44,6 +49,11 @@ const ProfilePage: React.FC = () => {
   const [confirmAppPin, setConfirmAppPin] = useState('');
   const [savingPin, setSavingPin] = useState(false);
   const appLockSupported = isAppLockSupported();
+  const avatarUrl = localAvatarUrl !== undefined ? localAvatarUrl : profile?.avatar_url ?? null;
+
+  useEffect(() => {
+    setLocalAvatarUrl(undefined);
+  }, [profile?.avatar_url]);
 
   const updateMutation = useMutation({
     mutationFn: async () => {
@@ -143,22 +153,43 @@ const ProfilePage: React.FC = () => {
     if (!file || !profile) return;
     setUploading(true);
     try {
-      const ext = file.name.split('.').pop();
-      const path = `${profile.user_id}/avatar.${ext}`;
-      const { error: upErr } = await supabase.storage.from('avatars').upload(path, file, { upsert: true });
-      if (upErr) throw upErr;
-      const { data } = supabase.storage.from('avatars').getPublicUrl(path);
-      const { error: profileErr } = await supabase
-        .from('profiles')
-        .update({ avatar_url: data.publicUrl })
-        .eq('user_id', profile.user_id);
-      if (profileErr) throw profileErr;
+      const compressed = await compressImage(file, 'avatar');
+      const uploadedUrl = await uploadFile(compressed, () => {});
+      const { data, error } = await supabase.functions.invoke('profile-avatar-update', {
+        body: { avatarUrl: uploadedUrl },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      setLocalAvatarUrl(uploadedUrl);
       await refreshProfile();
-      toast.success('Avatar updated!');
-    } catch {
-      toast.error('Failed to upload avatar');
+      toast.success('Profile photo updated!');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to upload profile photo');
     } finally {
       setUploading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    if (!avatarUrl || !profile) return;
+    if (!window.confirm('Remove your profile photo permanently?')) return;
+
+    setRemovingAvatar(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('profile-avatar-update', {
+        body: { avatarUrl: null },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+      setLocalAvatarUrl(null);
+      setAvatarZoomOpen(false);
+      await refreshProfile();
+      toast.success('Profile photo removed permanently.');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to remove profile photo');
+    } finally {
+      setRemovingAvatar(false);
     }
   };
 
@@ -177,12 +208,20 @@ const ProfilePage: React.FC = () => {
       <div className="vcp-card p-6">
         <div className="flex flex-col sm:flex-row items-center gap-5">
           <div className="relative group">
-            <Avatar className="w-24 h-24 ring-4 ring-primary/20">
-              <AvatarImage src={profile.avatar_url ?? ''} />
-              <AvatarFallback className="bg-primary text-primary-foreground text-3xl font-bold">
-                {profile.full_name?.charAt(0)?.toUpperCase() ?? 'U'}
-              </AvatarFallback>
-            </Avatar>
+            <button
+              type="button"
+              disabled={!avatarUrl}
+              onClick={() => avatarUrl && setAvatarZoomOpen(true)}
+              className={cn('rounded-full', avatarUrl && 'cursor-zoom-in')}
+              aria-label="Open full profile photo"
+            >
+              <Avatar className="w-24 h-24 ring-4 ring-primary/20">
+                <AvatarImage src={avatarUrl ?? ''} />
+                <AvatarFallback className="bg-primary text-primary-foreground text-3xl font-bold">
+                  {profile.full_name?.charAt(0)?.toUpperCase() ?? 'U'}
+                </AvatarFallback>
+              </Avatar>
+            </button>
             <label className="absolute inset-0 rounded-full flex items-center justify-center cursor-pointer bg-foreground/0 group-hover:bg-foreground/40 transition-all duration-200">
               {uploading
                 ? <Loader2 size={20} className="text-background animate-spin" />
@@ -192,7 +231,7 @@ const ProfilePage: React.FC = () => {
             <div className="absolute -bottom-1 -right-1 w-7 h-7 bg-primary rounded-full flex items-center justify-center border-2 border-background pointer-events-none">
               {uploading ? <Loader2 size={12} className="text-primary-foreground animate-spin" /> : <Camera size={12} className="text-primary-foreground" />}
             </div>
-            {profile.avatar_url && (
+            {avatarUrl && (
               <button
                 type="button"
                 onClick={() => setAvatarZoomOpen(true)}
@@ -230,6 +269,21 @@ const ProfilePage: React.FC = () => {
             {editing ? <><X size={14} className="mr-1" />Cancel</> : <><Edit2 size={14} className="mr-1" />Edit Profile</>}
           </Button>
         </div>
+        {avatarUrl && (
+          <div className="mt-4 flex justify-center sm:justify-start sm:pl-[116px]">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleRemoveAvatar}
+              disabled={uploading || removingAvatar}
+              className="text-destructive hover:text-destructive"
+            >
+              {removingAvatar ? <Loader2 size={14} className="mr-2 animate-spin" /> : <Trash2 size={14} className="mr-2" />}
+              Remove Profile Photo
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Edit / View Details */}
@@ -509,8 +563,8 @@ const ProfilePage: React.FC = () => {
           <span className="text-xs text-muted-foreground">Joined {formatIndiaMonthYear(profile.created_at)}</span>
         </div>
       </div>
-      {avatarZoomOpen && profile.avatar_url && (
-        <MediaLightbox items={[{ url: profile.avatar_url, type: 'image' }]} onClose={() => setAvatarZoomOpen(false)} />
+      {avatarZoomOpen && avatarUrl && (
+        <MediaLightbox items={[{ url: avatarUrl, type: 'image' }]} onClose={() => setAvatarZoomOpen(false)} />
       )}
     </div>
   );

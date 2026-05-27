@@ -1934,8 +1934,8 @@ const ImageGallery: React.FC<{ urls: string[] }> = ({ urls }) => {
       <div className="flex gap-2 flex-wrap">
         {urls.map((url, i) => (
           <button key={i} onClick={() => setLb(i)}
-            className="relative w-20 h-14 rounded-xl overflow-hidden border border-border hover:opacity-90 group flex-shrink-0">
-            <img src={url} alt="" className="w-full h-full object-cover" onError={e => { (e.target as HTMLImageElement).src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="80" height="56"><rect width="80" height="56" fill="%23f0f0f0"/><text x="40" y="32" text-anchor="middle" fill="%23999" font-size="10">Image</text></svg>'; }} />
+            className="relative w-20 h-14 rounded-xl overflow-hidden border border-border bg-muted hover:opacity-90 group flex-shrink-0">
+            <img src={url} alt="" className="w-full h-full object-contain" onError={e => { (e.target as HTMLImageElement).src = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="80" height="56"><rect width="80" height="56" fill="%23f0f0f0"/><text x="40" y="32" text-anchor="middle" fill="%23999" font-size="10">Image</text></svg>'; }} />
             <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 bg-black/30 transition-opacity">
               <ZoomIn size={14} className="text-white" />
             </div>
@@ -2022,7 +2022,7 @@ const CampaignCard: React.FC<{
               {campaign.description && <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">{campaign.description}</p>}
             </div>
           </div>
-          <div className="flex items-center gap-1 ml-2 opacity-0 group-hover:opacity-100 transition-opacity flex-shrink-0">
+          <div className="flex items-center gap-1 ml-2 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity flex-shrink-0">
             {canEdit && (
               <button onClick={e => { e.stopPropagation(); onEdit(); }} className="p-1.5 rounded-lg hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"><Edit size={13} /></button>
             )}
@@ -2144,11 +2144,12 @@ const CampaignDetailView: React.FC<{
   stats: CampaignStats; colorIndex: number;
   canAddDonation: boolean; canAddExpense: boolean; canEdit: boolean; canDelete: boolean;
   onBack: () => void; onAddDonation: () => void; onAddExpense: () => void;
+  onDeleteCampaign: () => void;
   onEditDonation: (d: Donation) => void; onDeleteDonation: (d: Donation) => void;
   onEditExpense: (e: Expense) => void; onDeleteExpense: (e: Expense) => void;
   onExport: (t: 'donations' | 'expenses') => void;
   onExportPdf: (mode: PdfLangMode) => void;
-}> = ({ campaign, donations, expenses, stats, colorIndex, canAddDonation, canAddExpense, canEdit, canDelete, onBack, onAddDonation, onAddExpense, onEditDonation, onDeleteDonation, onEditExpense, onDeleteExpense, onExport, onExportPdf }) => {
+}> = ({ campaign, donations, expenses, stats, colorIndex, canAddDonation, canAddExpense, canEdit, canDelete, onBack, onAddDonation, onAddExpense, onDeleteCampaign, onEditDonation, onDeleteDonation, onEditExpense, onDeleteExpense, onExport, onExportPdf }) => {
   const { T, lang } = useLang();
   const [search, setSearch]             = useState('');
   const [dateF,  setDateF]              = useState<DateFilter>('all');
@@ -2190,6 +2191,11 @@ const CampaignDetailView: React.FC<{
           {canAddExpense && (
             <Button size="sm" variant="outline" onClick={onAddExpense} className="border-red-200 text-red-600 hover:bg-red-50 text-xs">
               <Plus size={13} className="mr-1" />{T.addExpense}
+            </Button>
+          )}
+          {canDelete && (
+            <Button size="sm" variant="destructive" onClick={onDeleteCampaign} className="text-xs">
+              <Trash2 size={13} className="mr-1" />{T.deleteCampaign}
             </Button>
           )}
         </div>
@@ -2759,8 +2765,8 @@ const CampaignDialog: React.FC<{
               {form.image_urls.length > 0 && (
                 <div className="grid grid-cols-3 gap-2 mb-2">
                   {form.image_urls.map((url, i) => (
-                    <div key={i} className="relative group rounded-xl overflow-hidden aspect-video">
-                      <img src={url} alt="" className="w-full h-full object-cover" />
+                    <div key={i} className="relative group rounded-xl overflow-hidden aspect-video bg-muted">
+                      <img src={url} alt="" className="w-full h-full object-contain" />
                       <button onClick={() => set('image_urls', form.image_urls.filter((_, idx) => idx !== i))} className="absolute top-1 right-1 w-5 h-5 bg-black/60 rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity"><X size={10} className="text-white" /></button>
                     </div>
                   ))}
@@ -2855,7 +2861,27 @@ const DonationsPageInner: React.FC = () => {
 
   const addCamp   = useMutation({ mutationFn: async (d: Record<string, unknown>) => { const { error } = await supabase.from('donation_campaigns').insert({ ...d, village_id: villageId!, created_by: profile!.user_id, is_active: true }); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['camps', villageId] }); toast.success(T.campaignCreated); setCampDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });
   const updCamp   = useMutation({ mutationFn: async ({ id, data }: { id: string; data: Record<string, unknown> }) => { const { error } = await supabase.from('donation_campaigns').update(data).eq('id', id); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['camps', villageId] }); toast.success(T.campaignUpdated); setCampDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });
-  const delCamp   = useMutation({ mutationFn: async (id: string) => { const { error } = await supabase.from('donation_campaigns').delete().eq('id', id); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['camps', villageId] }); qc.invalidateQueries({ queryKey: ['dons', villageId] }); qc.invalidateQueries({ queryKey: ['exps', villageId] }); toast.success(T.campaignDeleted); if (selCamp?.id === (delTarget?.item as Campaign)?.id) { setSelCamp(null); setView('dashboard'); } setDelTarget(null); }, onError: (e: Error) => toast.error(e.message) });
+  const delCamp   = useMutation({
+    mutationFn: async (id: string) => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error('Please sign in again and retry deleting this campaign.');
+      const { data, error } = await supabase.functions.invoke('donation-campaign-delete', {
+        body: { campaignId: id },
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['camps', villageId] });
+      qc.invalidateQueries({ queryKey: ['dons', villageId] });
+      qc.invalidateQueries({ queryKey: ['exps', villageId] });
+      toast.success(T.campaignDeleted);
+      if (selCamp?.id === (delTarget?.item as Campaign)?.id) { setSelCamp(null); setView('dashboard'); }
+      setDelTarget(null);
+    },
+    onError: (e: Error) => toast.error(e.message),
+  });
 
   const handleDonSubmit = useCallback((data: Record<string, unknown>) => { donDlg.edit ? updDon.mutate({ id: donDlg.edit.id, data }) : addDon.mutate(data); }, [donDlg.edit]);
   const handleExpSubmit = useCallback((data: Record<string, unknown>) => { expDlg.edit ? updExp.mutate({ id: expDlg.edit.id, data }) : addExp.mutate(data); }, [expDlg.edit]);
@@ -2922,6 +2948,7 @@ const DonationsPageInner: React.FC = () => {
           onBack={closeCampaignDetail}
           onAddDonation={() => setDonDlg({ open: true })}
           onAddExpense={() => setExpDlg({ open: true })}
+          onDeleteCampaign={() => setDelTarget({ type: 'campaign', item: selCamp })}
           onEditDonation={d  => setDonDlg({ open: true, edit: d })}
           onDeleteDonation={d => setDelTarget({ type: 'donation', item: d })}
           onEditExpense={e   => setExpDlg({ open: true, edit: e })}

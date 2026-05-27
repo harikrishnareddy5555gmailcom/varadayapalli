@@ -1680,6 +1680,7 @@ interface PostWithAuthor {
   location_tag: string | null;
   is_pinned: boolean;
   is_announcement: boolean;
+  is_deleted?: boolean;
   likes_count: number;
   comments_count: number;
   created_at: string;
@@ -2107,24 +2108,17 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
 
   const deleteMutation = useMutation({
     mutationFn: async () => {
-      const { data: { session } } = await supabase.auth.getSession();
-
-      if (!session?.access_token) {
-        throw new Error('Please sign in again and retry deleting this post.');
-      }
-
-      const { error } = await supabase.functions.invoke('post-delete', {
-        body: { postId: post.id },
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-        },
-      });
+      const { error } = await (supabase as any)
+        .from('posts')
+        .update({ is_deleted: true })
+        .eq('id', post.id);
       if (error) throw error;
     },
     onSuccess: () => {
       setShowDeleteConfirm(false);
       queryClient.invalidateQueries({ queryKey: ['posts', villageId] });
-      toast.success('Post deleted');
+      queryClient.invalidateQueries({ queryKey: ['deleted-posts', villageId] });
+      toast.success('Post moved to deleted feed');
     },
     onError: (error: Error) => {
       toast.error(error.message || 'Unable to delete post. Please retry.');
@@ -2490,7 +2484,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
             <AlertDialogHeader>
               <AlertDialogTitle>Delete Post?</AlertDialogTitle>
               <AlertDialogDescription>
-                This will permanently delete this {post.is_announcement ? 'announcement' : 'post'} and its media. This action cannot be undone.
+                This will remove this {post.is_announcement ? 'announcement' : 'post'} from the live feed. Super admins can permanently delete it later.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -2723,15 +2717,90 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
 });
 PostCard.displayName = 'PostCard';
 
+const DeletedPostCard: React.FC<{
+  post: PostWithAuthor;
+  onRestore: (postId: string) => void;
+  onPermanentDelete: (postId: string) => void;
+  isRestoring?: boolean;
+  isDeleting?: boolean;
+}> = ({ post, onRestore, onPermanentDelete, isRestoring, isDeleting }) => {
+  const mediaUrls = post.media_urls ?? [];
+
+  return (
+    <div className="rounded-[24px] border border-destructive/20 bg-card p-4 shadow-sm">
+      <div className="flex items-start gap-3">
+        {mediaUrls[0] ? (
+          <img src={mediaUrls[0]} alt="" className="h-16 w-16 rounded-2xl object-cover border border-border" />
+        ) : (
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-muted text-muted-foreground">
+            <MessageCircle size={20} />
+          </div>
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="truncate text-sm font-semibold text-foreground">{post.profiles?.full_name ?? 'Unknown'}</p>
+            <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-medium text-destructive">
+              Deleted
+            </span>
+            {mediaUrls.length > 1 && (
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
+                {mediaUrls.length} media
+              </span>
+            )}
+          </div>
+          <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{post.content || 'No text content'}</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
+            Posted {formatDistanceToNow(new Date(post.created_at), { addSuffix: true })}
+          </p>
+        </div>
+      </div>
+      {mediaUrls.length > 1 && (
+        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+          {mediaUrls.slice(1, 5).map((url) => (
+            <img key={url} src={url} alt="" className="h-12 w-12 flex-shrink-0 rounded-xl object-cover border border-border" />
+          ))}
+        </div>
+      )}
+      <div className="mt-4 grid grid-cols-2 gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => onRestore(post.id)}
+          disabled={isRestoring || isDeleting}
+        >
+          {isRestoring ? <Loader2 size={14} className="mr-2 animate-spin" /> : <RotateCcw size={14} className="mr-2" />}
+          Restore
+        </Button>
+        <Button
+          type="button"
+          variant="destructive"
+          size="sm"
+          onClick={() => onPermanentDelete(post.id)}
+          disabled={isRestoring || isDeleting}
+        >
+          {isDeleting ? <Loader2 size={14} className="mr-2 animate-spin" /> : <Trash2 size={14} className="mr-2" />}
+          Delete Permanently
+        </Button>
+      </div>
+    </div>
+  );
+};
+
 // ---- Main Feed Page ----
 const FeedPage: React.FC = () => {
-  const { user, profile } = useAuth();
+  const { user, profile, role } = useAuth();
   const { currentVillage, loading: villageLoading } = useVillage();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useState('');
   const [feedFilter, setFeedFilter] = useState<FeedFilter>('all');
   const [feedSort, setFeedSort] = useState<FeedSort>('pinned_newest');
   const [showFeedHeaderDetails, setShowFeedHeaderDetails] = useState(false);
+  const [superAdminView, setSuperAdminView] = useState<'feed' | 'deleted'>('feed');
+  const [permanentDeletePostId, setPermanentDeletePostId] = useState<string | null>(null);
+  const isSuperAdmin = role === 'super_admin';
+  const showDeletedFeed = isSuperAdmin && superAdminView === 'deleted';
+  const queryClient = useQueryClient();
 
   const { data: posts = [], isLoading, error } = useQuery({
     queryKey: ['posts', currentVillage?.id],
@@ -2794,6 +2863,70 @@ const FeedPage: React.FC = () => {
         liked_by_user: false,
       }));
     },
+  });
+
+  const { data: deletedPosts = [], isLoading: deletedPostsLoading } = useQuery({
+    queryKey: ['deleted-posts', currentVillage?.id],
+    enabled: !!currentVillage?.id && isSuperAdmin,
+    queryFn: async () => {
+      const { data, error } = await (supabase as any)
+        .from('posts')
+        .select(`*, profiles!posts_author_id_profiles_fkey(full_name, avatar_url, occupation)`)
+        .eq('village_id', currentVillage!.id)
+        .eq('is_deleted', true)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+
+      return (data ?? []).map((post: any) => ({
+        ...post,
+        likes_count: post.likes_count ?? 0,
+        comments_count: post.comments_count ?? 0,
+        liked_by_user: false,
+      })) as PostWithAuthor[];
+    },
+  });
+
+  const restorePostMutation = useMutation({
+    mutationFn: async (postId: string) => {
+      const { error } = await (supabase as any)
+        .from('posts')
+        .update({ is_deleted: false })
+        .eq('id', postId);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['posts', currentVillage?.id] });
+      queryClient.invalidateQueries({ queryKey: ['deleted-posts', currentVillage?.id] });
+      toast.success('Post restored to feed');
+    },
+    onError: (error: Error) => toast.error(error.message || 'Unable to restore post'),
+  });
+
+  const permanentDeletePostMutation = useMutation({
+    mutationFn: async (postId: string) => {
+      const { data: { session } } = await supabase.auth.getSession();
+
+      if (!session?.access_token) {
+        throw new Error('Please sign in again and retry permanent delete.');
+      }
+
+      const { data, error } = await supabase.functions.invoke('post-delete', {
+        body: { postId },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+        },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+    },
+    onSuccess: () => {
+      setPermanentDeletePostId(null);
+      queryClient.invalidateQueries({ queryKey: ['posts', currentVillage?.id] });
+      queryClient.invalidateQueries({ queryKey: ['deleted-posts', currentVillage?.id] });
+      toast.success('Post permanently deleted from Cloudinary and database');
+    },
+    onError: (error: Error) => toast.error(error.message || 'Unable to permanently delete post'),
   });
 
   const visiblePosts = useMemo(() => {
@@ -3044,6 +3177,92 @@ const FeedPage: React.FC = () => {
         </div>
       )}
 
+      {isSuperAdmin && (
+        <div className="mb-4 flex items-center gap-1 rounded-2xl border border-border bg-card p-1 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setSuperAdminView('feed')}
+            className={cn(
+              'flex-1 rounded-xl px-3 py-2 text-xs font-semibold transition-colors',
+              superAdminView === 'feed' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            Live Feed
+          </button>
+          <button
+            type="button"
+            onClick={() => setSuperAdminView('deleted')}
+            className={cn(
+              'flex-1 rounded-xl px-3 py-2 text-xs font-semibold transition-colors',
+              superAdminView === 'deleted' ? 'bg-destructive text-destructive-foreground' : 'text-muted-foreground hover:text-destructive'
+            )}
+          >
+            Deleted
+            <span className="ml-1 rounded-full bg-black/10 px-1.5 py-0.5 text-[10px]">{deletedPosts.length}</span>
+          </button>
+        </div>
+      )}
+
+      {showDeletedFeed ? (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between rounded-[24px] border border-destructive/20 bg-card p-4 shadow-sm">
+            <div>
+              <p className="text-sm font-bold text-foreground">Deleted Feed Posts</p>
+              <p className="text-xs text-muted-foreground">Only super admins can restore or permanently delete these posts.</p>
+            </div>
+            <span className="rounded-full bg-destructive/10 px-3 py-1 text-xs font-bold text-destructive">
+              {deletedPosts.length}
+            </span>
+          </div>
+
+          {deletedPostsLoading ? (
+            <div className="vcp-card p-6 text-center text-sm text-muted-foreground">Loading deleted posts...</div>
+          ) : deletedPosts.length === 0 ? (
+            <div className="rounded-[24px] border border-dashed border-destructive/20 bg-card p-8 text-center">
+              <p className="text-sm font-semibold text-foreground">No deleted feed posts</p>
+              <p className="mt-1 text-xs text-muted-foreground">Deleted posts will appear here before permanent cleanup.</p>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {deletedPosts.map((post) => (
+                <DeletedPostCard
+                  key={post.id}
+                  post={post}
+                  onRestore={(postId) => restorePostMutation.mutate(postId)}
+                  onPermanentDelete={(postId) => setPermanentDeletePostId(postId)}
+                  isRestoring={restorePostMutation.isPending}
+                  isDeleting={permanentDeletePostMutation.isPending && permanentDeletePostId === post.id}
+                />
+              ))}
+            </div>
+          )}
+
+          <AlertDialog open={!!permanentDeletePostId} onOpenChange={(open) => { if (!open) setPermanentDeletePostId(null); }}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete permanently?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This will permanently delete the feed post, comments, likes, and Cloudinary media. This cannot be undone.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={permanentDeletePostMutation.isPending}>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  disabled={permanentDeletePostMutation.isPending}
+                  onClick={(event) => {
+                    event.preventDefault();
+                    if (permanentDeletePostId) permanentDeletePostMutation.mutate(permanentDeletePostId);
+                  }}
+                >
+                  {permanentDeletePostMutation.isPending ? 'Deleting...' : 'Delete Permanently'}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </div>
+      ) : (
+      <>
       {/* Create Post */}
       {profile?.status === 'active' && <CreatePost />}
 
@@ -3150,6 +3369,8 @@ const FeedPage: React.FC = () => {
             />
           ))}
         </div>
+      )}
+      </>
       )}
         </div>
 

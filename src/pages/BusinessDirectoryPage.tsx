@@ -455,7 +455,7 @@ const BusinessDirectoryPage: React.FC = () => {
                 <img
                   src={url}
                   alt={i === 0 ? 'Business display picture' : 'Business photo'}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-contain bg-muted"
                   onClick={() =>
                     setLightbox({
                       items: (editingBiz.image_urls ?? []).map((u: string) => ({ url: u, type: 'image' as const })),
@@ -506,7 +506,7 @@ const BusinessDirectoryPage: React.FC = () => {
           {/* New previews */}
           {imagePreviews.map((src, i) => (
             <div key={i} className={cn("relative group w-20 h-20 rounded-xl overflow-hidden border", i === 0 ? "border-primary ring-2 ring-primary/20" : "border-border")}>
-              <img src={src} alt={i === 0 ? 'Selected display picture preview' : 'Selected business photo preview'} className="w-full h-full object-cover" />
+              <img src={src} alt={i === 0 ? 'Selected display picture preview' : 'Selected business photo preview'} className="w-full h-full object-contain bg-muted" />
               {i === 0 && (
                 <div className="absolute left-1 right-6 top-1 rounded bg-primary/90 px-1.5 py-0.5 text-center text-[10px] font-medium text-primary-foreground">
                   Display
@@ -684,7 +684,7 @@ const BusinessDirectoryPage: React.FC = () => {
                         style={{ height: bizImages.length === 1 ? '100%' : undefined }}
                         onClick={() => setLightbox({ items: bizImages, index: i })}
                       >
-                        <img src={item.url} alt="" className="w-full h-full object-cover hover:scale-105 transition-transform duration-300" />
+                        <img src={item.url} alt="" className="w-full h-full object-contain bg-muted hover:scale-105 transition-transform duration-300" />
                         {i === 2 && bizImages.length > 3 && (
                           <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
                             <span className="text-white font-bold text-lg">+{bizImages.length - 3}</span>
@@ -706,7 +706,7 @@ const BusinessDirectoryPage: React.FC = () => {
                       <img
                         src={bizImages[0].url}
                         alt={b.name}
-                        className="w-full h-full object-cover hover:scale-105 transition-transform"
+                        className="w-full h-full object-contain bg-muted hover:scale-105 transition-transform"
                       />
                     </div>
                   )}
@@ -924,7 +924,7 @@ const BusinessDirectoryPage: React.FC = () => {
                         <img
                           src={detailImages[0]}
                           alt={selectedBusiness.name}
-                          className="h-56 w-full object-cover sm:h-72"
+                          className="h-56 w-full object-contain bg-muted sm:h-72"
                         />
                         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 transition duration-200 group-hover:bg-black/20">
                           <span className="rounded-full bg-black/70 px-3 py-1 text-xs text-white opacity-0 transition duration-200 group-hover:opacity-100">
@@ -938,7 +938,7 @@ const BusinessDirectoryPage: React.FC = () => {
                             <img
                               src={url}
                               alt={`${selectedBusiness.name} ${index + 1}`}
-                              className="h-20 w-full cursor-pointer object-cover sm:h-24"
+                              className="h-20 w-full cursor-pointer object-contain bg-muted sm:h-24"
                               onClick={() => setLightbox({ items: detailMedia, index })}
                             />
                             {index === 0 && (

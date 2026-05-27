@@ -38,13 +38,28 @@ const ACCOUNTS = [
 ];
 
 // ── Round-robin counter ───────────────────────────────────────────────────────
-// Persists in memory for the browser session.
-// Each upload advances this so posts spread evenly across accounts.
-let _roundRobinIndex = 0;
+const ROUND_ROBIN_KEY = "vc-cloudinary-upload-index:v1";
+
+function readRoundRobinIndex() {
+  try {
+    return Number(window.localStorage.getItem(ROUND_ROBIN_KEY) ?? "0") || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeRoundRobinIndex(value) {
+  try {
+    window.localStorage.setItem(ROUND_ROBIN_KEY, String(value));
+  } catch {
+    // Keep uploads working even if localStorage is unavailable.
+  }
+}
 
 function getNextAccountIndex(validCount) {
-  const idx = _roundRobinIndex % validCount;
-  _roundRobinIndex++;
+  const current = readRoundRobinIndex();
+  const idx = current % validCount;
+  writeRoundRobinIndex(current + 1);
   return idx;
 }
 
