@@ -206,6 +206,8 @@ const MapPage: React.FC = () => {
   const displayLat = editingPin ? (pendingLat ?? lat) : lat;
   const displayLng = editingPin ? (pendingLng ?? lng) : lng;
   const hasLocation = !!(currentVillage?.latitude && currentVillage?.longitude);
+  const villageDirectionsUrl = `https://www.google.com/maps/dir/?api=1&destination=${displayLat},${displayLng}`;
+  const villageMapsUrl = `https://www.google.com/maps?q=${displayLat},${displayLng}`;
 
   const mappedBusinesses = businesses.filter(b => b.latitude && b.longitude);
   const mappedComplaints = complaints
@@ -415,6 +417,26 @@ const MapPage: React.FC = () => {
                       <p className="text-xs text-green-600 mt-1">📍 Exact location</p>
                     ) : (
                       <p className="text-xs text-orange-500 mt-1">📍 Approximate location</p>
+                    )}
+                    {!editingPin && (
+                      <div className="mt-2 flex flex-col gap-1">
+                        <a
+                          href={villageDirectionsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-blue-600 underline"
+                        >
+                          Get directions in Google Maps
+                        </a>
+                        <a
+                          href={villageMapsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs text-blue-600 underline"
+                        >
+                          Open village in Google Maps
+                        </a>
+                      </div>
                     )}
                   </div>
                 </Popup>

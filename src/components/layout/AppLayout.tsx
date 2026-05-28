@@ -4,7 +4,7 @@ import {
   Home, Users, Settings, MessageSquare,
   Briefcase, Calendar, AlertTriangle, Building2,
   LogOut, MapPin, BarChart3, Globe,
-  Menu, X, DollarSign, BookUser, Sun, Moon, ShieldAlert,
+  Menu, X, IndianRupee, BookUser, Sun, Moon, ShieldAlert,
   BookHeart, Vote, CreditCard, Trophy, FolderArchive, Download
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -28,24 +28,20 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { to: '/feed', icon: <Home size={18} />, label: 'Home Feed', labelTe: 'హోమ్ ఫీడ్' },
-  { to: '/stats', icon: <BarChart3 size={18} />, label: 'Village Stats', labelTe: 'గ్రామ గణాంకాలు' },
+  { to: '/donations', icon: <IndianRupee size={18} />, label: 'Donations /చందా/విరాళాలు', labelTe: 'చందా/విరాళాలు' },
   { to: '/memories', icon: <BookHeart size={18} />, label: 'Memories', labelTe: 'జ్ఞాపకాలు' },
   { to: '/polls', icon: <Vote size={18} />, label: 'Polls', labelTe: 'ఓటింగ్' },
   { to: '/games', icon: <Trophy size={18} />, label: 'Games', labelTe: 'ఆటలు' },
   { to: '/documents', icon: <FolderArchive size={18} />, label: 'Documents', labelTe: 'Documents' },
   { to: '/discussions', icon: <MessageSquare size={18} />, label: 'Discussions', labelTe: 'చర్చలు' },
-  { to: '/events', icon: <Calendar size={18} />, label: 'Events', labelTe: 'కార్యక్రమాలు' },
-  { to: '/complaints', icon: <AlertTriangle size={18} />, label: 'Complaints', labelTe: 'ఫిర్యాదులు' },
-  { to: '/businesses', icon: <Building2 size={18} />, label: 'Business Directory', labelTe: 'వ్యాపారాలు' },
-  { to: '/projects', icon: <Briefcase size={18} />, label: 'Projects', labelTe: 'ప్రాజెక్టులు' },
-  { to: '/teams', icon: <Users size={18} />, label: 'Teams', labelTe: 'బృందాలు' },
-  { to: '/map', icon: <MapPin size={18} />, label: 'Village Map', labelTe: 'గ్రామ పటం' },
-  { to: '/donations', icon: <DollarSign size={18} />, label: 'Donations', labelTe: 'విరాళాలు' },
-  { to: '/members', icon: <BookUser size={18} />, label: 'Members', labelTe: 'సభ్యులు' },
-  { to: '/profile', icon: <Users size={18} />, label: 'My Profile', labelTe: 'నా ప్రొఫైల్' },
-];
-
-const adminNavItems: NavItem[] = [
+  { to: '/events', icon: <Calendar size={18} />, label: 'Events', labelTe: 'Events' },
+  { to: '/businesses', icon: <Briefcase size={18} />, label: 'Business', labelTe: 'Business' },
+  { to: '/complaints', icon: <AlertTriangle size={18} />, label: 'Complaints', labelTe: 'Complaints' },
+  { to: '/projects', icon: <Building2 size={18} />, label: 'Projects', labelTe: 'Projects' },
+  { to: '/teams', icon: <Users size={18} />, label: 'Teams', labelTe: 'Teams' },
+  { to: '/map', icon: <MapPin size={18} />, label: 'Village Map', labelTe: 'Village Map' },
+  { to: '/stats', icon: <BarChart3 size={18} />, label: 'Village Stats', labelTe: 'గ్రామ గణాంకాలు' },
+  { to: '/profile', icon: <BookUser size={18} />, label: 'Profile', labelTe: 'Profile' },
   { to: '/admin', icon: <BarChart3 size={18} />, label: 'Admin Dashboard', labelTe: 'అడ్మిన్ డాష్‌బోర్డ్', adminOnly: true },
   { to: '/admin/users', icon: <Users size={18} />, label: 'Manage Users', labelTe: 'యూజర్లు', adminOnly: true },
   { to: '/admin/audit', icon: <ShieldAlert size={18} />, label: 'Audit Log', labelTe: 'ఆడిట్ లాగ్', adminOnly: true },
@@ -53,6 +49,10 @@ const adminNavItems: NavItem[] = [
   { to: '/admin/villages', icon: <Globe size={18} />, label: 'Villages', labelTe: 'గ్రామాలు', superAdminOnly: true },
   { to: '/admin/settings', icon: <Settings size={18} />, label: 'Settings', labelTe: 'సెట్టింగ్స్', adminOnly: true },
 ];
+
+const adminNavItems: NavItem[] = navItems.filter(
+  (item) => item.adminOnly || item.superAdminOnly
+);
 
 interface SidebarProps {
   mobile?: boolean;
@@ -110,7 +110,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
 
       {/* Navigation */}
       <nav className="flex-1 px-2 py-1 space-y-0.5 overflow-y-auto">
-        {navItems.map((item) => (
+        {navItems
+          .filter((item) => !item.adminOnly && !item.superAdminOnly)
+          .map((item) => (
           <Link
             key={item.to}
             to={item.to}

@@ -401,7 +401,7 @@ const UserManagementPage: React.FC = () => {
   };
 
   const getMobileDisplay = (u: any) => {
-    if (isSuperAdmin && showMobiles) return u.mobile_number ?? '—';
+    if (isSuperAdmin) return showMobiles ? (u.mobile_number ?? '—') : 'Hidden';
     if (u.gender === 'Female' && !u.show_mobile) return '🔒 Private';
     return (isSuperAdmin || isAdmin) ? (u.mobile_number ?? '—') : (u.show_mobile ? u.mobile_number ?? '—' : '🔒 Private');
   };
@@ -591,7 +591,7 @@ const UserManagementPage: React.FC = () => {
                       <span className={cn('border rounded-full px-2 py-0 text-[10px] font-medium leading-5', STATUS_COLOR[u.status] ?? STATUS_COLOR.pending)}>
                         {u.status}
                       </span>
-                      <span className="text-[10px] text-muted-foreground hidden sm:inline">
+                      <span className="text-[10px] text-muted-foreground">
                         📱 {getMobileDisplay(u)}
                       </span>
                       <span className="text-[10px] text-muted-foreground">

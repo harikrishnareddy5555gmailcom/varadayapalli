@@ -265,6 +265,12 @@ export default function VillageStatusBar() {
     setMemberSearch('');
   };
 
+  const clearMedia = () => {
+    setMediaFile(null);
+    if (mediaPreview) URL.revokeObjectURL(mediaPreview);
+    setMediaPreview(null);
+  };
+
   const createStatus = useMutation({
     mutationFn: async () => {
       if (!currentVillage?.id || !user?.id) throw new Error('Missing village or user');
@@ -567,11 +573,27 @@ export default function VillageStatusBar() {
       <section className="border-b border-border bg-card/95 px-3 py-2 shadow-sm">
         <div className="flex items-center gap-3 overflow-x-auto">
           {canPostStatus && (
-            <button onClick={() => setComposerOpen(true)} className="flex w-16 flex-shrink-0 flex-col items-center gap-1">
-              <span className="relative flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm">
-                <Plus size={22} />
+            <button
+              onClick={() => setComposerOpen(true)}
+              className="group flex w-16 flex-shrink-0 flex-col items-center gap-1 transition-transform active:scale-95 duration-200"
+            >
+              <span className="relative flex h-14 w-14 items-center justify-center rounded-full border-2 border-dashed border-muted-foreground/30 group-hover:border-emerald-500 group-hover:bg-emerald-50/5 dark:group-hover:bg-emerald-500/5 transition-all duration-300">
+                <span className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-muted text-muted-foreground group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                  {profile?.avatar_url ? (
+                    <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" />
+                  ) : (
+                    <Plus size={20} className="transition-transform group-hover:rotate-90 duration-300" />
+                  )}
+                </span>
+                {profile?.avatar_url && (
+                  <span className="absolute bottom-0 right-0 flex h-5 w-5 items-center justify-center rounded-full bg-emerald-600 text-white ring-2 ring-card shadow-sm">
+                    <Plus size={12} strokeWidth={3} />
+                  </span>
+                )}
               </span>
-              <span className="w-full truncate text-center text-[10px] font-medium text-foreground">Add</span>
+              <span className="w-full truncate text-center text-[10px] font-semibold text-muted-foreground group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                Add Status
+              </span>
             </button>
           )}
 
@@ -585,21 +607,38 @@ export default function VillageStatusBar() {
             visibleStatuses.map((status) => {
               const viewed = viewedStatusIdSet.has(status.id);
               return (
-                <button key={status.id} onClick={() => openStatus(status)} className="flex w-16 flex-shrink-0 flex-col items-center gap-1">
-                  <span className={`rounded-full p-0.5 ${viewed ? 'bg-muted' : 'bg-gradient-to-br from-emerald-400 to-cyan-500'}`}>
-                    <span className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border-2 border-card text-white" style={{ background: status.background }}>
+                <button
+                  key={status.id}
+                  onClick={() => openStatus(status)}
+                  className="group flex w-16 flex-shrink-0 flex-col items-center gap-1 transition-transform active:scale-95 duration-200"
+                >
+                  <span
+                    className={`flex h-14 w-14 items-center justify-center rounded-full p-0.5 transition-all duration-300 ${
+                      viewed
+                        ? 'bg-muted group-hover:bg-muted-foreground/30'
+                        : 'bg-gradient-to-tr from-emerald-500 via-teal-500 to-cyan-500 shadow-sm group-hover:shadow-emerald-500/20'
+                    }`}
+                  >
+                    <span
+                      className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border-2 border-card text-white"
+                      style={{ background: status.background }}
+                    >
                       {status.media_url && status.media_type === 'image' ? (
-                        <img src={status.media_url} alt="" className="h-full w-full object-cover" />
+                        <img src={status.media_url} alt="" className="h-full w-full object-cover transition-transform group-hover:scale-110 duration-500" />
                       ) : status.media_url && status.media_type === 'video' ? (
-                        <Camera size={20} />
+                        <Camera size={20} className="transition-transform group-hover:scale-110 duration-300" />
                       ) : status.media_url && status.media_type === 'audio' ? (
-                        <FileAudio size={20} />
+                        <FileAudio size={20} className="transition-transform group-hover:scale-110 duration-300" />
                       ) : (
-                        <span className="px-1 text-center text-[10px] font-bold leading-tight">{status.content?.slice(0, 18)}</span>
+                        <span className="px-1 text-center text-[10px] font-extrabold leading-tight tracking-tight break-words line-clamp-3">
+                          {status.content?.slice(0, 18)}
+                        </span>
                       )}
                     </span>
                   </span>
-                  <span className="w-full truncate text-center text-[10px] font-medium text-foreground">{statusAuthorName(status, user.id)}</span>
+                  <span className="w-full truncate text-center text-[10px] font-semibold text-foreground group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition-colors">
+                    {statusAuthorName(status, user.id)}
+                  </span>
                 </button>
               );
             })
@@ -607,21 +646,27 @@ export default function VillageStatusBar() {
         </div>
       </section>
 
-      {composerOpen && (
+      {composerOpen && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-[220] overflow-y-auto bg-black/70 p-2 backdrop-blur-sm sm:p-3"
+          className="fixed inset-0 z-[99999] overflow-y-auto bg-black/70 p-2 backdrop-blur-sm sm:p-3"
           style={{
             paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
             paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
           }}
-          onClick={() => setComposerOpen(false)}
+          onClick={() => {
+            resetComposer();
+            setComposerOpen(false);
+          }}
         >
           <div
             className="relative mx-auto my-1 flex max-h-[calc(100dvh-1rem)] max-w-md flex-col rounded-2xl bg-card shadow-2xl sm:my-4 sm:max-h-[calc(100dvh-2rem)]"
             onClick={(e) => e.stopPropagation()}
           >
             <button
-              onClick={() => setComposerOpen(false)}
+              onClick={() => {
+                resetComposer();
+                setComposerOpen(false);
+              }}
               className="absolute right-3 top-3 z-30 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black/80 text-white shadow-2xl ring-2 ring-white/50 active:bg-black"
               title="Close status composer"
               aria-label="Close status composer"
@@ -642,7 +687,22 @@ export default function VillageStatusBar() {
             </div>
 
             <div className="space-y-3 overflow-y-auto px-4 pb-4">
-              <div className="rounded-2xl p-4 text-white shadow-inner" style={{ background }}>
+              <div className="relative rounded-2xl p-4 text-white shadow-inner" style={{ background }}>
+                {mediaPreview && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      clearMedia();
+                    }}
+                    className="absolute right-6 top-6 z-10 flex h-8 w-8 items-center justify-center rounded-full bg-black/75 text-white hover:bg-black hover:text-red-400 shadow-md ring-1 ring-white/20 transition-all active:scale-90"
+                    title="Remove media"
+                    aria-label="Remove media"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+
                 {mediaPreview ? (
                   mediaFile && isVideoFile(mediaFile) ? (
                     <video src={mediaPreview} className="max-h-64 w-full rounded-xl object-contain" controls />
@@ -755,12 +815,13 @@ export default function VillageStatusBar() {
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {statusSettingsOpen && (
+      {statusSettingsOpen && typeof document !== 'undefined' && createPortal(
         <div
-          className="fixed inset-0 z-[260] overflow-y-auto bg-black/70 p-2 backdrop-blur-sm sm:p-3"
+          className="fixed inset-0 z-[100000] overflow-y-auto bg-black/70 p-2 backdrop-blur-sm sm:p-3"
           style={{
             paddingTop: 'max(0.5rem, env(safe-area-inset-top))',
             paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))',
@@ -843,66 +904,80 @@ export default function VillageStatusBar() {
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {viewerStatus && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[9998] flex h-[100dvh] flex-col overflow-hidden bg-black text-white" onClick={closeViewer}>
-          <button
-            onClick={(event) => {
-              event.stopPropagation();
-              closeViewer();
-            }}
-            className="fixed left-3 top-3 z-[10000] flex h-12 w-12 items-center justify-center rounded-full bg-black/85 text-white shadow-2xl ring-2 ring-white/25 active:bg-black"
-            style={{ top: 'max(0.75rem, env(safe-area-inset-top))' }}
-            title="Close status"
-            aria-label="Close status"
-          >
-            <X size={24} />
-          </button>
-          <div className="mx-auto flex h-full w-full max-w-md flex-col" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-[99999] flex h-[100dvh] flex-col overflow-hidden bg-black/95 backdrop-blur-md text-white" onClick={closeViewer}>
+          <div className="relative mx-auto flex h-full w-full max-w-md flex-col bg-zinc-950 shadow-2xl" onClick={(e) => e.stopPropagation()}>
             <div
-              className="z-20 flex shrink-0 flex-col gap-2 bg-black/95 px-3 pb-3 pt-3 shadow-lg shadow-black/20 backdrop-blur-sm"
-              style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}
+              className="z-20 flex shrink-0 flex-col gap-3 bg-gradient-to-b from-black/90 via-black/70 to-transparent px-4 pb-6 pt-3 shadow-lg shadow-black/20"
+              style={{ paddingTop: 'max(1.25rem, calc(env(safe-area-inset-top) + 0.5rem))' }}
             >
               <div className="h-1 overflow-hidden rounded-full bg-white/20">
-                <div className="h-full rounded-full bg-white transition-[width]" style={{ width: `${viewerProgress}%` }} />
+                <div className="h-full rounded-full bg-emerald-500 transition-[width]" style={{ width: `${viewerProgress}%` }} />
               </div>
-              <div className="flex items-center gap-2 pl-14">
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-bold leading-tight">{statusAuthorName(viewerStatus, user.id)}</p>
-                  <p className="flex items-center gap-1 truncate text-xs text-white/65">
-                    <Clock size={12} className="shrink-0" />
-                    {formatDistanceToNow(new Date(viewerStatus.created_at), { addSuffix: true })}
-                  </p>
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="h-9 w-9 rounded-full bg-emerald-600 flex items-center justify-center text-white font-bold text-xs flex-shrink-0 ring-1 ring-white/20 overflow-hidden shadow-inner">
+                    {viewerStatus.author_is_secret ? (
+                      <span className="text-[10px]">VA</span>
+                    ) : viewerStatus.profiles?.avatar_url ? (
+                      <img src={viewerStatus.profiles.avatar_url} alt="" className="h-full w-full object-cover" />
+                    ) : (
+                      <span>{statusAuthorName(viewerStatus, user.id).charAt(0).toUpperCase()}</span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-bold leading-tight text-white tracking-wide">{statusAuthorName(viewerStatus, user.id)}</p>
+                    <p className="flex items-center gap-1.5 truncate text-[11px] text-white/60">
+                      <Clock size={11} className="shrink-0" />
+                      <span>{formatDistanceToNow(new Date(viewerStatus.created_at), { addSuffix: true })}</span>
+                    </p>
+                  </div>
                 </div>
-                {canDeleteStatus(viewerStatus) && (
-                  <div className="flex shrink-0 items-center gap-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {canDeleteStatus(viewerStatus) && (
                     <button
-                      onClick={() => deleteStatus.mutate(viewerStatus.id)}
-                      className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500 text-white active:bg-red-600 disabled:opacity-60"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        deleteStatus.mutate(viewerStatus.id);
+                      }}
+                      className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500/20 hover:bg-red-500 hover:text-white text-red-400 border border-red-500/20 active:scale-95 transition-all duration-200"
                       title="Delete status"
                       aria-label="Delete status"
                       disabled={deleteStatus.isPending}
                     >
-                      {deleteStatus.isPending ? <Loader2 size={18} className="animate-spin" /> : <Trash2 size={18} />}
+                      {deleteStatus.isPending ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
                     </button>
-                  </div>
-                )}
+                  )}
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeViewer();
+                    }}
+                    className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/10 active:scale-95 transition-all duration-200"
+                    title="Close status"
+                    aria-label="Close status"
+                  >
+                    <X size={20} />
+                  </button>
+                </div>
               </div>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-black">
+            <div className="min-h-0 flex-1 flex flex-col justify-center bg-black relative">
               <div
-                className="flex min-h-[56dvh] items-center justify-center p-4"
-                style={{ background: viewerStatus.background }}
+                className="flex flex-1 items-center justify-center p-4 transition-all"
+                style={{ background: viewerStatus.media_url ? '#000000' : viewerStatus.background }}
               >
                 {viewerStatus.media_url ? (
                   viewerStatus.media_type === 'video' ? (
                     <video
                       ref={viewerVideoRef}
                       src={viewerStatus.media_url}
-                      className="max-h-[72dvh] max-w-full rounded-2xl"
+                      className="max-h-[75dvh] max-w-full rounded-2xl shadow-xl border border-white/5"
                       controls
                       autoPlay
                       playsInline
@@ -911,8 +986,10 @@ export default function VillageStatusBar() {
                       onEnded={closeViewer}
                     />
                   ) : viewerStatus.media_type === 'audio' ? (
-                    <div className="flex w-full max-w-sm flex-col items-center gap-4 rounded-2xl bg-black/25 p-5">
-                      <FileAudio size={44} />
+                    <div className="flex w-full max-w-xs flex-col items-center gap-4 rounded-2xl bg-white/5 border border-white/10 p-5 shadow-2xl backdrop-blur-md">
+                      <div className="h-16 w-16 rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-400">
+                        <FileAudio size={32} />
+                      </div>
                       <audio
                         src={viewerStatus.media_url}
                         className="w-full"
@@ -928,7 +1005,7 @@ export default function VillageStatusBar() {
                     </div>
                   ) : (
                     <div
-                      className="flex h-[72dvh] w-full max-w-md touch-none items-center justify-center overflow-hidden"
+                      className="flex h-[75dvh] w-full max-w-md touch-none items-center justify-center overflow-hidden"
                       onTouchStart={handleImageTouchStart}
                       onTouchMove={handleImageTouchMove}
                       onTouchEnd={handleImageTouchEnd}
@@ -937,7 +1014,7 @@ export default function VillageStatusBar() {
                       <img
                         src={viewerStatus.media_url}
                         alt=""
-                        className="h-full w-full select-none object-contain"
+                        className="h-full w-full select-none object-contain rounded-lg"
                         draggable={false}
                         style={{
                           transform: `translate(${imagePan.x}px, ${imagePan.y}px) scale(${imageZoom})`,
@@ -947,46 +1024,75 @@ export default function VillageStatusBar() {
                     </div>
                   )
                 ) : (
-                  <p className="break-words px-2 text-center text-3xl font-extrabold leading-tight">{viewerStatus.content}</p>
+                  <p className="break-words px-4 text-center text-3xl font-extrabold leading-normal tracking-tight text-white drop-shadow-md select-none max-w-xs">
+                    {viewerStatus.content}
+                  </p>
                 )}
               </div>
 
               {viewerStatus.content && viewerStatus.media_url && (
-                <p className="px-4 py-2 text-center text-sm font-medium">{viewerStatus.content}</p>
-              )}
-
-              <div className="space-y-3 bg-black px-4 pb-5 pt-3" style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}>
-                <div className="flex flex-wrap justify-center gap-2">
-                  {STATUS_REACTIONS.map((reaction) => (
-                    <button key={reaction} onClick={() => reactStatus.mutate({ statusId: viewerStatus.id, reaction })} className="rounded-full bg-white/10 px-3 py-2 text-lg">
-                      {reaction}
-                    </button>
-                  ))}
+                <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-4 pt-12 text-center">
+                  <p className="text-sm font-semibold text-white drop-shadow-sm max-w-sm mx-auto leading-relaxed">
+                    {viewerStatus.content}
+                  </p>
                 </div>
+              )}
+            </div>
 
-                {canSeeInsights && (
-                  <div className="rounded-2xl bg-white/10 p-3">
-                    <div className="mb-2 flex items-center justify-between text-xs text-white/70">
-                      <span className="flex items-center gap-1"><Eye size={13} /> Viewed by {viewerInsights?.views.length ?? 0}</span>
-                      <span>{viewerInsights?.reactions.length ?? 0} reactions</span>
-                    </div>
-                    <div className="max-h-32 space-y-1 overflow-y-auto text-xs">
-                      {(viewerInsights?.views ?? []).map((view) => (
-                        <div key={view.user_id} className="flex items-center justify-between rounded-lg bg-white/5 px-2 py-1">
-                          <span>{view.profiles?.full_name ?? 'Village member'}</span>
-                          {viewerInsights?.reactions.find((reaction) => reaction.user_id === view.user_id)?.reaction && (
-                            <span>{viewerInsights.reactions.find((reaction) => reaction.user_id === view.user_id)?.reaction}</span>
+            <div className="space-y-4 bg-black px-4 pb-6 pt-4 border-t border-white/5" style={{ paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))' }}>
+              <div className="flex flex-wrap justify-center items-center gap-3">
+                {STATUS_REACTIONS.map((reaction) => (
+                  <button
+                    key={reaction}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      reactStatus.mutate({ statusId: viewerStatus.id, reaction });
+                    }}
+                    className="flex h-11 w-11 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/5 hover:border-white/10 active:scale-90 transition-all text-xl duration-200 shadow-md hover:shadow-white/5"
+                  >
+                    {reaction}
+                  </button>
+                ))}
+              </div>
+
+              {canSeeInsights && (
+                <div className="rounded-2xl bg-white/5 border border-white/10 p-4 shadow-inner">
+                  <div className="mb-3 flex items-center justify-between text-xs text-white/60 font-semibold uppercase tracking-wider">
+                    <span className="flex items-center gap-1.5">
+                      <Eye size={14} className="text-emerald-400" />
+                      <span>Viewed by {viewerInsights?.views.length ?? 0}</span>
+                    </span>
+                    <span>{viewerInsights?.reactions.length ?? 0} reactions</span>
+                  </div>
+                  <div className="max-h-32 space-y-2 overflow-y-auto text-xs pr-1 scrollbar-thin scrollbar-thumb-white/10">
+                    {(viewerInsights?.views ?? []).map((view) => {
+                      const userReaction = viewerInsights?.reactions.find((reaction) => reaction.user_id === view.user_id)?.reaction;
+                      return (
+                        <div key={view.user_id} className="flex items-center justify-between rounded-xl bg-white/5 border border-white/5 px-3 py-2 transition-colors hover:bg-white/10">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div className="h-6 w-6 rounded-full bg-emerald-600/30 flex items-center justify-center text-[10px] text-white font-bold shrink-0 overflow-hidden ring-1 ring-white/10">
+                              {view.profiles?.avatar_url ? (
+                                <img src={view.profiles.avatar_url} alt="" className="h-full w-full object-cover" />
+                              ) : (
+                                <span>{(view.profiles?.full_name ?? 'V').charAt(0).toUpperCase()}</span>
+                              )}
+                            </div>
+                            <span className="truncate text-white font-medium">{view.profiles?.full_name ?? 'Village member'}</span>
+                          </div>
+                          {userReaction && (
+                            <span className="text-sm bg-white/10 rounded-full px-1.5 py-0.5 leading-none shrink-0">{userReaction}</span>
                           )}
                         </div>
-                      ))}
-                      {(viewerInsights?.views ?? []).length === 0 && <p className="text-white/50">No views yet</p>}
-                    </div>
+                      );
+                    })}
+                    {(viewerInsights?.views ?? []).length === 0 && (
+                      <p className="text-white/40 text-center py-2 italic">No views yet</p>
+                    )}
                   </div>
-                )}
-              </div>
+                </div>
+              )}
             </div>
           </div>
-
         </div>,
         document.body,
       )}
