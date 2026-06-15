@@ -1,5 +1,5 @@
 import React from 'react';
-import { Loader2 } from 'lucide-react';
+import { ChevronDown, Loader2, SlidersHorizontal } from 'lucide-react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -63,6 +63,16 @@ const selectStyle: React.CSSProperties = {
   fontSize: 14,
 };
 
+const MANUAL_EVENT_TYPES = [
+  { value: 'run', label: 'Runs' },
+  { value: 'four', label: 'Four' },
+  { value: 'six', label: 'Six' },
+  { value: 'wide', label: 'Wide' },
+  { value: 'no_ball', label: 'No Ball' },
+  { value: 'bye', label: 'Bye' },
+  { value: 'leg_bye', label: 'Leg Bye' },
+];
+
 export function CricketScoreControls(props: Props) {
   const {
     canScores,
@@ -106,7 +116,40 @@ export function CricketScoreControls(props: Props) {
     nextBatsmanCandidates,
   } = props;
 
+  const [manualType, setManualType] = React.useState('run');
+  const [manualPoints, setManualPoints] = React.useState('');
+  const [manualDescription, setManualDescription] = React.useState('');
+  const [activeGroup, setActiveGroup] = React.useState<'runs' | 'extras'>('runs');
+  const [showManualEntry, setShowManualEntry] = React.useState(false);
+
   if (!canScores || !isOngoing) return null;
+
+  const runActions = scoreActions.filter(action => ['run', 'four', 'six'].includes(action.type));
+  const extraActions = scoreActions.filter(action => ['wide', 'no_ball', 'bye', 'leg_bye'].includes(action.type));
+  const visibleActions = activeGroup === 'runs' ? runActions : extraActions;
+
+  const addManualBall = () => {
+    const rawPoints = Number(manualPoints);
+    if (!Number.isFinite(rawPoints) || manualPoints.trim() === '') return;
+    const selectedType = MANUAL_EVENT_TYPES.find(option => option.value === manualType);
+    const fallbackDescription = selectedType ? selectedType.label : manualType.replace('_', ' ');
+    const points = manualType === 'no_ball'
+      ? rawPoints + 1
+      : manualType === 'wide'
+        ? Math.max(1, rawPoints)
+        : rawPoints;
+    const defaultDescription = manualType === 'no_ball'
+      ? (rawPoints > 0 ? `No Ball +${rawPoints}` : 'No Ball')
+      : `${fallbackDescription}${rawPoints > 0 ? ` +${rawPoints}` : ''}`;
+    onAction({
+      label: manualDescription.trim() || defaultDescription,
+      points,
+      type: manualType,
+      color: '#e2e8f0',
+    });
+    setManualPoints('');
+    setManualDescription('');
+  };
 
   return (
     <>
@@ -126,16 +169,39 @@ export function CricketScoreControls(props: Props) {
               Over completed. Select a new bowler before entering the next ball.
             </div>
           )}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 10 }}>
-            {scoreActions.map((action) => {
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
+            {([
+              ['runs', 'Runs'],
+              ['extras', 'Extras'],
+            ] as const).map(([value, label]) => (
+              <button
+                key={value}
+                onClick={() => setActiveGroup(value)}
+                style={{
+                  minHeight: 42,
+                  borderRadius: 10,
+                  border: activeGroup === value ? '1.5px solid #2563eb' : '1px solid var(--border)',
+                  background: activeGroup === value ? '#dbeafe' : 'var(--background)',
+                  color: activeGroup === value ? '#1d4ed8' : 'var(--foreground)',
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(92px, 1fr))', gap: 8 }}>
+            {visibleActions.map((action) => {
               const actionKey = `${action.type}:${action.points}`;
               const isPressed = pendingScoreActionKey === actionKey;
               return (
                 <button
                   key={`${action.type}-${action.points}`}
                   onClick={() => onAction(action)}
-                  disabled={addScorePending || !scoreboardReady || waitingForBowlerChange}
-                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 50, padding: '14px 8px', borderRadius: 14, border: 'none', background: action.color, color: '#0f172a', fontWeight: 800, fontSize: 14, cursor: addScorePending ? 'wait' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1, transform: isPressed ? 'scale(0.98)' : undefined }}
+                  disabled={!scoreboardReady || waitingForBowlerChange}
+                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 48, padding: '12px 8px', borderRadius: 12, border: 'none', background: action.color, color: '#0f172a', fontWeight: 900, fontSize: 14, cursor: !scoreboardReady || waitingForBowlerChange ? 'not-allowed' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1, transform: isPressed ? 'scale(0.98)' : undefined }}
                 >
                   {isPressed && <Loader2 size={15} className="animate-spin" />}
                   {action.label}
@@ -144,12 +210,57 @@ export function CricketScoreControls(props: Props) {
             })}
             <button
               onClick={onWicket}
-              disabled={addScorePending || !scoreboardReady || waitingForBowlerChange}
-              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 50, padding: '14px 8px', borderRadius: 14, border: 'none', background: '#ef4444', color: '#fff', fontWeight: 800, fontSize: 14, cursor: addScorePending ? 'wait' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1 }}
+              disabled={!scoreboardReady || waitingForBowlerChange}
+              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 48, padding: '12px 8px', borderRadius: 12, border: 'none', background: '#ef4444', color: '#fff', fontWeight: 900, fontSize: 14, cursor: !scoreboardReady || waitingForBowlerChange ? 'not-allowed' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1 }}
             >
               {pendingScoreActionKey === 'wicket:0' && <Loader2 size={15} className="animate-spin" />}
               Wicket
             </button>
+          </div>
+
+          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+            <button
+              onClick={() => setShowManualEntry(prev => !prev)}
+              style={{ width: '100%', minHeight: 42, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--background)', color: 'var(--foreground)', fontWeight: 900, cursor: 'pointer' }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><SlidersHorizontal size={16} /> Manual Ball Entry</span>
+              <ChevronDown size={16} style={{ transform: showManualEntry ? 'rotate(180deg)' : undefined, transition: 'transform .15s' }} />
+            </button>
+            {showManualEntry && (
+              <div style={{ marginTop: 10 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 1fr) minmax(90px, 0.7fr)', gap: 10 }}>
+                  <Field label="Ball Type">
+                    <select style={selectStyle} value={manualType} onChange={e => setManualType(e.target.value)}>
+                      {MANUAL_EVENT_TYPES.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Runs">
+                    <input
+                      type="number"
+                      min="0"
+                      value={manualPoints}
+                      onChange={e => setManualPoints(e.target.value)}
+                      style={selectStyle}
+                    />
+                  </Field>
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'minmax(140px, 1fr) auto', gap: 10, marginTop: 10 }}>
+                  <input
+                    value={manualDescription}
+                    onChange={e => setManualDescription(e.target.value)}
+                    placeholder="Description"
+                    style={selectStyle}
+                  />
+                  <button
+                    onClick={addManualBall}
+                    disabled={!scoreboardReady || waitingForBowlerChange || manualPoints.trim() === ''}
+                    style={{ padding: '10px 16px', borderRadius: 10, border: 'none', background: '#0f172a', color: '#fff', fontWeight: 800, cursor: !scoreboardReady || waitingForBowlerChange || manualPoints.trim() === '' ? 'not-allowed' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange || manualPoints.trim() === '' ? 0.55 : 1 }}
+                  >
+                    Add
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>

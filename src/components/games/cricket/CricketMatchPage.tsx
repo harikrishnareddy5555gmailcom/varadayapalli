@@ -122,43 +122,13 @@ export function CricketMatchPage(props: Props) {
         timerLabel={props.timerLabel}
         striker={props.striker}
         nonStriker={props.nonStriker}
+        strikerStats={props.strikerStats}
+        nonStrikerStats={props.nonStrikerStats}
         currentBowler={props.currentBowler}
         bowlerStats={props.bowlerStats}
         teamSummaries={props.teamSummaries}
         tieStatus={props.tieStatus}
       />
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
-        <CricketBattingPanel
-          striker={props.striker}
-          nonStriker={props.nonStriker}
-          strikerStats={props.strikerStats}
-          nonStrikerStats={props.nonStrikerStats}
-        />
-        <CricketBowlingPanel
-          currentBowler={props.currentBowler}
-          bowlerStats={props.bowlerStats}
-          bowlerHistoryRows={props.bowlerHistoryRows}
-          formatOversFromBalls={props.formatOversFromBalls}
-        />
-      </div>
-
-      <CricketFullScoreDetails
-        teams={props.teams}
-        members={props.members}
-        playerStats={props.playerStats}
-        formatOversFromBalls={props.formatOversFromBalls}
-      />
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
-        <CricketOverHistory
-          overProgress={props.overProgressView}
-          recentBallViews={props.recentBallViews}
-          overHistoryRows={props.overHistoryRows}
-          canEditBalls={props.canEditBalls}
-          onBallClick={props.onBallClick}
-        />
-      </div>
 
       <CricketScoreControls
         canScores={props.canScores}
@@ -201,6 +171,38 @@ export function CricketMatchPage(props: Props) {
         battingCandidates={props.battingCandidates}
         nextBatsmanCandidates={props.nextBatsmanCandidates}
       />
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
+        <CricketBattingPanel
+          striker={props.striker}
+          nonStriker={props.nonStriker}
+          strikerStats={props.strikerStats}
+          nonStrikerStats={props.nonStrikerStats}
+        />
+        <CricketBowlingPanel
+          currentBowler={props.currentBowler}
+          bowlerStats={props.bowlerStats}
+          bowlerHistoryRows={props.bowlerHistoryRows}
+          formatOversFromBalls={props.formatOversFromBalls}
+        />
+      </div>
+
+      <CricketFullScoreDetails
+        teams={props.teams}
+        members={props.members}
+        playerStats={props.playerStats}
+        formatOversFromBalls={props.formatOversFromBalls}
+      />
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
+        <CricketOverHistory
+          overProgress={props.overProgressView}
+          recentBallViews={props.recentBallViews}
+          overHistoryRows={props.overHistoryRows}
+          canEditBalls={props.canEditBalls}
+          onBallClick={props.onBallClick}
+        />
+      </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
         <CricketCommentary

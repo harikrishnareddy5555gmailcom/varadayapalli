@@ -39,6 +39,7 @@ const navItems: NavItem[] = [
   { to: '/complaints', icon: <AlertTriangle size={18} />, label: 'Complaints', labelTe: 'Complaints' },
   { to: '/projects', icon: <Building2 size={18} />, label: 'Projects', labelTe: 'Projects' },
   { to: '/teams', icon: <Users size={18} />, label: 'Teams', labelTe: 'Teams' },
+  { to: '/members', icon: <Users size={18} />, label: 'Members', labelTe: 'Members' },
   { to: '/map', icon: <MapPin size={18} />, label: 'Village Map', labelTe: 'Village Map' },
   { to: '/stats', icon: <BarChart3 size={18} />, label: 'Village Stats', labelTe: 'గ్రామ గణాంకాలు' },
   { to: '/profile', icon: <BookUser size={18} />, label: 'Profile', labelTe: 'Profile' },

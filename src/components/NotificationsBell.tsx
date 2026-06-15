@@ -9,6 +9,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 import { APP_RELEASE_FILENAME, downloadFile } from '@/lib/download';
 import { showMobileNotification } from '@/lib/pushNotifications';
+import { useVillageNotificationSettings } from '@/hooks/useVillageNotificationSettings';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -61,6 +62,7 @@ const NotificationsBell: React.FC = () => {
   const queryClient = useQueryClient();
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const latestToastIdRef = useRef<string | null>(null);
+  const { data: notificationSettings } = useVillageNotificationSettings();
 
   const { data: notifications = [], isLoading } = useQuery<NotificationItem[]>({
     queryKey: ['notifications', user?.id],
@@ -77,7 +79,16 @@ const NotificationsBell: React.FC = () => {
     },
   });
 
-  const unreadCount = useMemo(() => notifications.filter((n) => !n.is_read).length, [notifications]);
+  const visibleNotifications = useMemo(() => {
+    return notifications.filter((notification) => {
+      const actionUrl = notification.action_url ?? '';
+      if (actionUrl.includes('status=') && notificationSettings?.status_notifications_enabled === false) return false;
+      if (actionUrl.includes('/feed') && !actionUrl.includes('status=') && notificationSettings?.feed_notifications_enabled === false) return false;
+      return true;
+    });
+  }, [notificationSettings?.feed_notifications_enabled, notificationSettings?.status_notifications_enabled, notifications]);
+
+  const unreadCount = useMemo(() => visibleNotifications.filter((n) => !n.is_read).length, [visibleNotifications]);
 
   const markReadMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -148,7 +159,7 @@ const NotificationsBell: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || notificationSettings?.notification_center_enabled === false) return;
 
     channelRef.current = supabase
       .channel(`notifications:${user.id}`)
@@ -167,18 +178,23 @@ const NotificationsBell: React.FC = () => {
 
           const incoming = payload.new as NotificationItem;
           if (!incoming?.id || latestToastIdRef.current === incoming.id) return;
+          const actionUrl = incoming.action_url ?? '';
+          if (actionUrl.includes('status=') && notificationSettings?.status_notifications_enabled === false) return;
+          if (actionUrl.includes('/feed') && !actionUrl.includes('status=') && notificationSettings?.feed_notifications_enabled === false) return;
 
           latestToastIdRef.current = incoming.id;
-          void showMobileNotification({
-            title: incoming.title,
-            body: incoming.message,
-            data: {
-              action_url: incoming.action_url ?? '',
-              notification_id: incoming.id,
-              reference_id: incoming.reference_id ?? '',
-              type: incoming.type ?? 'general',
-            },
-          });
+          if (notificationSettings?.push_notifications_enabled !== false) {
+            void showMobileNotification({
+              title: incoming.title,
+              body: incoming.message,
+              data: {
+                action_url: incoming.action_url ?? '',
+                notification_id: incoming.id,
+                reference_id: incoming.reference_id ?? '',
+                type: incoming.type ?? 'general',
+              },
+            });
+          }
           toast(incoming.title, {
             description: incoming.message,
             action: incoming.action_url
@@ -197,7 +213,11 @@ const NotificationsBell: React.FC = () => {
         supabase.removeChannel(channelRef.current);
       }
     };
-  }, [navigate, queryClient, user]);
+  }, [navigate, notificationSettings?.feed_notifications_enabled, notificationSettings?.notification_center_enabled, notificationSettings?.push_notifications_enabled, notificationSettings?.status_notifications_enabled, queryClient, user]);
+
+  if (notificationSettings?.notification_center_enabled === false) {
+    return null;
+  }
 
   return (
     <DropdownMenu>
@@ -240,7 +260,7 @@ const NotificationsBell: React.FC = () => {
               {markAllReadMutation.isPending ? 'Marking...' : 'Mark all read'}
             </button>
           )}
-          {notifications.length > 0 && (
+          {visibleNotifications.length > 0 && (
             <button
               onClick={() => clearAllMutation.mutate()}
               disabled={clearAllMutation.isPending}
@@ -257,14 +277,14 @@ const NotificationsBell: React.FC = () => {
             <div className="flex items-center justify-center py-8">
               <Loader2 size={20} className="animate-spin text-muted-foreground" />
             </div>
-          ) : notifications.length === 0 ? (
+          ) : visibleNotifications.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-10 text-center px-4">
               <Bell size={28} className="text-muted-foreground/40 mb-2" />
               <p className="text-sm font-medium text-muted-foreground">No notifications yet</p>
               <p className="text-xs text-muted-foreground/60 mt-0.5">New polls, complaints, and updates will appear here</p>
             </div>
           ) : (
-            notifications.map((notification) => {
+            visibleNotifications.map((notification) => {
               const presentation = notificationPresentation(notification);
 
               return (
@@ -316,7 +336,7 @@ const NotificationsBell: React.FC = () => {
           )}
         </div>
 
-        {notifications.length > 0 && (
+        {visibleNotifications.length > 0 && (
           <div className="px-4 py-2.5 border-t border-border bg-muted/20 text-center">
             <button
               onClick={() => markAllReadMutation.mutate()}

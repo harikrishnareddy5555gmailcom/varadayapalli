@@ -10,9 +10,9 @@ type Props = {
 
 export function CricketBattingPanel({ striker, nonStriker, strikerStats, nonStrikerStats }: Props) {
   return (
-    <div style={{ borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>
+    <div style={{ borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)', overflow: 'hidden' }}>
       <div style={{ padding: '16px 18px' }}>
-        <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800 }}>Batting Panel</h3>
+        <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 900 }}>Batters</h3>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <BatterCard label="Striker" player={striker} stats={strikerStats} live />
           <BatterCard label="Non Striker" player={nonStriker} stats={nonStrikerStats} live={false} />
@@ -33,18 +33,38 @@ function BatterCard({
   stats: CricketPlayerStatsRow | null;
   live: boolean;
 }) {
+  const runs = stats?.runs_scored ?? 0;
+  const balls = stats?.balls_faced ?? 0;
+  const strikeRate = balls > 0 ? ((runs / balls) * 100).toFixed(1) : '0.0';
+
   return (
-    <div style={{ padding: '14px', borderRadius: 14, background: live ? '#eff6ff' : 'var(--muted)', border: live ? '1.5px solid #93c5fd' : '1px solid var(--border)' }}>
+    <div style={{ padding: '14px', borderRadius: 12, background: live ? '#eff6ff' : 'var(--muted)', border: live ? '1.5px solid #93c5fd' : '1px solid var(--border)' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center' }}>
-        <div>
+        <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: 'var(--muted-foreground)' }}>{label}</div>
-          <div style={{ marginTop: 4, fontSize: 17, fontWeight: 800 }}>{player?.member_name ?? 'Select batter'} {live && player ? '⭐' : ''}</div>
+          <div style={{ marginTop: 4, fontSize: 17, fontWeight: 900, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {player?.member_name ?? 'Select batter'}{live && player ? ' *' : ''}
+          </div>
         </div>
         <div style={{ fontSize: 24, fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>
-          {stats?.runs_scored ?? 0}
-          <span style={{ fontSize: 15, color: 'var(--muted-foreground)' }}> ({stats?.balls_faced ?? 0})</span>
+          {runs}
+          <span style={{ fontSize: 15, color: 'var(--muted-foreground)' }}> ({balls})</span>
         </div>
       </div>
+      <div style={{ marginTop: 10, display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8 }}>
+        <MiniStat label="4s" value={String(stats?.fours ?? 0)} />
+        <MiniStat label="6s" value={String(stats?.sixes ?? 0)} />
+        <MiniStat label="SR" value={strikeRate} />
+      </div>
+    </div>
+  );
+}
+
+function MiniStat({ label, value }: { label: string; value: string }) {
+  return (
+    <div style={{ padding: '7px 8px', borderRadius: 8, background: 'color-mix(in srgb, var(--background) 70%, transparent)', textAlign: 'center' }}>
+      <div style={{ fontSize: 10, color: 'var(--muted-foreground)', fontWeight: 800 }}>{label}</div>
+      <div style={{ fontSize: 13, fontWeight: 900 }}>{value}</div>
     </div>
   );
 }

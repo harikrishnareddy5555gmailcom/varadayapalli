@@ -684,11 +684,39 @@ const CATEGORY_EMOJI: Record<string, string> = {
 const TeamCard: React.FC<{ team: any; isAdmin: boolean; isSuperAdmin: boolean; onDelete: () => void; onPin: () => void }> = ({
   team, isAdmin, isSuperAdmin, onDelete, onPin,
 }) => {
-  const [showMembers, setShowMembers] = useState(false);
-  const [showTasks, setShowTasks] = useState(false);
-  const [showActivity, setShowActivity] = useState(false);
-  const [showChat, setShowChat] = useState(false);
-  const [showAdminControls, setShowAdminControls] = useState(false);
+  const [activePanel, setActivePanel] = useState<'members' | 'tasks' | 'chat' | 'activity' | 'admin' | null>(null);
+  const ownerName = team.profiles?.full_name ?? 'Village admin';
+  const togglePanel = (panel: NonNullable<typeof activePanel>) => {
+    setActivePanel(current => current === panel ? null : panel);
+  };
+  const actionButton = (
+    panel: NonNullable<typeof activePanel>,
+    icon: React.ReactNode,
+    label: string,
+    danger = false
+  ) => {
+    const active = activePanel === panel;
+    return (
+      <button
+        type="button"
+        onClick={() => togglePanel(panel)}
+        className={cn(
+          'inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors',
+          active
+            ? danger
+              ? 'border-destructive bg-destructive text-destructive-foreground'
+              : 'border-primary bg-primary text-primary-foreground'
+            : danger
+              ? 'border-destructive/25 text-destructive hover:bg-destructive/10'
+              : 'border-border bg-background text-foreground hover:bg-muted'
+        )}
+      >
+        {icon}
+        {label}
+        {active ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+      </button>
+    );
+  };
 
   return (
     <div className={cn('vcp-card p-5 transition-all', team.is_pinned && 'ring-1 ring-primary/30', !team.is_active && 'opacity-60')}>
@@ -730,39 +758,23 @@ const TeamCard: React.FC<{ team: any; isAdmin: boolean; isSuperAdmin: boolean; o
         <p className="text-sm text-muted-foreground mt-2 leading-relaxed">{team.description}</p>
       )}
 
-      {/* Toggle row */}
-      <div className="flex flex-wrap gap-4 mt-3 pt-2 border-t border-border">
-        <button onClick={() => setShowMembers(v => !v)} className="flex items-center gap-1 text-xs text-primary hover:underline">
-          {showMembers ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          <Users size={12} />
-          {showMembers ? 'Hide members' : 'Members'}
-        </button>
-        <button onClick={() => setShowChat(v => !v)} className="flex items-center gap-1 text-xs text-primary hover:underline">
-          {showChat ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          <MessageCircle size={12} />
-          {showChat ? 'Hide chat' : 'Chat'}
-        </button>
-        <button onClick={() => setShowTasks(v => !v)} className="flex items-center gap-1 text-xs text-primary hover:underline">
-          {showTasks ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          {showTasks ? 'Hide tasks' : 'View tasks'}
-        </button>
-        <button onClick={() => setShowActivity(v => !v)} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-          {showActivity ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-          Activity
-        </button>
-        {isSuperAdmin && (
-          <button onClick={() => setShowAdminControls(v => !v)} className="flex items-center gap-1 text-xs text-destructive/80 hover:text-destructive">
-            {showAdminControls ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-            Admin
-          </button>
-        )}
+      <div className="mt-4 grid grid-cols-2 gap-2 border-t border-border pt-3 sm:flex sm:flex-wrap">
+        {actionButton('members', <Users size={14} />, 'Members')}
+        {actionButton('tasks', <ListTodo size={14} />, 'Tasks')}
+        {actionButton('chat', <MessageCircle size={14} />, 'Chat')}
+        {actionButton('activity', <Activity size={14} />, 'Activity')}
+        {isSuperAdmin && actionButton('admin', <Shield size={14} />, 'Admin', true)}
       </div>
 
-      {showMembers && <TeamMembersPanel team={team} isAdmin={isAdmin} />}
-      {showChat && <TeamChatPanel team={{ id: team.id, name: team.name }} isAdmin={isAdmin} />}
-      {showTasks && <TeamTasksPanel team={team} isAdmin={isAdmin} />}
-      {showActivity && <TeamActivityLog teamId={team.id} />}
-      {showAdminControls && <SuperAdminPanel team={team} />}
+      {activePanel && (
+        <div className="mt-4 rounded-xl border border-border bg-muted/20 p-4">
+          {activePanel === 'members' && <TeamMembersPanel team={team} isAdmin={isAdmin} />}
+          {activePanel === 'chat' && <TeamChatPanel team={{ id: team.id, name: team.name }} isAdmin={isAdmin} />}
+          {activePanel === 'tasks' && <TeamTasksPanel team={team} isAdmin={isAdmin} />}
+          {activePanel === 'activity' && <TeamActivityLog teamId={team.id} />}
+          {activePanel === 'admin' && <SuperAdminPanel team={team} />}
+        </div>
+      )}
     </div>
   );
 };

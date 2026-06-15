@@ -1670,6 +1670,7 @@ import { cn } from '@/lib/utils';
 import { broadcastVillageNotification, buildNotificationPath } from '@/lib/notifications';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 import { buildPublicPostShareUrl } from '@/lib/shareLinks';
+import { useVillageNotificationSettings } from '@/hooks/useVillageNotificationSettings';
 
 // ---- Types ----
 interface PostWithAuthor {
@@ -1708,6 +1709,8 @@ const CreatePost: React.FC = () => {
   const { user, profile, role } = useAuth();
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
+  const { data: notificationSettings } = useVillageNotificationSettings();
+  const feedDisplayName = notificationSettings?.feed_display_name || 'Village Feed';
 
   const isAdmin = role === 'admin' || role === 'super_admin' || role === 'moderator';
 
@@ -1797,8 +1800,8 @@ const CreatePost: React.FC = () => {
 
         await broadcastVillageNotification({
           villageId: currentVillage.id,
-          title: isAnnouncement ? 'New announcement' : 'New village post',
-          message: `${profile?.full_name ?? 'Someone'} shared ${isAnnouncement ? 'an announcement' : 'a post'} in the feed.`,
+          title: isAnnouncement ? 'New announcement' : `New ${feedDisplayName} post`,
+          message: `${profile?.full_name ?? 'Someone'} shared ${isAnnouncement ? 'an announcement' : 'a post'} in ${feedDisplayName}.`,
           type: isAnnouncement ? 'announcement' : 'general',
           actionUrl: buildNotificationPath('/feed', 'post', data.id),
           referenceId: data.id,
@@ -2801,6 +2804,8 @@ const FeedPage: React.FC = () => {
   const isSuperAdmin = role === 'super_admin';
   const showDeletedFeed = isSuperAdmin && superAdminView === 'deleted';
   const queryClient = useQueryClient();
+  const { data: notificationSettings } = useVillageNotificationSettings();
+  const feedDisplayName = notificationSettings?.feed_display_name || 'Village Feed';
 
   const { data: posts = [], isLoading, error } = useQuery({
     queryKey: ['posts', currentVillage?.id],
@@ -3028,7 +3033,7 @@ const FeedPage: React.FC = () => {
             <div className="min-w-0 flex-1">
               <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.18em] text-white/85">
                 <Sparkles size={12} />
-                Community Feed
+                {feedDisplayName}
               </div>
               <h2 className="mt-2.5 text-xl font-bold tracking-tight sm:text-2xl">Latest village updates</h2>
               <p className="mt-1 text-sm text-primary-foreground/78 hidden sm:block">
@@ -3115,7 +3120,7 @@ const FeedPage: React.FC = () => {
           <div>
             <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.18em] text-white/85">
               <Sparkles size={12} />
-              Village Feed
+              {feedDisplayName}
             </div>
             <h2 className="mt-3 text-2xl font-bold tracking-tight sm:text-[2rem]">{currentVillage.name}</h2>
             <p className="mt-1 text-sm text-primary-foreground/80">
@@ -3187,7 +3192,7 @@ const FeedPage: React.FC = () => {
               superAdminView === 'feed' ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
             )}
           >
-            Live Feed
+            Live {feedDisplayName}
           </button>
           <button
             type="button"
@@ -3277,7 +3282,7 @@ const FeedPage: React.FC = () => {
         <div className="mb-5 rounded-[28px] border border-border/70 bg-card/95 p-4 shadow-[0_14px_40px_rgba(20,63,41,0.08)] xl:hidden">
           <div className="mb-3 flex items-center gap-2">
             <SlidersHorizontal size={14} className="text-primary" />
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">Feed Organizer</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{feedDisplayName} Organizer</p>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2 relative">
@@ -3380,7 +3385,7 @@ const FeedPage: React.FC = () => {
               <div className="mb-4 flex items-center gap-2">
                 <SlidersHorizontal size={16} className="text-primary" />
                 <div>
-                  <p className="text-sm font-semibold text-foreground">Feed Organizer</p>
+                  <p className="text-sm font-semibold text-foreground">{feedDisplayName} Organizer</p>
                   <p className="text-xs text-muted-foreground">Refine what you want to see</p>
                 </div>
               </div>
@@ -3391,7 +3396,7 @@ const FeedPage: React.FC = () => {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Search the village feed..."
+                    placeholder={`Search ${feedDisplayName.toLowerCase()}...`}
                     className="w-full rounded-2xl border border-border bg-muted/40 py-3 pl-9 pr-9 text-sm outline-none focus:ring-2 focus:ring-primary/20"
                   />
                   {searchQuery && (
@@ -3432,7 +3437,7 @@ const FeedPage: React.FC = () => {
               <div className="mb-4 flex items-center gap-2">
                 <Sparkles size={16} className="text-primary" />
                 <div>
-                  <p className="text-sm font-semibold text-foreground">Feed Snapshot</p>
+                  <p className="text-sm font-semibold text-foreground">{feedDisplayName} Snapshot</p>
                   <p className="text-xs text-muted-foreground">Live view of your community feed</p>
                 </div>
               </div>

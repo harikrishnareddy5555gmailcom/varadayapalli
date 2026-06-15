@@ -141,6 +141,10 @@ const LIVE_TABLES: LiveTableConfig[] = [
     queryPrefixes: ['village-statuses'],
   },
   {
+    table: 'village_notification_settings',
+    queryPrefixes: ['village-notification-settings', 'notifications'],
+  },
+  {
     table: 'memory_comments',
     queryPrefixes: ['memories', 'memory-comments'],
   },
@@ -189,6 +193,10 @@ const LIVE_TABLES: LiveTableConfig[] = [
     queryPrefixes: ['games', 'game-timer', 'game-timers-all'],
   },
   {
+    table: 'game_kabaddi_states',
+    queryPrefixes: ['game-kabaddi-state'],
+  },
+  {
     table: 'game_cricket_states',
     queryPrefixes: ['game-cricket-state'],
   },
@@ -226,6 +234,7 @@ const ACTIVE_REFRESH_QUERY_KEYS = [
   ['memories'],
   ['memory-comments'],
   ['village-statuses'],
+  ['village-notification-settings'],
   ['dons'],
   ['exps'],
   ['camps'],
@@ -248,6 +257,7 @@ const ACTIVE_REFRESH_QUERY_KEYS = [
   ['game-permissions'],
   ['game-timer'],
   ['game-timers-all'],
+  ['game-kabaddi-state'],
   ['game-cricket-state'],
   ['game-cricket-player-stats'],
   ['game-memories'],
@@ -303,7 +313,88 @@ export const useVillageLiveUpdates = () => {
           table: config.table,
           ...(config.villageScoped && villageId ? { filter: `village_id=eq.${villageId}` } : {}),
         },
-        () => {
+        (payload) => {
+          const newRow = payload.new as Record<string, unknown> | null;
+          const oldRow = payload.old as Record<string, unknown> | null;
+          const gameId = String(newRow?.game_id ?? oldRow?.game_id ?? '');
+
+          if (config.table === 'game_kabaddi_states' && gameId) {
+            if (payload.eventType === 'DELETE') {
+              queryClient.setQueryData(['game-kabaddi-state', gameId], null);
+            } else if (newRow) {
+              queryClient.setQueryData(['game-kabaddi-state', gameId], newRow);
+            }
+            return;
+          }
+
+          if (config.table === 'game_timers' && gameId) {
+            if (payload.eventType === 'DELETE') {
+              queryClient.setQueryData(['game-timer', gameId], null);
+              queryClient.setQueriesData<Record<string, unknown>[]>({ queryKey: ['game-timers-all'] }, (old = []) =>
+                old.filter((row) => row.game_id !== gameId)
+              );
+            } else if (newRow) {
+              queryClient.setQueryData(['game-timer', gameId], newRow);
+              queryClient.setQueriesData<Record<string, unknown>[]>({ queryKey: ['game-timers-all'] }, (old = []) => {
+                const exists = old.some((row) => row.game_id === gameId);
+                return exists
+                  ? old.map((row) => row.game_id === gameId ? newRow : row)
+                  : [...old, newRow];
+              });
+            }
+            return;
+          }
+
+          if (config.table === 'game_teams' && gameId) {
+            if (payload.eventType === 'DELETE') {
+              queryClient.setQueryData<Record<string, unknown>[]>(['game-teams', gameId], (old = []) =>
+                old.filter((row) => row.id !== oldRow?.id)
+              );
+              queryClient.setQueriesData<Record<string, unknown>[]>({ queryKey: ['game-teams-all'] }, (old = []) =>
+                old.filter((row) => row.id !== oldRow?.id)
+              );
+            } else if (newRow) {
+              queryClient.setQueryData<Record<string, unknown>[]>(['game-teams', gameId], (old = []) => {
+                const exists = old.some((row) => row.id === newRow.id);
+                return exists ? old.map((row) => row.id === newRow.id ? newRow : row) : [...old, newRow];
+              });
+              queryClient.setQueriesData<Record<string, unknown>[]>({ queryKey: ['game-teams-all'] }, (old = []) => {
+                const exists = old.some((row) => row.id === newRow.id);
+                return exists ? old.map((row) => row.id === newRow.id ? newRow : row) : [...old, newRow];
+              });
+            }
+            return;
+          }
+
+          if (config.table === 'game_team_members' && gameId) {
+            if (payload.eventType === 'DELETE') {
+              queryClient.setQueryData<Record<string, unknown>[]>(['game-team-members', gameId], (old = []) =>
+                old.filter((row) => row.id !== oldRow?.id)
+              );
+            } else if (newRow) {
+              queryClient.setQueryData<Record<string, unknown>[]>(['game-team-members', gameId], (old = []) => {
+                const exists = old.some((row) => row.id === newRow.id);
+                return exists ? old.map((row) => row.id === newRow.id ? newRow : row) : [...old, newRow];
+              });
+            }
+            return;
+          }
+
+          if (config.table === 'game_memories' && gameId) {
+            if (payload.eventType === 'DELETE') {
+              queryClient.setQueryData<Record<string, unknown>[]>(['game-memories', gameId], (old = []) =>
+                old.filter((row) => row.id !== oldRow?.id)
+              );
+            } else if (newRow) {
+              queryClient.setQueryData<Record<string, unknown>[]>(['game-memories', gameId], (old = []) => {
+                const exists = old.some((row) => row.id === newRow.id);
+                const next = exists ? old.map((row) => row.id === newRow.id ? newRow : row) : [newRow, ...old];
+                return next;
+              });
+            }
+            return;
+          }
+
           queryClient.refetchQueries({
             predicate: (query) => matchesQueryPrefix(query.queryKey, config.queryPrefixes),
             type: 'active',

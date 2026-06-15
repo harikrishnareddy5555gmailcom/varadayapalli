@@ -1,12 +1,12 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { MapContainer, TileLayer, Marker, useMapEvents, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
-import { Settings, Globe, Save, Loader2, MapPin, Users, Navigation, CheckCircle, Trash2, Mail, MessageSquare, ShieldCheck, KeyRound, Eye, EyeOff, X, Upload, Download, Package } from 'lucide-react';
+import { Settings, Globe, Save, Loader2, MapPin, Users, Navigation, CheckCircle, Trash2, Mail, MessageSquare, ShieldCheck, KeyRound, Eye, EyeOff, X, Upload, Download, Package, Bell, Newspaper } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
 import { broadcastVillageNotification } from '@/lib/notifications';
 import { APP_RELEASE_FILENAME, downloadFile } from '@/lib/download';
+import { defaultVillageNotificationSettings, VillageNotificationSettings } from '@/hooks/useVillageNotificationSettings';
 
 // Fix Leaflet icons in Vite
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -97,6 +98,25 @@ const SettingsPage: React.FC = () => {
   const [appVersion, setAppVersion] = useState((currentVillage as any)?.app_version ?? '');
   const [appReleaseNotes, setAppReleaseNotes] = useState((currentVillage as any)?.app_release_notes ?? '');
   const [appFile, setAppFile] = useState<File | null>(null);
+  const [notificationCenterEnabled, setNotificationCenterEnabled] = useState(true);
+  const [pushNotificationsEnabled, setPushNotificationsEnabled] = useState(true);
+  const [feedNotificationsEnabled, setFeedNotificationsEnabled] = useState(true);
+  const [statusNotificationsEnabled, setStatusNotificationsEnabled] = useState(true);
+  const [feedDisplayName, setFeedDisplayName] = useState('Village Feed');
+
+  const notificationSettingsQuery = useQuery<VillageNotificationSettings>({
+    queryKey: ['village-notification-settings', currentVillage?.id],
+    enabled: !!currentVillage?.id,
+    queryFn: async () => {
+      const { data, error } = await (supabase as any)
+        .from('village_notification_settings')
+        .select('*')
+        .eq('village_id', currentVillage!.id)
+        .maybeSingle();
+      if (error && error.code !== 'PGRST116') throw error;
+      return (data ?? defaultVillageNotificationSettings(currentVillage!.id)) as VillageNotificationSettings;
+    },
+  });
 
   useEffect(() => {
     if (currentVillage) {
@@ -119,6 +139,16 @@ const SettingsPage: React.FC = () => {
       setAppFile(null);
     }
   }, [currentVillage?.id]);
+
+  useEffect(() => {
+    const settings = notificationSettingsQuery.data;
+    if (!settings) return;
+    setNotificationCenterEnabled(settings.notification_center_enabled);
+    setPushNotificationsEnabled(settings.push_notifications_enabled);
+    setFeedNotificationsEnabled(settings.feed_notifications_enabled);
+    setStatusNotificationsEnabled(settings.status_notifications_enabled);
+    setFeedDisplayName(settings.feed_display_name || 'Village Feed');
+  }, [notificationSettingsQuery.data]);
 
   const mapCenter: [number, number] = [
     villageLat ?? DEFAULT_LAT,
@@ -285,6 +315,30 @@ const SettingsPage: React.FC = () => {
     onError: (e: any) => toast.error(e?.message || 'Failed to publish app update'),
   });
 
+  const saveNotificationSettings = useMutation({
+    mutationFn: async () => {
+      if (!currentVillage?.id) throw new Error('Missing village');
+      const payload = {
+        village_id: currentVillage.id,
+        notification_center_enabled: notificationCenterEnabled,
+        push_notifications_enabled: pushNotificationsEnabled,
+        feed_notifications_enabled: feedNotificationsEnabled,
+        status_notifications_enabled: statusNotificationsEnabled,
+        feed_display_name: feedDisplayName.trim() || 'Village Feed',
+      };
+      const { error } = await (supabase as any)
+        .from('village_notification_settings')
+        .upsert(payload, { onConflict: 'village_id' });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['village-notification-settings', currentVillage?.id] });
+      queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      toast.success('Notification settings saved');
+    },
+    onError: (e: any) => toast.error(e?.message || 'Failed to save notification settings'),
+  });
+
   if (!currentVillage) {
     return (
       <div className="flex items-center justify-center h-64">
@@ -444,6 +498,74 @@ const SettingsPage: React.FC = () => {
               {saveResetMethods.isPending
                 ? <><Loader2 size={14} className="mr-2 animate-spin" />Saving...</>
                 : <><Save size={14} className="mr-2" />Save Recovery Settings</>
+              }
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {isSuperAdmin && (
+        <div className="vcp-card p-5">
+          <div className="flex items-center gap-2 mb-1">
+            <Bell size={16} className="text-primary" />
+            <h2 className="font-semibold text-foreground">Notification Center Controls</h2>
+          </div>
+          <p className="text-xs text-muted-foreground mb-4">
+            These settings apply to every user in this village.
+          </p>
+
+          <div className="space-y-4">
+            <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/40 p-3">
+              <div>
+                <p className="text-sm font-semibold text-foreground">Show Notification Center</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Turn off to hide the bell and stop village-wide in-app notifications.</p>
+              </div>
+              <Switch checked={notificationCenterEnabled} onCheckedChange={setNotificationCenterEnabled} />
+            </div>
+
+            <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/40 p-3">
+              <div>
+                <p className="text-sm font-semibold text-foreground">Mobile Push Notifications</p>
+                <p className="text-xs text-muted-foreground mt-0.5">Keep notification history on, but stop phone push alerts.</p>
+              </div>
+              <Switch checked={pushNotificationsEnabled} onCheckedChange={setPushNotificationsEnabled} disabled={!notificationCenterEnabled} />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/40 p-3">
+                <div>
+                  <p className="text-sm font-semibold text-foreground">Feed Notifications</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">New post and announcement alerts.</p>
+                </div>
+                <Switch checked={feedNotificationsEnabled} onCheckedChange={setFeedNotificationsEnabled} disabled={!notificationCenterEnabled} />
+              </div>
+
+              <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/40 p-3">
+                <div>
+                  <p className="text-sm font-semibold text-foreground">Status Notifications</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">New village status alerts.</p>
+                </div>
+                <Switch checked={statusNotificationsEnabled} onCheckedChange={setStatusNotificationsEnabled} disabled={!notificationCenterEnabled} />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-muted/40 p-3">
+              <div className="flex items-center gap-2">
+                <Newspaper size={15} className="text-primary" />
+                <Label className="text-sm font-semibold">Feed Page Name</Label>
+              </div>
+              <Input value={feedDisplayName} onChange={(e) => setFeedDisplayName(e.target.value)} placeholder="Village Feed" className="mt-2" />
+              <p className="mt-1 text-xs text-muted-foreground">This name appears on the feed page and related notification text.</p>
+            </div>
+
+            <Button
+              className="btn-primary-gradient"
+              onClick={() => saveNotificationSettings.mutate()}
+              disabled={saveNotificationSettings.isPending || notificationSettingsQuery.isLoading}
+            >
+              {saveNotificationSettings.isPending
+                ? <><Loader2 size={14} className="mr-2 animate-spin" />Saving...</>
+                : <><Save size={14} className="mr-2" />Save Notification Settings</>
               }
             </Button>
           </div>

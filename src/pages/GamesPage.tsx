@@ -72,6 +72,13 @@ type CricketPlayerStatsRow = {
   wides: number; no_balls: number; run_outs_involved: number; updated_at: string;
 };
 
+type KabaddiStateRow = {
+  id: string; game_id: string; current_raider_member_id: string | null;
+  current_defender_member_id: string | null; raid_timer_duration_seconds: number;
+  raid_timer_started_at: string | null; raid_timer_paused_remaining_seconds: number;
+  raid_timer_is_active: boolean; updated_at: string;
+};
+
 type TimerRow = {
   id: string; game_id: string; start_time: string | null;
   end_time: string | null; duration: string | null; is_active: boolean;
@@ -92,6 +99,9 @@ type GameMemoryRow = {
   image_url: string | null; description: string | null; created_at: string;
 };
 
+const makeLocalId = (prefix: string) =>
+  `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 // ─── Constants ────────────────────────────────────────────────────────────────
 
 const GAME_TYPES = [
@@ -109,10 +119,16 @@ const TEAM_COLORS = [
 
 const SCORE_ACTIONS: Record<string, { label: string; points: number; type: string; color: string }[]> = {
   kabaddi: [
+    { label: 'Empty Raid', points: 0, type: 'empty_raid', color: '#64748b' },
     { label: '+1 Raid', points: 1, type: 'raid', color: '#3b82f6' },
+    { label: '+2 Raid', points: 2, type: 'raid', color: '#2563eb' },
     { label: '+2 Super Raid', points: 2, type: 'super_raid', color: '#8b5cf6' },
     { label: '+1 Bonus', points: 1, type: 'bonus', color: '#22c55e' },
     { label: '+1 Tackle', points: 1, type: 'tackle', color: '#f97316' },
+    { label: '+2 Super Tackle', points: 2, type: 'super_tackle', color: '#ea580c' },
+    { label: '+2 All Out', points: 2, type: 'all_out', color: '#dc2626' },
+    { label: '+1 Technical', points: 1, type: 'technical', color: '#0f766e' },
+    { label: '-1 Penalty', points: -1, type: 'penalty', color: '#ef4444' },
   ],
   cricket: [
     { label: '0 Dot', points: 0, type: 'run', color: '#6b7280' },
@@ -185,15 +201,47 @@ function isCricketExtra(type: string): boolean {
   return type === 'wide' || type === 'no_ball' || type === 'bye' || type === 'leg_bye';
 }
 
-function cricketEventCode(score: ScoreRow): string {
+function inferCricketEventType(score: Pick<ScoreRow, 'description' | 'score_type'>): string {
   const label = (score.description ?? '').toLowerCase();
-  if (score.score_type === 'wicket' || label.includes('wicket')) return 'W';
-  if (label.includes('wide')) return 'Wd';
-  if (label.includes('no ball')) return 'Nb';
-  if (label.includes('leg bye')) return 'Lb';
-  if (label.includes('bye')) return 'B';
-  if (label.includes('six')) return '6';
-  if (label.includes('boundary') || label.includes('four')) return '4';
+  if (score.score_type === 'wicket' || label.includes('wicket')) return 'wicket';
+  if (label.includes('wide')) return 'wide';
+  if (label.includes('no ball')) return 'no_ball';
+  if (label.includes('leg bye')) return 'leg_bye';
+  if (label.includes('bye')) return 'bye';
+  if (label.includes('six')) return 'six';
+  if (label.includes('boundary') || label.includes('four')) return 'four';
+  if (score.score_type === 'points') return 'run';
+  return score.score_type;
+}
+
+function cricketBatterRuns(type: string, points: number): number {
+  if (type === 'no_ball') return Math.max(0, Number(points) - 1);
+  if (type === 'run' || type === 'four' || type === 'six') return Number(points);
+  return 0;
+}
+
+function cricketActionDescription(type: string, points: number): string {
+  const total = Number(points);
+  if (type === 'no_ball') {
+    const batRuns = cricketBatterRuns(type, total);
+    return batRuns > 0 ? `No Ball +${batRuns}` : 'No Ball';
+  }
+  if (type === 'wide') return total > 1 ? `Wide +${total}` : 'Wide';
+  return getActionDescription(type, total) ?? type.replace('_', ' ');
+}
+
+function cricketEventCode(score: ScoreRow): string {
+  const eventType = inferCricketEventType(score);
+  if (eventType === 'wicket') return 'W';
+  if (eventType === 'wide') return Number(score.points ?? 0) > 1 ? `${score.points}Wd` : 'Wd';
+  if (eventType === 'no_ball') {
+    const batRuns = cricketBatterRuns(eventType, Number(score.points ?? 0));
+    return batRuns > 0 ? `Nb+${batRuns}` : 'Nb';
+  }
+  if (eventType === 'leg_bye') return 'Lb';
+  if (eventType === 'bye') return 'B';
+  if (eventType === 'six') return '6';
+  if (eventType === 'four') return '4';
   return String(score.points ?? 0);
 }
 
@@ -252,6 +300,7 @@ function timerElapsedSeconds(timer: TimerRow | null, now: number): number {
 }
 
 function timerRemainingSeconds(game: GameRow, timer: TimerRow | null, now: number): number | null {
+  if (!timer) return null;
   const mode = timer?.timer_mode ?? (timerDurationSeconds(game, timer) ? 'countdown' : 'running');
   const elapsed = timerElapsedSeconds(timer, now);
   if (mode === 'running') return elapsed;
@@ -345,7 +394,7 @@ const GamesPage: React.FC = () => {
   const [serverNowOffsetMs, setServerNowOffsetMs] = React.useState(0);
 
   React.useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    const id = window.setInterval(() => setNow(Date.now()), 250);
     return () => clearInterval(id);
   }, []);
 
@@ -893,6 +942,16 @@ const MatchScreen: React.FC<{
     },
   });
 
+  const kabaddiStateQuery = useQuery({
+    queryKey: ['game-kabaddi-state', game.id],
+    enabled: game.game_type === 'kabaddi',
+    queryFn: async () => {
+      const { data, error } = await supabase.from('game_kabaddi_states' as never).select('*').eq('game_id', game.id).maybeSingle();
+      if (error && error.code !== 'PGRST116') throw error;
+      return (data ?? null) as KabaddiStateRow | null;
+    },
+  });
+
   const villageMembersQuery = useQuery({
     queryKey: ['village-members-game'],
     queryFn: async () => {
@@ -920,6 +979,7 @@ const MatchScreen: React.FC<{
   const memories = memoriesQuery.data ?? [];
   const cricketState = cricketStateQuery.data ?? null;
   const cricketPlayerStats = cricketPlayerStatsQuery.data ?? [];
+  const kabaddiState = kabaddiStateQuery.data ?? null;
   const villageMembers = villageMembersQuery.data ?? [];
 
   const myPerm = permissions.find(p => p.user_id === userId);
@@ -943,6 +1003,7 @@ const MatchScreen: React.FC<{
   const timerSecs = getTimerSecs();
   const leadingTeam = teams.length > 0 ? teams.reduce((best, t) => getTeamTotal(t.id) > getTeamTotal(best.id) ? t : best, teams[0]) : null;
   const [timerMinutesDraft, setTimerMinutesDraft] = React.useState(() => String(game.match_duration_minutes ?? 30));
+  const [timerSecondsDraft, setTimerSecondsDraft] = React.useState('');
   const [pendingTimerAction, setPendingTimerAction] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -957,57 +1018,134 @@ const MatchScreen: React.FC<{
   };
 
   const startTimer = useMutation({
-    onMutate: () => setPendingTimerAction('start'),
+    onMutate: async () => {
+      setPendingTimerAction('start');
+      await qc.cancelQueries({ queryKey: ['game-timer', game.id] });
+      const previous = qc.getQueryData<TimerRow | null>(['game-timer', game.id]);
+      const optimisticTimer: TimerRow = {
+        id: timer?.id ?? `local-${game.id}`,
+        game_id: game.id,
+        start_time: new Date(now).toISOString(),
+        end_time: null,
+        duration: timer?.duration ?? (game.match_duration_minutes ? `${game.match_duration_minutes} minutes` : `${Math.max(1, Number(timerMinutesDraft) || 30)} minutes`),
+        is_active: true,
+        paused_elapsed_seconds: timer?.paused_elapsed_seconds ?? 0,
+        timer_mode: timer?.timer_mode ?? 'countdown',
+      };
+      qc.setQueryData(['game-timer', game.id], optimisticTimer);
+      return { previous };
+    },
     mutationFn: async () => {
       const nowIso = new Date(now).toISOString();
       if (timer) {
-        const { error } = await supabase.from('game_timers').update({ is_active: true, start_time: nowIso }).eq('id', timer.id);
+        const { data, error } = await supabase.from('game_timers').update({ is_active: true, start_time: nowIso }).eq('id', timer.id).select('*').single();
         if (error) throw error;
+        return data as TimerRow;
       } else {
         const minutes = Math.max(1, Number(timerMinutesDraft) || game.match_duration_minutes || 30);
-        const { error } = await supabase.from('game_timers').insert({
+        const { data, error } = await supabase.from('game_timers').insert({
           game_id: game.id,
           is_active: true,
           start_time: nowIso,
           paused_elapsed_seconds: 0,
           timer_mode: 'countdown',
           duration: `${minutes} minutes`,
-        });
+        }).select('*').single();
         if (error) throw error;
+        return data as TimerRow;
       }
     },
-    onSuccess: invalidateTimerQueries,
+    onSuccess: (data) => {
+      qc.setQueryData(['game-timer', game.id], data);
+      invalidateTimerQueries();
+    },
     onSettled: () => setPendingTimerAction(null),
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: (e, _vars, context) => {
+      qc.setQueryData(['game-timer', game.id], context?.previous ?? null);
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
   });
 
   const pauseTimer = useMutation({
-    onMutate: () => setPendingTimerAction('pause'),
+    onMutate: async () => {
+      setPendingTimerAction('pause');
+      await qc.cancelQueries({ queryKey: ['game-timer', game.id] });
+      const previous = qc.getQueryData<TimerRow | null>(['game-timer', game.id]);
+      if (timer) {
+        qc.setQueryData(['game-timer', game.id], {
+          ...timer,
+          is_active: false,
+          start_time: null,
+          paused_elapsed_seconds: timerElapsedSeconds(timer, now),
+        });
+      }
+      return { previous };
+    },
     mutationFn: async () => {
       if (!timer) return;
       const elapsed = timerElapsedSeconds(timer, now);
-      const { error } = await supabase.from('game_timers').update({ is_active: false, start_time: null, paused_elapsed_seconds: elapsed }).eq('id', timer.id);
+      const { data, error } = await supabase.from('game_timers').update({ is_active: false, start_time: null, paused_elapsed_seconds: elapsed }).eq('id', timer.id).select('*').single();
       if (error) throw error;
+      return data as TimerRow;
     },
-    onSuccess: invalidateTimerQueries,
+    onSuccess: (data) => {
+      if (data) qc.setQueryData(['game-timer', game.id], data);
+      invalidateTimerQueries();
+    },
     onSettled: () => setPendingTimerAction(null),
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: (e, _vars, context) => {
+      qc.setQueryData(['game-timer', game.id], context?.previous ?? null);
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
   });
 
   const resetTimer = useMutation({
-    onMutate: () => setPendingTimerAction('reset'),
+    onMutate: async () => {
+      setPendingTimerAction('reset');
+      await qc.cancelQueries({ queryKey: ['game-timer', game.id] });
+      const previous = qc.getQueryData<TimerRow | null>(['game-timer', game.id]);
+      if (timer) {
+        qc.setQueryData(['game-timer', game.id], { ...timer, is_active: false, start_time: null, paused_elapsed_seconds: 0 });
+      }
+      return { previous };
+    },
     mutationFn: async () => {
       if (!timer) return;
-      const { error } = await supabase.from('game_timers').update({ is_active: false, start_time: null, paused_elapsed_seconds: 0 }).eq('id', timer.id);
+      const { data, error } = await supabase.from('game_timers').update({ is_active: false, start_time: null, paused_elapsed_seconds: 0 }).eq('id', timer.id).select('*').single();
       if (error) throw error;
+      return data as TimerRow;
     },
-    onSuccess: invalidateTimerQueries,
+    onSuccess: (data) => {
+      if (data) qc.setQueryData(['game-timer', game.id], data);
+      invalidateTimerQueries();
+    },
     onSettled: () => setPendingTimerAction(null),
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: (e, _vars, context) => {
+      qc.setQueryData(['game-timer', game.id], context?.previous ?? null);
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
   });
 
   const setTimerDuration = useMutation({
-    onMutate: (minutes: number) => setPendingTimerAction(`duration:${Math.max(1, Math.min(240, Math.round(minutes)))}`),
+    onMutate: async (minutes: number) => {
+      const safeMinutes = Math.max(1, Math.min(240, Math.round(minutes)));
+      setPendingTimerAction(`duration:${safeMinutes}`);
+      await qc.cancelQueries({ queryKey: ['game-timer', game.id] });
+      const previous = qc.getQueryData<TimerRow | null>(['game-timer', game.id]);
+      const currentTimer = timer;
+      const elapsed = timerElapsedSeconds(currentTimer, now);
+      qc.setQueryData(['game-timer', game.id], {
+        id: currentTimer?.id ?? `local-${game.id}`,
+        game_id: game.id,
+        end_time: null,
+        is_active: currentTimer?.is_active ?? false,
+        start_time: currentTimer?.is_active ? new Date(now).toISOString() : null,
+        paused_elapsed_seconds: Math.min(elapsed, safeMinutes * 60),
+        timer_mode: 'countdown',
+        duration: `${safeMinutes} minutes`,
+      } as TimerRow);
+      return { previous };
+    },
     mutationFn: async (minutes: number) => {
       const safeMinutes = Math.max(1, Math.min(240, Math.round(minutes)));
       const currentTimer = timer;
@@ -1020,19 +1158,46 @@ const MatchScreen: React.FC<{
         timer_mode: 'countdown',
         duration: `${safeMinutes} minutes`,
       };
-      const { error } = await supabase.from('game_timers').upsert(payload, { onConflict: 'game_id' });
+      const { data, error } = await supabase.from('game_timers').upsert(payload, { onConflict: 'game_id' }).select('*').single();
       if (error) throw error;
+      return data as TimerRow;
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      qc.setQueryData(['game-timer', game.id], data);
       invalidateTimerQueries();
       toast.success('Timer duration set');
     },
     onSettled: () => setPendingTimerAction(null),
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: (e, _vars, context) => {
+      qc.setQueryData(['game-timer', game.id], context?.previous ?? null);
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
   });
 
   const adjustTimerSeconds = useMutation({
-    onMutate: (deltaSeconds: number) => setPendingTimerAction(`adjust:${deltaSeconds}`),
+    onMutate: async (deltaSeconds: number) => {
+      setPendingTimerAction(`adjust:${deltaSeconds}`);
+      await qc.cancelQueries({ queryKey: ['game-timer', game.id] });
+      const previous = qc.getQueryData<TimerRow | null>(['game-timer', game.id]);
+      const currentTimer = timer;
+      const total = timerDurationSeconds(game, currentTimer);
+      const mode = currentTimer?.timer_mode ?? (total ? 'countdown' : 'running');
+      const elapsed = timerElapsedSeconds(currentTimer, now);
+      const nextElapsed = mode === 'countdown'
+        ? Math.max(0, Math.min(total ?? 0, elapsed - deltaSeconds))
+        : Math.max(0, elapsed + deltaSeconds);
+      qc.setQueryData(['game-timer', game.id], {
+        id: currentTimer?.id ?? `local-${game.id}`,
+        game_id: game.id,
+        end_time: null,
+        is_active: currentTimer?.is_active ?? false,
+        start_time: currentTimer?.is_active ? new Date(now).toISOString() : null,
+        paused_elapsed_seconds: nextElapsed,
+        timer_mode: mode,
+        duration: currentTimer?.duration ?? (game.match_duration_minutes ? `${game.match_duration_minutes} minutes` : null),
+      } as TimerRow);
+      return { previous };
+    },
     mutationFn: async (deltaSeconds: number) => {
       const currentTimer = timer;
       const total = timerDurationSeconds(game, currentTimer);
@@ -1049,12 +1214,68 @@ const MatchScreen: React.FC<{
         timer_mode: mode,
         duration: currentTimer?.duration ?? (game.match_duration_minutes ? `${game.match_duration_minutes} minutes` : null),
       };
-      const { error } = await supabase.from('game_timers').upsert(payload, { onConflict: 'game_id' });
+      const { data, error } = await supabase.from('game_timers').upsert(payload, { onConflict: 'game_id' }).select('*').single();
       if (error) throw error;
+      return data as TimerRow;
     },
-    onSuccess: invalidateTimerQueries,
+    onSuccess: (data) => {
+      qc.setQueryData(['game-timer', game.id], data);
+      invalidateTimerQueries();
+    },
     onSettled: () => setPendingTimerAction(null),
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: (e, _vars, context) => {
+      qc.setQueryData(['game-timer', game.id], context?.previous ?? null);
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
+  });
+
+  const setTimerRemainingSeconds = useMutation({
+    onMutate: async (seconds: number) => {
+      const safeSeconds = Math.max(0, Math.min(24 * 60 * 60, Math.round(seconds)));
+      setPendingTimerAction(`set-seconds:${safeSeconds}`);
+      await qc.cancelQueries({ queryKey: ['game-timer', game.id] });
+      const previous = qc.getQueryData<TimerRow | null>(['game-timer', game.id]);
+      const currentTimer = timer;
+      const currentTotal = timerDurationSeconds(game, currentTimer);
+      const nextTotal = Math.max(currentTotal ?? safeSeconds, safeSeconds, 1);
+      qc.setQueryData(['game-timer', game.id], {
+        id: currentTimer?.id ?? `local-${game.id}`,
+        game_id: game.id,
+        end_time: null,
+        is_active: currentTimer?.is_active ?? false,
+        start_time: currentTimer?.is_active ? new Date(now).toISOString() : null,
+        paused_elapsed_seconds: Math.max(0, nextTotal - safeSeconds),
+        timer_mode: 'countdown',
+        duration: `${nextTotal} seconds`,
+      } as TimerRow);
+      return { previous };
+    },
+    mutationFn: async (seconds: number) => {
+      const safeSeconds = Math.max(0, Math.min(24 * 60 * 60, Math.round(seconds)));
+      const currentTimer = timer;
+      const currentTotal = timerDurationSeconds(game, currentTimer);
+      const nextTotal = Math.max(currentTotal ?? safeSeconds, safeSeconds, 1);
+      const payload = {
+        game_id: game.id,
+        is_active: currentTimer?.is_active ?? false,
+        start_time: currentTimer?.is_active ? new Date(now).toISOString() : null,
+        paused_elapsed_seconds: Math.max(0, nextTotal - safeSeconds),
+        timer_mode: 'countdown',
+        duration: `${nextTotal} seconds`,
+      };
+      const { data, error } = await supabase.from('game_timers').upsert(payload, { onConflict: 'game_id' }).select('*').single();
+      if (error) throw error;
+      return data as TimerRow;
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(['game-timer', game.id], data);
+      invalidateTimerQueries();
+    },
+    onSettled: () => setPendingTimerAction(null),
+    onError: (e, _vars, context) => {
+      qc.setQueryData(['game-timer', game.id], context?.previous ?? null);
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
   });
 
   const setStatus = useMutation({
@@ -1134,12 +1355,14 @@ const MatchScreen: React.FC<{
           timerSecs={timerSecs}
           timerMinutesDraft={timerMinutesDraft}
           setTimerMinutesDraft={setTimerMinutesDraft}
+          timerSecondsDraft={timerSecondsDraft}
+          setTimerSecondsDraft={setTimerSecondsDraft}
           onStart={() => startTimer.mutate()}
           onPause={() => pauseTimer.mutate()}
           onReset={() => resetTimer.mutate()}
           onSetDuration={(minutes) => setTimerDuration.mutate(minutes)}
           onAdjustSeconds={(seconds) => adjustTimerSeconds.mutate(seconds)}
-          pending={startTimer.isPending || pauseTimer.isPending || resetTimer.isPending || setTimerDuration.isPending || adjustTimerSeconds.isPending}
+          onSetRemainingSeconds={(seconds) => setTimerRemainingSeconds.mutate(seconds)}
           pendingAction={pendingTimerAction}
         />
       )}
@@ -1159,7 +1382,7 @@ const MatchScreen: React.FC<{
       </div>
 
       {tab === 'live' && (
-        <LiveTab game={game} teams={teams} scores={scores} timer={timer} timerSecs={timerSecs} members={members} cricketState={cricketState} cricketPlayerStats={cricketPlayerStats} commentary={commentary} villageMembers={villageMembers} canScores={canScores} canCommentary={canCommentary} userId={userId} qc={qc} now={now} />
+        <LiveTab game={game} teams={teams} scores={scores} timer={timer} timerSecs={timerSecs} members={members} cricketState={cricketState} cricketPlayerStats={cricketPlayerStats} kabaddiState={kabaddiState} commentary={commentary} villageMembers={villageMembers} canScores={canScores} canCommentary={canCommentary} userId={userId} qc={qc} now={now} />
       )}
       {tab === 'teams' && (
         <TeamsTab game={game} teams={teams} canTeams={canTeams} userId={userId} qc={qc} />
@@ -1190,29 +1413,34 @@ const TimerControlPanel: React.FC<{
   timerSecs: number | null;
   timerMinutesDraft: string;
   setTimerMinutesDraft: (value: string) => void;
+  timerSecondsDraft: string;
+  setTimerSecondsDraft: (value: string) => void;
   onStart: () => void;
   onPause: () => void;
   onReset: () => void;
   onSetDuration: (minutes: number) => void;
   onAdjustSeconds: (seconds: number) => void;
-  pending: boolean;
+  onSetRemainingSeconds: (seconds: number) => void;
   pendingAction?: string | null;
 }> = ({
   timer,
   timerSecs,
   timerMinutesDraft,
   setTimerMinutesDraft,
+  timerSecondsDraft,
+  setTimerSecondsDraft,
   onStart,
   onPause,
   onReset,
   onSetDuration,
   onAdjustSeconds,
-  pending,
+  onSetRemainingSeconds,
   pendingAction,
 }) => {
   const quickMinutes = [10, 15, 20, 30, 45, 60];
-  const quickSeconds = [10, 30, 60];
+  const quickSeconds = [5, 10, 30, 60];
   const currentMinutes = Math.max(1, Number(timerMinutesDraft) || 30);
+  const manualSeconds = Math.max(0, Math.round(Number(timerSecondsDraft) || 0));
   const isRunning = !!timer?.is_active;
 
   return (
@@ -1229,15 +1457,15 @@ const TimerControlPanel: React.FC<{
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
           {isRunning ? (
-            <button onClick={onPause} disabled={pending} style={timerButtonStyle('#f59e0b')}>
+            <button onClick={onPause} style={timerButtonStyle('#f59e0b')}>
               {pendingAction === 'pause' ? <SmallSpinner size={16} color="#fff" /> : <Pause size={16} />} Pause
             </button>
           ) : (
-            <button onClick={onStart} disabled={pending} style={timerButtonStyle('#22c55e')}>
+            <button onClick={onStart} style={timerButtonStyle('#22c55e')}>
               {pendingAction === 'start' ? <SmallSpinner size={16} color="#fff" /> : <Play size={16} />} {timer ? 'Resume' : 'Start'}
             </button>
           )}
-          <button onClick={onReset} disabled={pending || !timer} style={timerOutlineButtonStyle}>
+          <button onClick={onReset} disabled={!timer} style={timerOutlineButtonStyle}>
             {pendingAction === 'reset' ? <SmallSpinner size={16} /> : <RotateCcw size={16} />} Reset
           </button>
         </div>
@@ -1246,7 +1474,7 @@ const TimerControlPanel: React.FC<{
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ fontSize: 12, fontWeight: 900, color: 'var(--muted-foreground)', textTransform: 'uppercase' }}>Add Time</div>
             {quickSeconds.map(seconds => (
-              <button key={`add-${seconds}`} onClick={() => onAdjustSeconds(seconds)} disabled={pending} style={timerOutlineButtonStyle}>
+              <button key={`add-${seconds}`} onClick={() => onAdjustSeconds(seconds)} style={timerOutlineButtonStyle}>
                 {pendingAction === `adjust:${seconds}` ? <SmallSpinner size={15} /> : <Plus size={15} />} {seconds}s
               </button>
             ))}
@@ -1254,7 +1482,7 @@ const TimerControlPanel: React.FC<{
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <div style={{ fontSize: 12, fontWeight: 900, color: 'var(--muted-foreground)', textTransform: 'uppercase' }}>Reduce Time</div>
             {quickSeconds.map(seconds => (
-              <button key={`minus-${seconds}`} onClick={() => onAdjustSeconds(-seconds)} disabled={pending} style={timerOutlineButtonStyle}>
+              <button key={`minus-${seconds}`} onClick={() => onAdjustSeconds(-seconds)} style={timerOutlineButtonStyle}>
                 {pendingAction === `adjust:${-seconds}` ? <SmallSpinner size={15} /> : <Minus size={15} />} {seconds}s
               </button>
             ))}
@@ -1262,6 +1490,25 @@ const TimerControlPanel: React.FC<{
         </div>
 
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 0.9fr)', gap: 8, alignItems: 'center' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+              <Clock size={15} style={{ color: 'var(--muted-foreground)', flexShrink: 0 }} />
+              <Input
+                type="number"
+                min={0}
+                max={86400}
+                value={timerSecondsDraft}
+                onChange={e => setTimerSecondsDraft(e.target.value)}
+                placeholder={timerSecs !== null ? String(timerSecs) : 'Seconds'}
+                style={{ height: 42, fontSize: 16, fontWeight: 800 }}
+                aria-label="Set remaining timer seconds"
+              />
+            </label>
+            <button onClick={() => onSetRemainingSeconds(manualSeconds)} disabled={timerSecondsDraft.trim() === ''} style={{ ...timerButtonStyle('#0f766e'), width: '100%' }}>
+              {pendingAction === `set-seconds:${manualSeconds}` && <SmallSpinner size={15} color="#fff" />} Set {manualSeconds}s
+            </button>
+          </div>
+
           <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 0.9fr)', gap: 8, alignItems: 'center' }}>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
               <Clock size={15} style={{ color: 'var(--muted-foreground)', flexShrink: 0 }} />
@@ -1275,7 +1522,7 @@ const TimerControlPanel: React.FC<{
                 aria-label="Timer duration minutes"
               />
             </label>
-            <button onClick={() => onSetDuration(currentMinutes)} disabled={pending} style={{ ...timerButtonStyle('#3b82f6'), width: '100%' }}>
+            <button onClick={() => onSetDuration(currentMinutes)} style={{ ...timerButtonStyle('#3b82f6'), width: '100%' }}>
               {pendingAction === `duration:${currentMinutes}` && <SmallSpinner size={15} color="#fff" />} Save {currentMinutes}m
             </button>
           </div>
@@ -1288,8 +1535,7 @@ const TimerControlPanel: React.FC<{
                   setTimerMinutesDraft(String(minutes));
                   onSetDuration(minutes);
                 }}
-                disabled={pending}
-                style={timerChipStyle(pending)}
+                style={timerChipStyle(false)}
               >
                 {pendingAction === `duration:${minutes}` ? <SmallSpinner size={13} /> : null}
                 {minutes} min
@@ -1354,9 +1600,9 @@ const timerChipStyle = (pending: boolean): React.CSSProperties => ({
 const LiveTab: React.FC<{
   game: GameRow; teams: TeamRow[]; scores: ScoreRow[]; timer: TimerRow | null;
   timerSecs: number | null; members: MemberRow[]; cricketState: CricketStateRow | null;
-  cricketPlayerStats: CricketPlayerStatsRow[]; commentary: CommentaryRow[]; villageMembers: VillageMember[];
+  cricketPlayerStats: CricketPlayerStatsRow[]; kabaddiState: KabaddiStateRow | null; commentary: CommentaryRow[]; villageMembers: VillageMember[];
   canScores: boolean; canCommentary: boolean; userId: string; qc: ReturnType<typeof useQueryClient>; now: number;
-}> = ({ game, teams, scores, timer, timerSecs, members, cricketState, cricketPlayerStats, commentary, villageMembers, canScores, canCommentary, userId, qc }) => {
+}> = ({ game, teams, scores, timer, timerSecs, members, cricketState, cricketPlayerStats, kabaddiState, commentary, villageMembers, canScores, canCommentary, userId, qc, now }) => {
 
   const [selectedTeamId, setSelectedTeamId] = React.useState<string>('');
   // Wicket dialog state
@@ -1534,13 +1780,15 @@ const LiveTab: React.FC<{
           sixes: 0,
           is_out: false,
         };
-        if (isLegalCricketDelivery(score.description?.toLowerCase().includes('wide') ? 'wide' : score.description?.toLowerCase().includes('no ball') ? 'no_ball' : score.score_type)) {
+        const normalizedEventType = inferCricketEventType(score);
+        if (isLegalCricketDelivery(normalizedEventType)) {
           current.balls_faced = (current.balls_faced ?? 0) + 1;
         }
-        if (score.description?.toLowerCase().includes('four')) current.fours = (current.fours ?? 0) + 1;
-        if (score.description?.toLowerCase().includes('six')) current.sixes = (current.sixes ?? 0) + 1;
-        if (!isCricketExtra(score.description?.toLowerCase().includes('wide') ? 'wide' : score.description?.toLowerCase().includes('no ball') ? 'no_ball' : score.description?.toLowerCase().includes('leg bye') ? 'leg_bye' : score.description?.toLowerCase().includes('bye') ? 'bye' : score.score_type)) {
-          current.runs_scored = (current.runs_scored ?? 0) + Number(score.points ?? 0);
+        const batterRuns = cricketBatterRuns(normalizedEventType, Number(score.points ?? 0));
+        if (normalizedEventType === 'four' || (normalizedEventType === 'no_ball' && batterRuns === 4)) current.fours = (current.fours ?? 0) + 1;
+        if (normalizedEventType === 'six' || (normalizedEventType === 'no_ball' && batterRuns === 6)) current.sixes = (current.sixes ?? 0) + 1;
+        if (!isCricketExtra(normalizedEventType) || normalizedEventType === 'no_ball') {
+          current.runs_scored = (current.runs_scored ?? 0) + batterRuns;
         }
         if (score.score_type === 'wicket') {
           current.is_out = true;
@@ -1558,12 +1806,7 @@ const LiveTab: React.FC<{
           wides: 0,
           no_balls: 0,
         };
-        const normalizedEventType =
-          score.description?.toLowerCase().includes('wide') ? 'wide'
-          : score.description?.toLowerCase().includes('no ball') ? 'no_ball'
-          : score.description?.toLowerCase().includes('leg bye') ? 'leg_bye'
-          : score.description?.toLowerCase().includes('bye') ? 'bye'
-          : score.score_type;
+        const normalizedEventType = inferCricketEventType(score);
         if (isLegalCricketDelivery(normalizedEventType)) {
           current.overs_bowled_balls = (current.overs_bowled_balls ?? 0) + 1;
           if (!currentInningsTeamId || score.team_id === currentInningsTeamId) {
@@ -1577,7 +1820,7 @@ const LiveTab: React.FC<{
         if (normalizedEventType === 'no_ball') current.no_balls = (current.no_balls ?? 0) + 1;
         if (score.score_type === 'wicket') current.wickets_taken = (current.wickets_taken ?? 0) + 1;
         playerStats.set(bowlerMember.id, current);
-      } else if (isLegalCricketDelivery(score.description?.toLowerCase().includes('wide') ? 'wide' : score.description?.toLowerCase().includes('no ball') ? 'no_ball' : score.score_type) && (!currentInningsTeamId || score.team_id === currentInningsTeamId)) {
+      } else if (isLegalCricketDelivery(inferCricketEventType(score)) && (!currentInningsTeamId || score.team_id === currentInningsTeamId)) {
         legalBalls += 1;
       }
     }
@@ -1628,7 +1871,7 @@ const LiveTab: React.FC<{
   // The 400 error was caused by missing required fields or wrong column names.
   // We send only the fields the table expects; timestamp uses DB default.
   const addScore = useMutation({
-    onMutate: async (variables: { teamId: string; points: number; type: string; description?: string }) => {
+    onMutate: async (variables: { teamId: string; points: number; type: string; description?: string; raiderName?: string | null; defenderName?: string | null }) => {
       if (game.game_type === 'cricket') return {};
 
       const optimisticScore: ScoreRow = {
@@ -1639,6 +1882,8 @@ const LiveTab: React.FC<{
         description: variables.description ?? getActionDescription(variables.type, variables.points) ?? null,
         score_type: normalizeScoreType(variables.type),
         over_marker: null,
+        batter_name: variables.raiderName ?? null,
+        bowler_name: variables.defenderName ?? null,
         timestamp: new Date().toISOString(),
       };
 
@@ -1653,10 +1898,10 @@ const LiveTab: React.FC<{
 
       return { previousScores, previousAllScores };
     },
-    mutationFn: async ({ teamId, points, type, description }: { teamId: string; points: number; type: string; description?: string }) => {
+    mutationFn: async ({ teamId, points, type, description, raiderName, defenderName }: { teamId: string; points: number; type: string; description?: string; raiderName?: string | null; defenderName?: string | null }) => {
       if (!teamId) throw new Error('Select a team first');
       const normalizedType = normalizeScoreType(type);
-      const resolvedDescription = description ?? getActionDescription(type, points) ?? null;
+      const resolvedDescription = description ?? (game.game_type === 'cricket' ? cricketActionDescription(type, points) : getActionDescription(type, points)) ?? null;
       const legalBall = isLegalCricketDelivery(type);
       const currentOver = cricketState?.current_over ?? 0;
       const currentBall = cricketState?.current_ball_in_over ?? 0;
@@ -1694,6 +1939,10 @@ const LiveTab: React.FC<{
         payload.batter_name = striker?.member_name ?? null;
         payload.bowler_name = currentBowler?.member_name ?? null;
       }
+      if (game.game_type === 'kabaddi') {
+        payload.batter_name = raiderName ?? null;
+        payload.bowler_name = defenderName ?? null;
+      }
       const { error } = await supabase.from('scores').insert(payload);
       if (error) throw error;
 
@@ -1701,12 +1950,13 @@ const LiveTab: React.FC<{
         if (strikerId) {
           const currentStats = cricketPlayerStats.find(s => s.member_id === strikerId);
           const batterPatch: Partial<CricketPlayerStatsRow> = {};
+          const batterRuns = cricketBatterRuns(type, points);
           if (legalBall) batterPatch.balls_faced = (currentStats?.balls_faced ?? 0) + 1;
-          if (type === 'run' || type === 'four' || type === 'six') {
-            batterPatch.runs_scored = (currentStats?.runs_scored ?? 0) + points;
+          if (batterRuns > 0) {
+            batterPatch.runs_scored = (currentStats?.runs_scored ?? 0) + batterRuns;
           }
-          if (type === 'four') batterPatch.fours = (currentStats?.fours ?? 0) + 1;
-          if (type === 'six') batterPatch.sixes = (currentStats?.sixes ?? 0) + 1;
+          if (type === 'four' || (type === 'no_ball' && batterRuns === 4)) batterPatch.fours = (currentStats?.fours ?? 0) + 1;
+          if (type === 'six' || (type === 'no_ball' && batterRuns === 6)) batterPatch.sixes = (currentStats?.sixes ?? 0) + 1;
           if (type === 'wicket') {
             batterPatch.is_out = true;
             batterPatch.wicket_type = wicketType;
@@ -1799,10 +2049,14 @@ const LiveTab: React.FC<{
       qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
     },
     onError: (e, _variables, context) => {
-      qc.setQueryData(['game-scores', game.id], context?.previousScores ?? []);
-      context?.previousAllScores?.forEach(([queryKey, data]) => {
-        qc.setQueryData(queryKey, data);
-      });
+      if (context?.previousScores) {
+        qc.setQueryData(['game-scores', game.id], context.previousScores);
+      }
+      if (context?.previousAllScores) {
+        context.previousAllScores.forEach(([queryKey, data]) => {
+          qc.setQueryData(queryKey, data);
+        });
+      }
       toast.error(e instanceof Error ? e.message : 'Failed to add score');
     },
   });
@@ -1908,7 +2162,7 @@ const LiveTab: React.FC<{
     mutationFn: async () => {
       if (!ballEditDraft) throw new Error('Select a ball first');
       const normalizedType = normalizeScoreType(ballEditDraft.type);
-      const description = ballEditDraft.description.trim() || getActionDescription(ballEditDraft.type, ballEditDraft.points) || ballEditDraft.type;
+      const description = ballEditDraft.description.trim() || cricketActionDescription(ballEditDraft.type, ballEditDraft.points);
       const payload: Record<string, unknown> = {
         points: Number(ballEditDraft.points),
         score_type: normalizedType,
@@ -1929,6 +2183,44 @@ const LiveTab: React.FC<{
       toast.success('Ball updated');
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to update ball'),
+  });
+
+  const updateKabaddiState = useMutation({
+    onMutate: async (patch: Partial<KabaddiStateRow>) => {
+      await qc.cancelQueries({ queryKey: ['game-kabaddi-state', game.id] });
+      const previous = qc.getQueryData<KabaddiStateRow | null>(['game-kabaddi-state', game.id]);
+      const nextState = {
+        id: previous?.id ?? `local-${game.id}`,
+        game_id: game.id,
+        current_raider_member_id: previous?.current_raider_member_id ?? null,
+        current_defender_member_id: previous?.current_defender_member_id ?? null,
+        raid_timer_duration_seconds: previous?.raid_timer_duration_seconds ?? 30,
+        raid_timer_started_at: previous?.raid_timer_started_at ?? null,
+        raid_timer_paused_remaining_seconds: previous?.raid_timer_paused_remaining_seconds ?? 30,
+        raid_timer_is_active: previous?.raid_timer_is_active ?? false,
+        updated_at: new Date().toISOString(),
+        ...patch,
+      } as KabaddiStateRow;
+      qc.setQueryData(['game-kabaddi-state', game.id], nextState);
+      return { previous };
+    },
+    mutationFn: async (patch: Partial<KabaddiStateRow>) => {
+      const payload = {
+        game_id: game.id,
+        ...patch,
+      };
+      const { data, error } = await supabase.from('game_kabaddi_states' as never).upsert(payload as never, { onConflict: 'game_id' }).select('*').single();
+      if (error) throw error;
+      return data as unknown as KabaddiStateRow;
+    },
+    onSuccess: (data) => {
+      qc.setQueryData(['game-kabaddi-state', game.id], data);
+      qc.invalidateQueries({ queryKey: ['game-kabaddi-state', game.id] });
+    },
+    onError: (e, _patch, context) => {
+      qc.setQueryData(['game-kabaddi-state', game.id], context?.previous ?? null);
+      toast.error(e instanceof Error ? e.message : 'Failed to update raid timer');
+    },
   });
 
   const postCommentary = useMutation({
@@ -2014,11 +2306,7 @@ const LiveTab: React.FC<{
   const runRate = cricketRunRate(inningsRuns, cricketState?.current_over ?? 0, cricketState?.current_ball_in_over ?? 0);
   const target = game.target_score;
   const getTeamLegalBalls = (teamId: string) =>
-    scores.filter(s => s.team_id === teamId && isLegalCricketDelivery(
-      s.description?.toLowerCase().includes('wide') ? 'wide'
-      : s.description?.toLowerCase().includes('no ball') ? 'no_ball'
-      : s.score_type
-    )).length;
+    scores.filter(s => s.team_id === teamId && isLegalCricketDelivery(inferCricketEventType(s))).length;
   const teamSummaries = teams.map(team => ({
     teamId: team.id,
     teamName: team.name,
@@ -2039,10 +2327,16 @@ const LiveTab: React.FC<{
     { label: '+4 Four', points: 4, type: 'four', color: '#60a5fa' },
     { label: '+6 Six', points: 6, type: 'six', color: '#a78bfa' },
     { label: 'Dot Ball', points: 0, type: 'run', color: '#94a3b8' },
-    { label: 'Wide 0', points: 0, type: 'wide', color: '#fed7aa' },
-    { label: 'Wide +1', points: 1, type: 'wide', color: '#fb923c' },
-    { label: 'No Ball 0', points: 0, type: 'no_ball', color: '#fef08a' },
-    { label: 'No Ball +1', points: 1, type: 'no_ball', color: '#facc15' },
+    { label: 'Wide', points: 1, type: 'wide', color: '#fed7aa' },
+    { label: 'Wide +2', points: 2, type: 'wide', color: '#fb923c' },
+    { label: 'Wide +3', points: 3, type: 'wide', color: '#fdba74' },
+    { label: 'Wide +4', points: 4, type: 'wide', color: '#f97316' },
+    { label: 'No Ball', points: 1, type: 'no_ball', color: '#fef08a' },
+    { label: 'No Ball +1', points: 2, type: 'no_ball', color: '#fde047' },
+    { label: 'No Ball +2', points: 3, type: 'no_ball', color: '#facc15' },
+    { label: 'No Ball +3', points: 4, type: 'no_ball', color: '#eab308' },
+    { label: 'No Ball +4', points: 5, type: 'no_ball', color: '#ca8a04' },
+    { label: 'No Ball +6', points: 7, type: 'no_ball', color: '#a16207' },
     { label: 'Bye', points: 1, type: 'bye', color: '#2dd4bf' },
     { label: 'Leg Bye', points: 1, type: 'leg_bye', color: '#22d3ee' },
   ];
@@ -2142,7 +2436,7 @@ const LiveTab: React.FC<{
           setBallEditDraft({
             id: ball.id,
             overMarker: ball.overMarker,
-            type: ball.scoreType === 'points' ? 'run' : ball.scoreType,
+            type: inferCricketEventType({ description: ball.description, score_type: ball.scoreType }),
             points: ball.points ?? 0,
             description: ball.description,
           });
@@ -2218,8 +2512,11 @@ const LiveTab: React.FC<{
       <KabaddiMatchPage
         game={game}
         teams={teams}
+        members={members}
         scores={scores}
         timerLabel={timerSecs !== null ? formatSecs(timerSecs) : null}
+        now={now}
+        kabaddiState={kabaddiState}
         selectedTeamId={selectedTeamId}
         setSelectedTeamId={setSelectedTeamId}
         canScores={canScores}
@@ -2227,9 +2524,10 @@ const LiveTab: React.FC<{
         actions={scoreActions}
         addScorePending={addScore.isPending}
         pendingScoreActionKey={pendingScoreActionKey}
-        onAction={(teamId, action) => {
+        onKabaddiStatePatch={(patch) => updateKabaddiState.mutate(patch)}
+        onAction={(teamId, action, meta) => {
           if (!teamId) { toast.error('Select a team first'); return; }
-          addScore.mutate({ teamId, points: action.points, type: action.type, description: action.label });
+          addScore.mutate({ teamId, points: action.points, type: action.type, description: action.label, raiderName: meta?.raiderName, defenderName: meta?.defenderName });
         }}
         commentaryText={commentaryText}
         setCommentaryText={setCommentaryText}
@@ -2555,7 +2853,7 @@ const LiveTab: React.FC<{
 const CustomScoreInput: React.FC<{
   game: GameRow; teams: TeamRow[]; selectedTeamId: string;
   cricketState: CricketStateRow | null;
-  addScore: ReturnType<typeof useMutation<void, Error, { teamId: string; points: number; type: string; description?: string }>>;
+  addScore: ReturnType<typeof useMutation<void, Error, { teamId: string; points: number; type: string; description?: string; raiderName?: string | null; defenderName?: string | null }>>;
 }> = ({ game, teams, selectedTeamId, cricketState, addScore }) => {
   const [pts, setPts] = React.useState('');
   const [desc, setDesc] = React.useState('');
@@ -2598,26 +2896,75 @@ const TeamsTab: React.FC<{
   const [editId, setEditId] = React.useState<string | null>(null);
 
   const save = useMutation({
+    onMutate: async () => {
+      const existingTeam = teams.find(team => team.id === editId);
+      const optimisticTeam: TeamRow = {
+        id: editId ?? makeLocalId('team'),
+        game_id: game.id,
+        name: form.name.trim(),
+        captain_name: form.captain_name.trim() || null,
+        color_tag: form.color_tag,
+        score_adjustment: existingTeam?.score_adjustment ?? 0,
+        wickets: existingTeam?.wickets ?? 0,
+        overs: existingTeam?.overs ?? 0,
+        is_winner: existingTeam?.is_winner ?? false,
+      };
+      await qc.cancelQueries({ queryKey: ['game-teams', game.id] });
+      await qc.cancelQueries({ queryKey: ['game-teams-all'] });
+      const previousTeams = qc.getQueryData<TeamRow[]>(['game-teams', game.id]);
+      const previousAllTeams = qc.getQueriesData<TeamRow[]>({ queryKey: ['game-teams-all'] });
+      qc.setQueryData<TeamRow[]>(['game-teams', game.id], (old = []) =>
+        editId ? old.map(team => team.id === editId ? optimisticTeam : team) : [...old, optimisticTeam]
+      );
+      qc.setQueriesData<TeamRow[]>({ queryKey: ['game-teams-all'] }, (old = []) =>
+        editId ? old.map(team => team.id === editId ? optimisticTeam : team) : [...old, optimisticTeam]
+      );
+      return { previousTeams, previousAllTeams, localId: optimisticTeam.id };
+    },
     mutationFn: async () => {
       if (editId) {
-        const { error } = await supabase.from('game_teams').update({ name: form.name, captain_name: form.captain_name || null, color_tag: form.color_tag }).eq('id', editId);
+        const { data, error } = await supabase.from('game_teams').update({ name: form.name.trim(), captain_name: form.captain_name.trim() || null, color_tag: form.color_tag }).eq('id', editId).select('*').single();
         if (error) throw error;
+        return data as TeamRow;
       } else {
-        const { error } = await supabase.from('game_teams').insert({ game_id: game.id, name: form.name, captain_name: form.captain_name || null, color_tag: form.color_tag, created_by: userId });
+        const { data, error } = await supabase.from('game_teams').insert({ game_id: game.id, name: form.name.trim(), captain_name: form.captain_name.trim() || null, color_tag: form.color_tag, created_by: userId }).select('*').single();
         if (error) throw error;
+        return data as TeamRow;
       }
     },
-    onSuccess: () => {
+    onSuccess: (savedTeam, _vars, context) => {
+      qc.setQueryData<TeamRow[]>(['game-teams', game.id], (old = []) =>
+        old.map(team => team.id === context?.localId || team.id === savedTeam.id ? savedTeam : team)
+      );
+      qc.setQueriesData<TeamRow[]>({ queryKey: ['game-teams-all'] }, (old = []) =>
+        old.map(team => team.id === context?.localId || team.id === savedTeam.id ? savedTeam : team)
+      );
       qc.invalidateQueries({ queryKey: ['game-teams', game.id] });
       qc.invalidateQueries({ queryKey: ['game-teams-all'] });
       setForm({ name: '', captain_name: '', color_tag: TEAM_COLORS[0] });
       setEditId(null);
       toast.success(editId ? 'Team updated' : 'Team added');
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: (e, _vars, context) => {
+      qc.setQueryData(['game-teams', game.id], context?.previousTeams ?? []);
+      context?.previousAllTeams?.forEach(([queryKey, data]) => qc.setQueryData(queryKey, data));
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
   });
 
   const del = useMutation({
+    onMutate: async (id: string) => {
+      await qc.cancelQueries({ queryKey: ['game-teams', game.id] });
+      await qc.cancelQueries({ queryKey: ['game-teams-all'] });
+      await qc.cancelQueries({ queryKey: ['game-team-members', game.id] });
+      const previousTeams = qc.getQueryData<TeamRow[]>(['game-teams', game.id]);
+      const previousAllTeams = qc.getQueriesData<TeamRow[]>({ queryKey: ['game-teams-all'] });
+      const previousMembers = qc.getQueryData<MemberRow[]>(['game-team-members', game.id]);
+      qc.setQueryData<TeamRow[]>(['game-teams', game.id], (old = []) => old.filter(team => team.id !== id));
+      qc.setQueriesData<TeamRow[]>({ queryKey: ['game-teams-all'] }, (old = []) => old.filter(team => team.id !== id));
+      qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) => old.filter(member => member.team_id !== id));
+      return { previousTeams, previousAllTeams, previousMembers };
+    },
     mutationFn: async (id: string) => {
       for (const table of ['game_team_members', 'scores', 'game_commentary', 'game_substitutions']) {
         await supabase.from(table as never).delete().eq('team_id', id);
@@ -2630,7 +2977,12 @@ const TeamsTab: React.FC<{
       qc.invalidateQueries({ queryKey: ['game-teams-all'] });
       toast.success('Team deleted');
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: (e, _id, context) => {
+      qc.setQueryData(['game-teams', game.id], context?.previousTeams ?? []);
+      qc.setQueryData(['game-team-members', game.id], context?.previousMembers ?? []);
+      context?.previousAllTeams?.forEach(([queryKey, data]) => qc.setQueryData(queryKey, data));
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
   });
 
   return (
@@ -2730,41 +3082,93 @@ const PlayersTab: React.FC<{
   const getDraft = (teamId: string) => drafts[teamId] ?? { member_name: '', role: 'player', jersey_number: '' };
 
   const addMember = useMutation({
+    onMutate: async ({ teamId }: { teamId: string }) => {
+      const d = getDraft(teamId);
+      const optimisticMember: MemberRow = {
+        id: makeLocalId('member'),
+        game_id: game.id,
+        team_id: teamId,
+        member_name: d.member_name.trim(),
+        role: d.role,
+        jersey_number: d.jersey_number.trim() || null,
+        is_playing: true,
+      };
+      await qc.cancelQueries({ queryKey: ['game-team-members', game.id] });
+      const previousMembers = qc.getQueryData<MemberRow[]>(['game-team-members', game.id]);
+      qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) => [...old, optimisticMember]);
+      return { previousMembers, localId: optimisticMember.id };
+    },
     mutationFn: async ({ teamId }: { teamId: string }) => {
       const d = getDraft(teamId);
       if (!d.member_name.trim()) throw new Error('Enter player name');
-      const { error } = await supabase.from('game_team_members').insert({
+      const { data, error } = await supabase.from('game_team_members').insert({
         game_id: game.id, team_id: teamId,
         member_name: d.member_name.trim(), role: d.role,
         jersey_number: d.jersey_number.trim() || null, created_by: userId,
-      });
+      }).select('*').single();
       if (error) throw error;
+      return data as MemberRow;
     },
-    onSuccess: (_, { teamId }) => {
+    onSuccess: (savedMember, { teamId }, context) => {
+      qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) =>
+        old.map(member => member.id === context?.localId || member.id === savedMember.id ? savedMember : member)
+      );
       setDrafts(d => ({ ...d, [teamId]: { member_name: '', role: 'player', jersey_number: '' } }));
       qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
       toast.success('Player added');
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: (e, _vars, context) => {
+      qc.setQueryData(['game-team-members', game.id], context?.previousMembers ?? []);
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
   });
 
   const updateMember = useMutation({
+    onMutate: async () => {
+      if (!editingId) return {};
+      await qc.cancelQueries({ queryKey: ['game-team-members', game.id] });
+      const previousMembers = qc.getQueryData<MemberRow[]>(['game-team-members', game.id]);
+      qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) =>
+        old.map(member => member.id === editingId ? {
+          ...member,
+          member_name: editDraft.member_name.trim(),
+          role: editDraft.role,
+          jersey_number: editDraft.jersey_number.trim() || null,
+        } : member)
+      );
+      return { previousMembers };
+    },
     mutationFn: async () => {
       if (!editingId) return;
-      const { error } = await supabase.from('game_team_members').update({
+      const { data, error } = await supabase.from('game_team_members').update({
         member_name: editDraft.member_name.trim(), role: editDraft.role, jersey_number: editDraft.jersey_number.trim() || null,
-      }).eq('id', editingId);
+      }).eq('id', editingId).select('*').single();
       if (error) throw error;
+      return data as MemberRow;
     },
-    onSuccess: () => {
+    onSuccess: (savedMember) => {
+      if (savedMember) {
+        qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) =>
+          old.map(member => member.id === savedMember.id ? savedMember : member)
+        );
+      }
       setEditingId(null);
       qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
       toast.success('Player updated');
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: (e, _vars, context) => {
+      qc.setQueryData(['game-team-members', game.id], context?.previousMembers ?? []);
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
   });
 
   const deleteMember = useMutation({
+    onMutate: async (id: string) => {
+      await qc.cancelQueries({ queryKey: ['game-team-members', game.id] });
+      const previousMembers = qc.getQueryData<MemberRow[]>(['game-team-members', game.id]);
+      qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) => old.filter(member => member.id !== id));
+      return { previousMembers };
+    },
     mutationFn: async (id: string) => {
       const { error } = await supabase.from('game_team_members').delete().eq('id', id);
       if (error) throw error;
@@ -2773,7 +3177,10 @@ const PlayersTab: React.FC<{
       qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
       toast.success('Player removed');
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
+    onError: (e, _id, context) => {
+      qc.setQueryData(['game-team-members', game.id], context?.previousMembers ?? []);
+      toast.error(e instanceof Error ? e.message : 'Failed');
+    },
   });
 
   return (
@@ -2956,34 +3363,46 @@ const GameMemoriesTab: React.FC<{
 }> = ({ game, memories, villageMembers, canMemories, canManage, userId, qc }) => {
   const [description, setDescription] = React.useState('');
   const [file, setFile] = React.useState<File | null>(null);
+  const [fileInputKey, setFileInputKey] = React.useState(0);
   const [progress, setProgress] = React.useState(0);
+  const uploadInFlightRef = React.useRef(false);
 
   const addMemory = useMutation({
-    mutationFn: async () => {
-      if (!description.trim() && !file) throw new Error('Add a caption or media');
+    mutationFn: async ({ caption, mediaFile }: { caption: string; mediaFile: File | null }) => {
+      if (uploadInFlightRef.current) throw new Error('Upload already in progress');
+      uploadInFlightRef.current = true;
+      if (!caption.trim() && !mediaFile) throw new Error('Add a caption or media');
       let imageUrl: string | null = null;
-      if (file) {
-        const uploadable = file.type.startsWith('image/') ? await compressImage(file, 'memory') : file;
+      if (mediaFile) {
+        const uploadable = mediaFile.type.startsWith('image/') ? await compressImage(mediaFile, 'memory') : mediaFile;
         imageUrl = await uploadFile(uploadable, (pct: number) => setProgress(pct));
       }
-      const { error } = await supabase.from('game_memories' as never).insert({
+      const { data, error } = await supabase.from('game_memories' as never).insert({
         game_id: game.id,
         user_id: userId,
         image_url: imageUrl,
-        description: description.trim() || null,
-      } as never);
+        description: caption.trim() || null,
+      } as never).select('*').single();
       if (error) throw error;
+      return data as unknown as GameMemoryRow;
     },
-    onSuccess: () => {
+    onSuccess: (savedMemory) => {
       setDescription('');
       setFile(null);
+      setFileInputKey(key => key + 1);
       setProgress(0);
+      qc.setQueryData<GameMemoryRow[]>(['game-memories', game.id], (old = []) => [savedMemory, ...old.filter(memory => memory.id !== savedMemory.id)]);
       qc.invalidateQueries({ queryKey: ['game-memories', game.id] });
       toast.success('Memory added to this match');
     },
     onError: (e) => {
       setProgress(0);
-      toast.error(e instanceof Error ? e.message : 'Failed to add memory');
+      if (!(e instanceof Error && e.message === 'Upload already in progress')) {
+        toast.error(e instanceof Error ? e.message : 'Failed to add memory');
+      }
+    },
+    onSettled: () => {
+      uploadInFlightRef.current = false;
     },
   });
 
@@ -3005,11 +3424,11 @@ const GameMemoriesTab: React.FC<{
         <Card>
           <div style={{ padding: '16px 20px' }}>
             <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>Add Match Memory</h3>
-            <Textarea rows={3} placeholder={`Share a moment from ${game.title}`} value={description} onChange={e => setDescription(e.target.value)} />
+            <Textarea rows={3} placeholder={`Share a moment from ${game.title}`} value={description} onChange={e => setDescription(e.target.value)} disabled={addMemory.isPending} />
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
-              <Input type="file" accept="image/*,video/*" onChange={e => setFile(e.target.files?.[0] ?? null)} style={{ maxWidth: 280 }} />
+              <Input key={fileInputKey} type="file" accept="image/*,video/*" onChange={e => setFile(e.target.files?.[0] ?? null)} disabled={addMemory.isPending} style={{ maxWidth: 280 }} />
               <button
-                onClick={() => addMemory.mutate()}
+                onClick={() => addMemory.mutate({ caption: description, mediaFile: file })}
                 disabled={addMemory.isPending || (!description.trim() && !file)}
                 style={{ padding: '9px 18px', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: addMemory.isPending || (!description.trim() && !file) ? 0.55 : 1 }}
               >

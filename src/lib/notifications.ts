@@ -29,6 +29,20 @@ export const broadcastVillageNotification = async ({
   referenceId = null,
   excludeUserId = null,
 }: BroadcastVillageNotificationArgs) => {
+  const { data: settings } = await (supabase as any)
+    .from('village_notification_settings')
+    .select('notification_center_enabled, push_notifications_enabled, feed_notifications_enabled, status_notifications_enabled')
+    .eq('village_id', villageId)
+    .maybeSingle();
+
+  const action = actionUrl ?? '';
+  const isStatusNotification = action.includes('status=');
+  const isFeedNotification = action.includes('/feed');
+
+  if (settings?.notification_center_enabled === false) return;
+  if (isStatusNotification && settings?.status_notifications_enabled === false) return;
+  if (isFeedNotification && !isStatusNotification && settings?.feed_notifications_enabled === false) return;
+
   const { error } = await (supabase as any).rpc('create_village_notifications', {
     p_village_id: villageId,
     p_title: title,
@@ -40,6 +54,8 @@ export const broadcastVillageNotification = async ({
   });
 
   if (error) throw error;
+
+  if (settings?.push_notifications_enabled === false) return;
 
   await sendPushNotification({
     villageId,
