@@ -17,7 +17,7 @@ type LiveTableConfig = {
 
 const FAST_REFRESH_MS = 5_000;
 
-const matchesQueryPrefix = (queryKey: unknown[], prefixes: string[]) =>
+const matchesQueryPrefix = (queryKey: readonly unknown[], prefixes: string[]) =>
   prefixes.includes(String(queryKey[0] ?? ''));
 
 const LIVE_TABLES: LiveTableConfig[] = [
@@ -402,7 +402,13 @@ export const useVillageLiveUpdates = () => {
         }
       );
 
-      channel.subscribe();
+      channel.subscribe((status) => {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('supabase-realtime-state', {
+            detail: { table: config.table, status }
+          }));
+        }
+      });
       channelsRef.current.push(channel);
     });
 

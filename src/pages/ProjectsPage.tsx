@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from '@/contexts/LanguageContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
@@ -34,6 +35,7 @@ const progressMap: Record<string, number> = { planned: 0, in_progress: 50, compl
 
 // ---- Project Reviews/Comments Panel ----
 const ProjectUpdates: React.FC<{ projectId: string }> = ({ projectId }) => {
+  const { t } = useTranslation();
   const { user, role, profile } = useAuth();
   const queryClient = useQueryClient();
   const [text, setText] = useState('');
@@ -86,24 +88,24 @@ const ProjectUpdates: React.FC<{ projectId: string }> = ({ projectId }) => {
   return (
     <div className="mt-4 pt-4 border-t border-border space-y-3">
       <h5 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1">
-        <MessageSquare size={12} /> Discussions & Reviews ({updates.length})
+        <MessageSquare size={12} /> {t('discussionsReviews')} ({updates.length})
       </h5>
 
       {/* Input area */}
       <div className="space-y-2">
         <div className="flex gap-2">
-          {(['comment', 'review'] as const).map(t => (
+          {(['comment', 'review'] as const).map(type => (
             <button
-              key={t}
-              onClick={() => setUpdateType(t)}
+              key={type}
+              onClick={() => setUpdateType(type)}
               className={cn(
                 'px-3 py-1 rounded-full text-xs font-medium border transition-colors capitalize',
-                updateType === t
+                updateType === type
                   ? 'bg-primary text-primary-foreground border-primary'
                   : 'border-border text-muted-foreground hover:border-primary/50'
               )}
             >
-              {t === 'review' ? '⭐ Review' : '💬 Comment'}
+              {type === 'review' ? `⭐ ${t('review')}` : `💬 ${t('comment')}`}
             </button>
           ))}
         </div>
@@ -112,7 +114,7 @@ const ProjectUpdates: React.FC<{ projectId: string }> = ({ projectId }) => {
             type="text"
             value={text}
             onChange={e => setText(e.target.value)}
-            placeholder={updateType === 'review' ? 'Share your review...' : 'Post a comment...'}
+            placeholder={updateType === 'review' ? t('shareReview') : t('postComment')}
             onKeyDown={e => e.key === 'Enter' && !addUpdate.isPending && addUpdate.mutate()}
             className="flex-1 bg-muted/50 rounded-lg px-3 py-2 text-xs outline-none focus:ring-1 focus:ring-primary/50 text-foreground placeholder:text-muted-foreground"
           />
@@ -130,7 +132,7 @@ const ProjectUpdates: React.FC<{ projectId: string }> = ({ projectId }) => {
       {isLoading ? (
         <div className="flex justify-center py-3"><Loader2 size={16} className="animate-spin text-primary" /></div>
       ) : updates.length === 0 ? (
-        <p className="text-xs text-muted-foreground text-center py-3">No discussions yet. Be the first!</p>
+        <p className="text-xs text-muted-foreground text-center py-3">{t('noDiscussionsYet')}</p>
       ) : (
         <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
           {updates.map((u: any) => (
@@ -180,6 +182,11 @@ interface ProjectCardProps {
 }
 
 const ProjectCard: React.FC<ProjectCardProps> = ({ project: p, isAdmin, onStatusChange, onProgressChange, onDelete }) => {
+  const { t } = useTranslation();
+  const getStatusLabel = (status: string) => {
+    if (status === 'in_progress') return t('inProgress');
+    return t(status) || status;
+  };
   const statusCfg = STATUS_CONFIG[p.status as keyof typeof STATUS_CONFIG];
   const prog = p.progress ?? progressMap[p.status] ?? 0;
   const [sliderVal, setSliderVal] = useState(prog);
@@ -199,7 +206,7 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project: p, isAdmin, onStatus
         </div>
         <div className="flex items-center gap-2">
           <span className={`border rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ${statusCfg?.color}`}>
-            {statusCfg?.label}
+            {getStatusLabel(p.status)}
           </span>
           {isAdmin && (
             <button
@@ -218,7 +225,7 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project: p, isAdmin, onStatus
       {/* Progress */}
       <div className="mb-3">
         <div className="flex justify-between text-xs text-muted-foreground mb-1">
-          <span>Progress</span>
+          <span>{t('progress')}</span>
           <span className="font-medium text-primary">{prog}%</span>
         </div>
         <Progress value={prog} className="h-2" />
@@ -228,7 +235,7 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project: p, isAdmin, onStatus
         {p.budget && (
           <span className="flex items-center gap-1">
             <IndianRupee size={11} className="text-primary" />
-            {parseFloat(p.budget).toLocaleString('en-IN')} budget
+            {parseFloat(p.budget).toLocaleString('en-IN')} {t('budget')}
           </span>
         )}
         {p.start_date && (
@@ -256,7 +263,7 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project: p, isAdmin, onStatus
                     : 'border-border text-muted-foreground hover:border-primary/50'
                 )}
               >
-                {STATUS_CONFIG[s].label}
+                {getStatusLabel(s)}
               </button>
             ))}
           </div>
@@ -266,7 +273,7 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project: p, isAdmin, onStatus
               onClick={() => setShowSlider(v => !v)}
               className="text-xs text-primary hover:underline flex items-center gap-1"
             >
-              {showSlider ? '▲ Hide' : '▼ Set custom progress %'}
+              {showSlider ? `▲ ${t('close')}` : `▼ ${t('setProgress')}`}
             </button>
             {showSlider && (
               <div className="mt-2 space-y-2">
@@ -284,7 +291,7 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project: p, isAdmin, onStatus
                   className="btn-primary-gradient h-7 text-xs"
                   onClick={() => { onProgressChange(sliderVal); setShowSlider(false); }}
                 >
-                  Update Progress
+                  {t('updateProgress')}
                 </Button>
               </div>
             )}
@@ -298,7 +305,7 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project: p, isAdmin, onStatus
         className="flex items-center gap-1.5 text-xs text-primary hover:underline mt-3 pt-2 border-t border-border w-full"
       >
         {showDiscussion ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-        Discussions & Reviews
+        {t('discussionsReviews')}
       </button>
       {showDiscussion && <ProjectUpdates projectId={p.id} />}
     </div>
@@ -307,6 +314,11 @@ const ProjectCard: React.FC<ProjectCardProps> = ({ project: p, isAdmin, onStatus
 
 // ---- Main Page ----
 const ProjectsPage: React.FC = () => {
+  const { t } = useTranslation();
+  const getStatusLabel = (status: string) => {
+    if (status === 'in_progress') return t('inProgress');
+    return t(status) || status;
+  };
   const { user, role, profile } = useAuth();
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
@@ -406,13 +418,13 @@ const ProjectsPage: React.FC = () => {
           </div>
           <div>
             <h1 className="text-xl font-bold text-foreground">Village Projects / ప్రాజెక్టులు</h1>
-            <p className="text-xs text-muted-foreground">Development initiatives in {currentVillage?.name}</p>
+            <p className="text-xs text-muted-foreground">{t('projectsSub')} in {currentVillage?.name}</p>
           </div>
         </div>
         {isAdmin && (
           <Button size="sm" className="btn-primary-gradient" onClick={() => setShowForm(!showForm)}>
             {showForm ? <X size={14} className="mr-1" /> : <Plus size={14} className="mr-1" />}
-            {showForm ? 'Cancel' : 'New Project'}
+            {showForm ? t('cancel') : t('newProject')}
           </Button>
         )}
       </div>
@@ -420,15 +432,15 @@ const ProjectsPage: React.FC = () => {
       {/* Create Form */}
       {showForm && isAdmin && (
         <div className="vcp-card p-5 mb-5 animate-fade-in-up">
-          <h3 className="font-semibold text-foreground mb-4">Create New Project</h3>
+          <h3 className="font-semibold text-foreground mb-4">{t('createNewProject')}</h3>
           <div className="space-y-3">
             <div>
-              <Label className="text-sm">Project Title *</Label>
-              <Input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Road Repair, New Well..." className="mt-1" />
+              <Label className="text-sm">{t('title')} *</Label>
+              <Input value={title} onChange={e => setTitle(e.target.value)} placeholder={t('title')} className="mt-1" />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label className="text-sm">Budget (₹)</Label>
+                <Label className="text-sm">{t('budget')} (₹)</Label>
                 <div className="relative mt-1">
                   <IndianRupee size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                   <Input type="number" value={budget} onChange={e => setBudget(e.target.value)} placeholder="0" className="pl-8" />
@@ -436,21 +448,21 @@ const ProjectsPage: React.FC = () => {
               </div>
               <div />
               <div>
-                <Label className="text-sm">Start Date</Label>
+                <Label className="text-sm">{t('startDate')}</Label>
                 <Input type="date" value={startDate} onChange={e => setStartDate(e.target.value)} className="mt-1" />
               </div>
               <div>
-                <Label className="text-sm">Expected End Date</Label>
+                <Label className="text-sm">{t('expectedEndDate')}</Label>
                 <Input type="date" value={endDate} onChange={e => setEndDate(e.target.value)} className="mt-1" />
               </div>
             </div>
             <div>
-              <Label className="text-sm">Description</Label>
-              <Textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Project details and objectives..." className="mt-1 resize-none" rows={3} />
+              <Label className="text-sm">{t('description')}</Label>
+              <Textarea value={description} onChange={e => setDescription(e.target.value)} placeholder={t('description')} className="mt-1 resize-none" rows={3} />
             </div>
             <Button className="btn-primary-gradient w-full" onClick={() => createMutation.mutate()} disabled={createMutation.isPending}>
               {createMutation.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
-              Create Project
+              {t('createProject')}
             </Button>
           </div>
         </div>
@@ -469,7 +481,7 @@ const ProjectsPage: React.FC = () => {
                 : 'bg-card text-muted-foreground border-border hover:border-primary/50'
             )}
           >
-            {s === 'all' ? 'All' : STATUS_CONFIG[s as keyof typeof STATUS_CONFIG]?.label}
+            {s === 'all' ? t('all') : getStatusLabel(s)}
           </button>
         ))}
       </div>
@@ -480,11 +492,11 @@ const ProjectsPage: React.FC = () => {
       ) : projects.length === 0 ? (
         <div className="text-center py-16">
           <div className="text-5xl mb-3">🏗️</div>
-          <p className="font-medium text-foreground">No projects yet</p>
-          <p className="text-sm text-muted-foreground mt-1">Village development projects will appear here</p>
+          <p className="font-medium text-foreground">{t('noProjectsYet')}</p>
+          <p className="text-sm text-muted-foreground mt-1">{t('projectsSub')}</p>
           {isAdmin && (
             <Button className="btn-primary-gradient mt-4" size="sm" onClick={() => setShowForm(true)}>
-              <Plus size={14} className="mr-1" /> Add First Project
+              <Plus size={14} className="mr-1" /> {t('addProject')}
             </Button>
           )}
         </div>
@@ -507,20 +519,20 @@ const ProjectsPage: React.FC = () => {
       <AlertDialog open={!!deleteProjectId} onOpenChange={open => !open && setDeleteProjectId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Project?</AlertDialogTitle>
+            <AlertDialogTitle>{t('deleteProject')}</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete "{projects.find((p: any) => p.id === deleteProjectId)?.title}". All updates and comments will be removed. This cannot be undone.
+              {t('deleteProjectConfirm')}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={() => deleteProjectId && deleteProject.mutate(deleteProjectId)}
               disabled={deleteProject.isPending}
             >
               {deleteProject.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
-              Delete Project
+              {t('delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

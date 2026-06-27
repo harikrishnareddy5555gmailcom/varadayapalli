@@ -1,4 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
+import { useTranslation } from '@/contexts/LanguageContext';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import {
@@ -17,8 +18,16 @@ import {
   Trash2,
   Upload,
   X,
+  Cloud,
+  Check,
 } from 'lucide-react';
 import { supabase } from '@/services/supabaseService';
+import {
+  cacheDocument,
+  getCachedDocument,
+  removeCachedDocument,
+  getCachedDocumentIds,
+} from '@/services/documentCacheService';
 import { uploadFile } from '@/services/storageService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
@@ -121,6 +130,7 @@ function DocumentIcon({ doc }: { doc: VillageDocument }) {
 
 const DocumentsPage: React.FC = () => {
   const { user, role } = useAuth();
+  const { t } = useTranslation();
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -130,6 +140,53 @@ const DocumentsPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [uploading, setUploading] = useState(false);
   const [preview, setPreview] = useState<PreviewState>(null);
+
+  const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
+  const [cachingIds, setCachingIds] = useState<Set<string>>(new Set());
+
+  React.useEffect(() => {
+    async function loadCachedIds() {
+      try {
+        const ids = await getCachedDocumentIds();
+        setCachedIds(new Set(ids));
+      } catch (e) {
+        console.warn('Failed to load cached document IDs:', e);
+      }
+    }
+    void loadCachedIds();
+  }, []);
+
+  const handleCacheDocument = async (doc: VillageDocument) => {
+    if (cachingIds.has(doc.id)) return;
+    setCachingIds((prev) => {
+      const next = new Set(prev);
+      next.add(doc.id);
+      return next;
+    });
+
+    try {
+      const url = await createFileAccessUrl(doc);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Network response was not OK');
+      const blob = await res.blob();
+      await cacheDocument(doc.id, doc.file_name, blob, doc.file_type || blob.type);
+      setCachedIds((prev) => {
+        const next = new Set(prev);
+        next.add(doc.id);
+        return next;
+      });
+      toast.success(`${doc.file_name} is now cached and available offline!`);
+    } catch (e) {
+      console.error('Pre-caching document failed:', e);
+      toast.error(`Failed to cache ${doc.file_name}`);
+    } finally {
+      setCachingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(doc.id);
+        return next;
+      });
+    }
+  };
 
   const canManageDocuments = role === 'admin' || role === 'super_admin' || role === 'moderator';
   const canDeleteDocuments = role === 'admin' || role === 'super_admin';
@@ -296,7 +353,30 @@ const DocumentsPage: React.FC = () => {
 
   const handleView = async (doc: VillageDocument) => {
     try {
-      const url = await createFileAccessUrl(doc);
+      let url: string;
+      const cachedBlob = await getCachedDocument(doc.id);
+      if (cachedBlob) {
+        url = URL.createObjectURL(cachedBlob);
+      } else {
+        url = await createFileAccessUrl(doc);
+        if (navigator.onLine) {
+          try {
+            const res = await fetch(url);
+            if (res.ok) {
+              const blob = await res.blob();
+              await cacheDocument(doc.id, doc.file_name, blob, doc.file_type || blob.type);
+              setCachedIds((prev) => {
+                const next = new Set(prev);
+                next.add(doc.id);
+                return next;
+              });
+            }
+          } catch (e) {
+            console.warn('Background caching failed:', e);
+          }
+        }
+      }
+
       const kind = getFileKind(doc);
       if (kind === 'spreadsheet' || kind === 'other') {
         window.open(url, '_blank', 'noopener,noreferrer');
@@ -304,18 +384,49 @@ const DocumentsPage: React.FC = () => {
       }
       setPreview({ document: doc, url, kind });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Could not open file');
+      if (!navigator.onLine) {
+        toast.error('This file is not cached and you are currently offline.');
+      } else {
+        toast.error(error instanceof Error ? error.message : 'Could not open file');
+      }
     }
   };
 
   const handleDownload = async (doc: VillageDocument) => {
     try {
-      const url = await createFileAccessUrl(doc);
+      let url: string;
+      const cachedBlob = await getCachedDocument(doc.id);
+      if (cachedBlob) {
+        url = URL.createObjectURL(cachedBlob);
+      } else {
+        url = await createFileAccessUrl(doc);
+        if (navigator.onLine) {
+          try {
+            const res = await fetch(url);
+            if (res.ok) {
+              const blob = await res.blob();
+              await cacheDocument(doc.id, doc.file_name, blob, doc.file_type || blob.type);
+              setCachedIds((prev) => {
+                const next = new Set(prev);
+                next.add(doc.id);
+                return next;
+              });
+            }
+          } catch (e) {
+            console.warn('Background caching failed:', e);
+          }
+        }
+      }
+
       await downloadFile(url, doc.file_name, {
         folder: `${currentVillage?.name ?? 'Village'}/Documents`,
       });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : 'Download failed');
+      if (!navigator.onLine) {
+        toast.error('This file is not cached and you are currently offline.');
+      } else {
+        toast.error(error instanceof Error ? error.message : 'Download failed');
+      }
     }
   };
 
@@ -328,6 +439,18 @@ const DocumentsPage: React.FC = () => {
       }
       const { error } = await (supabase as any).from('village_documents').delete().eq('id', doc.id);
       if (error) throw error;
+
+      try {
+        await removeCachedDocument(doc.id);
+        setCachedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(doc.id);
+          return next;
+        });
+      } catch (e) {
+        console.warn('Failed to remove from local cache:', e);
+      }
+
       return doc.storage_provider;
     },
     onSuccess: (storageProvider) => {
@@ -369,10 +492,10 @@ const DocumentsPage: React.FC = () => {
         <div>
           <div className="flex items-center gap-2 text-primary">
             <Folder size={24} />
-            <h1 className="text-2xl font-bold text-foreground">Documents</h1>
+            <h1 className="text-2xl font-bold text-foreground">{t('documentsTitle')}</h1>
           </div>
           <p className="text-sm text-muted-foreground mt-1">
-            Store scanned PDFs, images, Excel sheets, and village records in one place.
+            {t('documentsSub')}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -387,7 +510,7 @@ const DocumentsPage: React.FC = () => {
           {canManageDocuments && (
             <Button onClick={() => fileInputRef.current?.click()} disabled={uploading || !currentVillage}>
               {uploading ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
-              Upload
+              {t('upload')}
             </Button>
           )}
         </div>
@@ -397,14 +520,14 @@ const DocumentsPage: React.FC = () => {
         <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           {canManageDocuments && (
             <div className="flex-1">
-              <Label htmlFor="folder-name">New folder</Label>
+              <Label htmlFor="folder-name">{t('newFolder')}</Label>
               <div className="mt-1 flex gap-2">
                 <Input
                   id="folder-name"
                   value={newFolderName}
                   onChange={(event) => setNewFolderName(event.target.value)}
                   onKeyDown={(event) => event.key === 'Enter' && !createFolder.isPending && createFolder.mutate()}
-                  placeholder={currentFolder ? `Create inside ${currentFolder.name}` : 'Create in Documents'}
+                  placeholder={currentFolder ? `${t('createInside')} ${currentFolder.name}` : t('createInDocuments')}
                 />
                 <Button
                   type="button"
@@ -413,7 +536,7 @@ const DocumentsPage: React.FC = () => {
                   disabled={createFolder.isPending || !newFolderName.trim()}
                 >
                   {createFolder.isPending ? <Loader2 size={16} className="animate-spin" /> : <FolderPlus size={16} />}
-                  Add
+                  {t('add')}
                 </Button>
               </div>
             </div>
@@ -423,7 +546,7 @@ const DocumentsPage: React.FC = () => {
             <Input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search documents"
+              placeholder={t('searchDocumentsPlaceholder')}
               className="pl-9"
             />
           </div>
@@ -468,16 +591,16 @@ const DocumentsPage: React.FC = () => {
           <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-primary">
             <Folder size={28} />
           </div>
-          <h3 className="font-semibold text-foreground">No documents here</h3>
+          <h3 className="font-semibold text-foreground">{t('noDocumentsHere')}</h3>
           <p className="mt-1 text-sm text-muted-foreground">
             {canManageDocuments
-              ? 'Add a folder or upload a scanned PDF, image, video, or Excel file.'
-              : 'No files have been uploaded by your village admins yet.'}
+              ? t('noDocumentsSubAdmin')
+              : t('noDocumentsSubUser')}
           </p>
           {canManageDocuments && (
             <Button className="mt-4" onClick={() => fileInputRef.current?.click()}>
               <Plus size={16} />
-              Upload Files
+              {t('upload')} Files
             </Button>
           )}
         </div>
@@ -497,8 +620,8 @@ const DocumentsPage: React.FC = () => {
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-semibold text-foreground">{folder.name}</span>
                     <span className="mt-1 block text-xs text-muted-foreground">
-                      {folders.filter((item) => item.parent_id === folder.id).length} folders,{' '}
-                      {documents.filter((item) => item.folder_id === folder.id).length} files
+                      {folders.filter((item) => item.parent_id === folder.id).length} {t('folders')},{' '}
+                      {documents.filter((item) => item.folder_id === folder.id).length} {t('files')}
                     </span>
                     <span className="mt-1 block text-xs text-muted-foreground">
                       {format(new Date(folder.created_at), 'dd MMM yyyy')}
@@ -510,7 +633,7 @@ const DocumentsPage: React.FC = () => {
                     type="button"
                     className="rounded-md p-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                     onClick={() => deleteFolder.mutate(folder)}
-                    title="Delete folder"
+                    title={t('delete')}
                   >
                     <Trash2 size={16} />
                   </button>
@@ -526,23 +649,42 @@ const DocumentsPage: React.FC = () => {
                   <DocumentIcon doc={doc} />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <p className="truncate font-semibold text-foreground">{doc.title}</p>
-                  <p className="mt-1 truncate text-xs text-muted-foreground">{doc.file_name}</p>
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="truncate font-semibold text-foreground" title={doc.title}>{doc.title}</p>
+                    {cachedIds.has(doc.id) ? (
+                      <span className="flex items-center gap-0.5 text-[9px] font-bold text-emerald-600 bg-emerald-50 dark:bg-emerald-500/10 px-1.5 py-0.5 rounded-full flex-shrink-0 border border-emerald-200/30" title="Available offline on this device">
+                        <Check size={10} /> Saved
+                      </span>
+                    ) : cachingIds.has(doc.id) ? (
+                      <span className="flex items-center gap-0.5 text-[9px] font-bold text-primary animate-pulse flex-shrink-0">
+                        <Loader2 size={10} className="animate-spin" /> Saving...
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => handleCacheDocument(doc)}
+                        className="text-muted-foreground hover:text-primary transition-colors p-0.5 rounded hover:bg-muted/80 flex-shrink-0"
+                        title="Download to local cache for offline reading"
+                      >
+                        <Cloud size={13} />
+                      </button>
+                    )}
+                  </div>
+                  <p className="mt-1 truncate text-xs text-muted-foreground" title={doc.file_name}>{doc.file_name}</p>
                   <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
                     <span>{formatBytes(doc.file_size)}</span>
                     <span>{format(new Date(doc.created_at), 'dd MMM yyyy')}</span>
-                    {doc.profiles?.full_name && <span>By {doc.profiles.full_name}</span>}
+                    {doc.profiles?.full_name && <span>{t('reportedBy')} {doc.profiles.full_name}</span>}
                   </div>
                 </div>
               </div>
               <div className="mt-4 grid grid-cols-2 gap-2">
                 <Button variant="secondary" size="sm" onClick={() => handleView(doc)}>
                   <Eye size={15} />
-                  View
+                  {t('view')}
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => handleDownload(doc)}>
                   <Download size={15} />
-                  Download
+                  {t('download')}
                 </Button>
               </div>
               {canDeleteDocuments && (
@@ -554,7 +696,7 @@ const DocumentsPage: React.FC = () => {
                   disabled={deleteDocument.isPending}
                 >
                   <Trash2 size={15} />
-                  Delete
+                  {t('delete')}
                 </Button>
               )}
             </div>
@@ -586,7 +728,7 @@ const DocumentsPage: React.FC = () => {
               <div className="flex justify-end gap-2 border-t p-3">
                 <Button variant="outline" onClick={() => handleDownload(preview.document)}>
                   <Download size={16} />
-                  Download
+                  {t('download')}
                 </Button>
               </div>
             </>

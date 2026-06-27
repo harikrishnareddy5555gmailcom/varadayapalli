@@ -111,21 +111,21 @@ serve(async (req) => {
     if (authError || !user) return json({ error: authError?.message ?? "Unauthorized" }, 401);
 
     const { statusId } = await req.json();
-    if (!statusId) return json({ error: "statusId is required" }, 400);
+    if (!statusId) return json({ error: "statusId is required (line 114)" }, 400);
 
     const { data: status, error: statusError } = await adminClient
       .from("village_statuses")
       .select("id, author_id, media_url")
       .eq("id", statusId)
       .maybeSingle();
-    if (statusError) return json({ error: statusError.message }, 400);
+    if (statusError) return json({ error: `Fetch status error: ${statusError.message}` }, 400);
     if (!status) return json({ error: "Status not found" }, 404);
 
     const { data: roles, error: rolesError } = await adminClient
       .from("user_roles")
       .select("role")
       .eq("user_id", user.id);
-    if (rolesError) return json({ error: rolesError.message }, 400);
+    if (rolesError) return json({ error: `Fetch roles error: ${rolesError.message}` }, 400);
 
     const roleSet = new Set((roles ?? []).map((entry) => entry.role));
     const canDelete =
@@ -159,7 +159,7 @@ serve(async (req) => {
       .from("village_statuses")
       .delete()
       .eq("id", statusId);
-    if (deleteError) return json({ error: deleteError.message }, 400);
+    if (deleteError) return json({ error: `Delete DB error: ${deleteError.message}` }, 400);
 
     return json({ success: true, statusId, cloudinaryResults });
   } catch (error) {

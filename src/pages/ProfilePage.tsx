@@ -194,7 +194,7 @@ const ProfilePage: React.FC = () => {
   };
 
   const roleColors: Record<string, string> = {
-    super_admin: 'bg-destructive/15 text-destructive border-destructive/30',
+    super_admin: 'bg-primary/15 text-primary border-primary/30',
     admin: 'bg-primary/15 text-primary border-primary/30',
     moderator: 'bg-info/15 text-info border-info/30',
     user: 'bg-muted text-muted-foreground border-border',
@@ -250,7 +250,7 @@ const ProfilePage: React.FC = () => {
             </p>
             {role && (
               <span className={`inline-block mt-2 border rounded-full px-3 py-0.5 text-xs font-medium capitalize ${roleColors[role] ?? roleColors.user}`}>
-                {role.replace('_', ' ')}
+                {role === 'super_admin' ? 'admin' : role.replace('_', ' ')}
               </span>
             )}
           </div>

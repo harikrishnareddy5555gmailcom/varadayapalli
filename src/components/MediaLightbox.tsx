@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from 'react';
 import ReactDOM from 'react-dom';
 import { X, ChevronLeft, ChevronRight, ZoomIn, ZoomOut, RotateCcw, Play } from 'lucide-react';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
+import { optimizeCloudinaryUrl } from '@/lib/utils';
 
 export interface MediaItem {
   url: string;
@@ -196,7 +197,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
               </div>
             )}
             <img
-              src={current.url}
+              src={optimizeCloudinaryUrl(current.url)}
               alt=""
               draggable={false}
               onLoad={() => setImageLoading(false)}
@@ -214,7 +215,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
           </div>
         ) : (
           <video
-            src={current?.url}
+            src={optimizeCloudinaryUrl(current?.url)}
             controls
             autoPlay
             playsInline
@@ -257,7 +258,7 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
               }`}
             >
               {item.type === 'image' ? (
-                <img src={item.url} alt="" className="w-full h-full object-cover" />
+                <img src={optimizeCloudinaryUrl(item.url)} alt="" className="w-full h-full object-cover" />
               ) : (
                 <div className="w-full h-full bg-white/10 flex items-center justify-center">
                   <Play size={14} className="text-white" />

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useTranslation } from '@/contexts/LanguageContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow, isPast } from 'date-fns';
 import {
@@ -59,6 +60,7 @@ const AnimatedBar: React.FC<{ pct: number; isMyChoice: boolean; isWinner: boolea
 };
 
 const PollsPage: React.FC = () => {
+  const { t } = useTranslation();
   const { user, profile, role } = useAuth();
   const { currentVillage } = useVillage();
   const qc = useQueryClient();
@@ -253,14 +255,14 @@ const PollsPage: React.FC = () => {
           <div>
             <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-medium uppercase tracking-[0.18em] text-white/85 mb-3">
               <TrendingUp size={12} />
-              Community Voice
+              {t('communityVoice')}
             </div>
-            <h1 className="text-2xl font-bold tracking-tight">Polls & Voting</h1>
-            <p className="text-sm text-white/70 mt-1">Village decisions & community opinions</p>
+            <h1 className="text-2xl font-bold tracking-tight">{t('pollsTitle')}</h1>
+            <p className="text-sm text-white/70 mt-1">{t('pollsSub')}</p>
           </div>
           {isAdmin && (
             <Button size="sm" className="bg-white/15 border border-white/25 text-white hover:bg-white/25 rounded-full px-4" onClick={() => setShowCreate(true)}>
-              <Plus size={14} className="mr-1.5" />Create Poll
+              <Plus size={14} className="mr-1.5" />{t('createPoll')}
             </Button>
           )}
         </div>
@@ -268,15 +270,15 @@ const PollsPage: React.FC = () => {
           <div className="mt-4 grid grid-cols-3 gap-2">
             <div className="rounded-2xl border border-white/14 bg-white/10 px-3 py-2.5 text-center">
               <p className="text-xl font-bold text-white">{polls.length}</p>
-              <p className="text-[11px] text-white/60 uppercase tracking-wide mt-0.5">Total</p>
+              <p className="text-[11px] text-white/60 uppercase tracking-wide mt-0.5">{t('total')}</p>
             </div>
             <div className="rounded-2xl border border-white/14 bg-white/10 px-3 py-2.5 text-center">
               <p className="text-xl font-bold text-white">{polls.filter(p => !getPollClosed(p)).length}</p>
-              <p className="text-[11px] text-white/60 uppercase tracking-wide mt-0.5">Active</p>
+              <p className="text-[11px] text-white/60 uppercase tracking-wide mt-0.5">{t('active')}</p>
             </div>
             <div className="rounded-2xl border border-white/14 bg-white/10 px-3 py-2.5 text-center">
               <p className="text-xl font-bold text-white">{allVotes.length}</p>
-              <p className="text-[11px] text-white/60 uppercase tracking-wide mt-0.5">Votes</p>
+              <p className="text-[11px] text-white/60 uppercase tracking-wide mt-0.5">{t('votes')}</p>
             </div>
           </div>
         )}
@@ -286,11 +288,11 @@ const PollsPage: React.FC = () => {
       <Dialog open={showCreate} onOpenChange={setShowCreate}>
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Create Poll</DialogTitle>
+            <DialogTitle>{t('createPoll')}</DialogTitle>
           </DialogHeader>
           <div className="space-y-4">
             <div>
-              <Label className="text-sm font-medium">Question <span className="text-destructive">*</span></Label>
+              <Label className="text-sm font-medium">{t('question')} <span className="text-destructive">*</span></Label>
               <Input
                 placeholder="What do you want to ask?"
                 value={question}
@@ -299,7 +301,7 @@ const PollsPage: React.FC = () => {
               />
             </div>
             <div className="space-y-2">
-              <Label className="text-sm font-medium">Options (min 2) <span className="text-destructive">*</span></Label>
+              <Label className="text-sm font-medium">{t('optionsLabel')} (min 2) <span className="text-destructive">*</span></Label>
               {options.map((opt, i) => (
                 <div key={i} className="flex gap-2">
                   <Input
@@ -315,18 +317,18 @@ const PollsPage: React.FC = () => {
                 </div>
               ))}
               {options.length < 6 && (
-                <button onClick={() => setOptions(prev => [...prev, ''])} className="text-sm text-primary hover:underline">+ Add option</button>
+                <button onClick={() => setOptions(prev => [...prev, ''])} className="text-sm text-primary hover:underline">+ {t('add')} option</button>
               )}
             </div>
             <div>
-              <Label className="text-sm font-medium">End Date/Time <span className="text-muted-foreground text-xs font-normal">(optional)</span></Label>
+              <Label className="text-sm font-medium">End Date/Time <span className="text-muted-foreground text-xs font-normal">({t('optional')})</span></Label>
               <Input type="datetime-local" value={endsAt} onChange={e => setEndsAt(e.target.value)} className="mt-1.5" />
             </div>
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setShowCreate(false)}>Cancel</Button>
+            <Button variant="outline" onClick={() => setShowCreate(false)}>{t('cancel')}</Button>
             <Button className="btn-primary-gradient" onClick={() => createPollMutation.mutate()} loading={createPollMutation.isPending} loadingText="Creating Poll...">
-              Create Poll
+              {t('createPoll')}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -338,7 +340,7 @@ const PollsPage: React.FC = () => {
       ) : polls.length === 0 ? (
         <div className="vcp-card p-12 text-center">
           <BarChart2 size={40} className="mx-auto mb-3 text-muted-foreground/40" />
-          <p className="text-muted-foreground text-sm">No polls yet.</p>
+          <p className="text-muted-foreground text-sm">{t('noPollsYet')}</p>
           {isAdmin && <p className="text-muted-foreground/60 text-xs mt-1">Create a poll to get village opinions!</p>}
         </div>
       ) : (
@@ -391,7 +393,7 @@ const PollsPage: React.FC = () => {
                         : "bg-emerald-50 text-emerald-700 border border-emerald-200/70"
                     )}>
                       <span className={cn("h-1.5 w-1.5 rounded-full", isClosed ? "bg-muted-foreground" : "bg-emerald-500 animate-pulse")} />
-                      {isClosed ? 'Closed' : 'Active'}
+                      {isClosed ? t('closed') : t('active')}
                     </span>
                     {isAdmin && (
                       <button onClick={() => deleteMutation.mutate(poll.id)} className="text-muted-foreground hover:text-destructive p-1.5 rounded-full hover:bg-destructive/10 transition-colors">
@@ -490,12 +492,12 @@ const PollsPage: React.FC = () => {
               <div className="px-5 pb-4 -mt-1 flex items-center gap-3 text-xs text-muted-foreground">
                 <span className="flex items-center gap-1.5 rounded-full bg-muted/50 px-2.5 py-1.5">
                   <Users size={11} />
-                  {totalVotes} vote{totalVotes !== 1 ? 's' : ''}
+                  {totalVotes} {t('votes')}
                 </span>
                 {poll.ends_at && (
                   <span className="flex items-center gap-1.5 rounded-full bg-muted/50 px-2.5 py-1.5">
                     <Clock size={11} />
-                    {isClosed ? 'Ended' : `Ends ${formatDistanceToNow(new Date(poll.ends_at), { addSuffix: true })}`}
+                    {isClosed ? t('closed') : `Ends ${formatDistanceToNow(new Date(poll.ends_at), { addSuffix: true })}`}
                   </span>
                 )}
                 {!isClosed && (

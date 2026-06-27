@@ -17,6 +17,15 @@ import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
 import { broadcastVillageNotification } from '@/lib/notifications';
 import { APP_RELEASE_FILENAME, downloadFile } from '@/lib/download';
 import { defaultVillageNotificationSettings, VillageNotificationSettings } from '@/hooks/useVillageNotificationSettings';
+import {
+  CategoryPreferences,
+  defaultCategoryPreferences,
+  mergeCategoryPreferences,
+  NotificationCategory,
+  simpleNotificationGroups,
+  isTableMarkedAsMissing,
+  markTableAsMissing,
+} from '@/lib/notificationPreferences';
 
 // Fix Leaflet icons in Vite
 delete (L.Icon.Default.prototype as any)._getIconUrl;
@@ -103,18 +112,60 @@ const SettingsPage: React.FC = () => {
   const [feedNotificationsEnabled, setFeedNotificationsEnabled] = useState(true);
   const [statusNotificationsEnabled, setStatusNotificationsEnabled] = useState(true);
   const [feedDisplayName, setFeedDisplayName] = useState('Village Feed');
+  const [allowUserCustomization, setAllowUserCustomization] = useState(true);
+  const [categoryPreferences, setCategoryPreferences] = useState(defaultCategoryPreferences());
 
   const notificationSettingsQuery = useQuery<VillageNotificationSettings>({
     queryKey: ['village-notification-settings', currentVillage?.id],
     enabled: !!currentVillage?.id,
     queryFn: async () => {
-      const { data, error } = await (supabase as any)
-        .from('village_notification_settings')
-        .select('*')
-        .eq('village_id', currentVillage!.id)
-        .maybeSingle();
-      if (error && error.code !== 'PGRST116') throw error;
-      return (data ?? defaultVillageNotificationSettings(currentVillage!.id)) as VillageNotificationSettings;
+      if (isTableMarkedAsMissing('village_notification_settings')) {
+        try {
+          const key = `fallback_village_notification_settings_${currentVillage!.id}`;
+          const localData = localStorage.getItem(key);
+          if (localData) {
+            return JSON.parse(localData) as VillageNotificationSettings;
+          }
+        } catch (_) {}
+        return defaultVillageNotificationSettings(currentVillage!.id);
+      }
+
+      try {
+        const { data, error } = await (supabase as any)
+          .from('village_notification_settings')
+          .select('*')
+          .eq('village_id', currentVillage!.id)
+          .maybeSingle();
+
+        if (error) {
+          if (error.status === 404 || error.code === '42P01' || error.code === 'PGRST105') {
+            markTableAsMissing('village_notification_settings');
+            try {
+              const key = `fallback_village_notification_settings_${currentVillage!.id}`;
+              const localData = localStorage.getItem(key);
+              if (localData) {
+                return JSON.parse(localData) as VillageNotificationSettings;
+              }
+            } catch (_) {}
+            return defaultVillageNotificationSettings(currentVillage!.id);
+          }
+          if (error.code !== 'PGRST116') throw error;
+        }
+        return (data ?? defaultVillageNotificationSettings(currentVillage!.id)) as VillageNotificationSettings;
+      } catch (err: any) {
+        if (err?.status === 404 || err?.code === '42P01' || err?.code === 'PGRST105') {
+          markTableAsMissing('village_notification_settings');
+          try {
+            const key = `fallback_village_notification_settings_${currentVillage!.id}`;
+            const localData = localStorage.getItem(key);
+            if (localData) {
+              return JSON.parse(localData) as VillageNotificationSettings;
+            }
+          } catch (_) {}
+          return defaultVillageNotificationSettings(currentVillage!.id);
+        }
+        throw err;
+      }
     },
   });
 
@@ -148,7 +199,36 @@ const SettingsPage: React.FC = () => {
     setFeedNotificationsEnabled(settings.feed_notifications_enabled);
     setStatusNotificationsEnabled(settings.status_notifications_enabled);
     setFeedDisplayName(settings.feed_display_name || 'Village Feed');
+    setAllowUserCustomization(settings.allow_user_customization ?? true);
+    setCategoryPreferences(mergeCategoryPreferences(settings.category_preferences as CategoryPreferences));
   }, [notificationSettingsQuery.data]);
+
+  const updateCategoryPreference = (
+    category: NotificationCategory,
+    channel: 'inApp' | 'push',
+    value: boolean,
+  ) => {
+    setCategoryPreferences((current) => ({
+      ...current,
+      [category]: {
+        ...current[category],
+        [channel]: value,
+      },
+    }));
+  };
+
+  const setCategoryGroup = (categories: NotificationCategory[], value: boolean) => {
+    setCategoryPreferences((current) => {
+      const next = { ...current };
+      categories.forEach((category) => {
+        next[category] = { inApp: value, push: value };
+      });
+      return next;
+    });
+  };
+
+  const isCategoryGroupEnabled = (categories: NotificationCategory[]) =>
+    categories.every((category) => categoryPreferences[category]?.inApp !== false || categoryPreferences[category]?.push !== false);
 
   const mapCenter: [number, number] = [
     villageLat ?? DEFAULT_LAT,
@@ -325,11 +405,54 @@ const SettingsPage: React.FC = () => {
         feed_notifications_enabled: feedNotificationsEnabled,
         status_notifications_enabled: statusNotificationsEnabled,
         feed_display_name: feedDisplayName.trim() || 'Village Feed',
+        allow_user_customization: allowUserCustomization,
+        category_preferences: categoryPreferences,
       };
-      const { error } = await (supabase as any)
-        .from('village_notification_settings')
-        .upsert(payload, { onConflict: 'village_id' });
-      if (error) throw error;
+
+      if (isTableMarkedAsMissing('village_notification_settings')) {
+        try {
+          const key = `fallback_village_notification_settings_${currentVillage.id}`;
+          localStorage.setItem(key, JSON.stringify(payload));
+          queryClient.setQueryData(
+            ['village-notification-settings', currentVillage.id],
+            payload
+          );
+          return;
+        } catch (e) {
+          console.error(e);
+        }
+      }
+
+      try {
+        const { error } = await (supabase as any)
+          .from('village_notification_settings')
+          .upsert(payload, { onConflict: 'village_id' });
+        if (error) {
+          if (error.status === 404 || error.code === '42P01' || error.code === 'PGRST105') {
+            markTableAsMissing('village_notification_settings');
+            const key = `fallback_village_notification_settings_${currentVillage.id}`;
+            localStorage.setItem(key, JSON.stringify(payload));
+            queryClient.setQueryData(
+              ['village-notification-settings', currentVillage.id],
+              payload
+            );
+            return;
+          }
+          throw error;
+        }
+      } catch (err: any) {
+        if (err?.status === 404 || err?.code === '42P01' || err?.code === 'PGRST105') {
+          markTableAsMissing('village_notification_settings');
+          const key = `fallback_village_notification_settings_${currentVillage.id}`;
+          localStorage.setItem(key, JSON.stringify(payload));
+          queryClient.setQueryData(
+            ['village-notification-settings', currentVillage.id],
+            payload
+          );
+          return;
+        }
+        throw err;
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['village-notification-settings', currentVillage?.id] });
@@ -515,37 +638,82 @@ const SettingsPage: React.FC = () => {
           </p>
 
           <div className="space-y-4">
-            <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/40 p-3">
-              <div>
-                <p className="text-sm font-semibold text-foreground">Show Notification Center</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Turn off to hide the bell and stop village-wide in-app notifications.</p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <div className="rounded-xl border border-border bg-muted/40 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">Notifications</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">Show the bell and save alerts.</p>
+                  </div>
+                  <Switch checked={notificationCenterEnabled} onCheckedChange={setNotificationCenterEnabled} />
+                </div>
               </div>
-              <Switch checked={notificationCenterEnabled} onCheckedChange={setNotificationCenterEnabled} />
-            </div>
 
-            <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/40 p-3">
-              <div>
-                <p className="text-sm font-semibold text-foreground">Mobile Push Notifications</p>
-                <p className="text-xs text-muted-foreground mt-0.5">Keep notification history on, but stop phone push alerts.</p>
+              <div className="rounded-xl border border-border bg-muted/40 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">Phone alerts</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">Ring phones for allowed alerts.</p>
+                  </div>
+                  <Switch checked={pushNotificationsEnabled} onCheckedChange={setPushNotificationsEnabled} disabled={!notificationCenterEnabled} />
+                </div>
               </div>
-              <Switch checked={pushNotificationsEnabled} onCheckedChange={setPushNotificationsEnabled} disabled={!notificationCenterEnabled} />
+
+              <div className="rounded-xl border border-border bg-muted/40 p-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-semibold text-foreground">Member choice</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">Let users mute normal updates.</p>
+                  </div>
+                  <Switch checked={allowUserCustomization} onCheckedChange={setAllowUserCustomization} disabled={!notificationCenterEnabled} />
+                </div>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/40 p-3">
                 <div>
-                  <p className="text-sm font-semibold text-foreground">Feed Notifications</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">New post and announcement alerts.</p>
+                  <p className="text-sm font-semibold text-foreground">Feed posts</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">New posts and announcements.</p>
                 </div>
-                <Switch checked={feedNotificationsEnabled} onCheckedChange={setFeedNotificationsEnabled} disabled={!notificationCenterEnabled} />
+                <Switch checked={feedNotificationsEnabled} onCheckedChange={(value) => {
+                  setFeedNotificationsEnabled(value);
+                  updateCategoryPreference('feed', 'inApp', value);
+                  updateCategoryPreference('feed', 'push', value);
+                }} disabled={!notificationCenterEnabled} />
               </div>
 
               <div className="flex items-start justify-between gap-4 rounded-xl border border-border bg-muted/40 p-3">
                 <div>
-                  <p className="text-sm font-semibold text-foreground">Status Notifications</p>
-                  <p className="text-xs text-muted-foreground mt-0.5">New village status alerts.</p>
+                  <p className="text-sm font-semibold text-foreground">Village status</p>
+                  <p className="text-xs text-muted-foreground mt-0.5">Short daily village updates.</p>
                 </div>
-                <Switch checked={statusNotificationsEnabled} onCheckedChange={setStatusNotificationsEnabled} disabled={!notificationCenterEnabled} />
+                <Switch checked={statusNotificationsEnabled} onCheckedChange={(value) => {
+                  setStatusNotificationsEnabled(value);
+                  updateCategoryPreference('status', 'inApp', value);
+                  updateCategoryPreference('status', 'push', value);
+                }} disabled={!notificationCenterEnabled} />
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-border bg-muted/40 p-3">
+              <p className="text-sm font-semibold text-foreground">Other alert groups</p>
+              <p className="text-xs text-muted-foreground mt-0.5">Simple controls for common village work.</p>
+
+              <div className="mt-3 grid gap-3">
+                {simpleNotificationGroups.filter((group) => group.key !== 'village_updates').map((group) => (
+                  <div key={group.key} className="flex items-start justify-between gap-4 rounded-lg bg-background/70 p-3">
+                    <div>
+                      <p className="text-sm font-medium text-foreground">{group.label}</p>
+                      <p className="text-xs text-muted-foreground mt-0.5">{group.description}</p>
+                    </div>
+                    <Switch
+                      checked={isCategoryGroupEnabled(group.categories)}
+                      onCheckedChange={(value) => setCategoryGroup(group.categories, value)}
+                      disabled={!notificationCenterEnabled}
+                    />
+                  </div>
+                ))}
               </div>
             </div>
 

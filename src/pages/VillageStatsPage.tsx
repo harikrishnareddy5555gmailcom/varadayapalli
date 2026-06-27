@@ -2,6 +2,7 @@ import React from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useVillage } from '@/contexts/VillageContext';
+import { useTranslation } from '@/contexts/LanguageContext';
 import {
   Users, FileText, AlertTriangle, Calendar,
   DollarSign, TrendingUp, Loader2, BarChart3,
@@ -13,21 +14,19 @@ import { formatIndiaDateShort } from '@/lib/dateTime';
 interface StatCardProps {
   icon: React.ReactNode;
   label: string;
-  labelTe: string;
   value: string | number;
   sub?: string;
   color: string;
   loading?: boolean;
 }
 
-const StatCard: React.FC<StatCardProps> = ({ icon, label, labelTe, value, sub, color, loading }) => (
+const StatCard: React.FC<StatCardProps> = ({ icon, label, value, sub, color, loading }) => (
   <div className="vcp-card p-5 flex items-start gap-4 animate-fade-in-up">
     <div className={cn("w-12 h-12 rounded-2xl flex items-center justify-center flex-shrink-0", color)}>
       {icon}
     </div>
     <div className="min-w-0 flex-1">
       <p className="text-xs text-muted-foreground font-medium">{label}</p>
-      <p className="text-[10px] text-muted-foreground/70 telugu mb-1">{labelTe}</p>
       {loading ? (
         <Loader2 size={18} className="animate-spin text-muted-foreground mt-1" />
       ) : (
@@ -40,6 +39,7 @@ const StatCard: React.FC<StatCardProps> = ({ icon, label, labelTe, value, sub, c
 
 const VillageStatsPage: React.FC = () => {
   const { currentVillage } = useVillage();
+  const { t } = useTranslation();
   const vid = currentVillage?.id;
 
   const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 }).toISOString();
@@ -154,9 +154,9 @@ const VillageStatsPage: React.FC = () => {
           <BarChart3 size={20} className="text-primary" />
         </div>
         <div>
-          <h1 className="text-xl font-bold text-foreground">Village Statistics / గ్రామ గణాంకాలు</h1>
+          <h1 className="text-xl font-bold text-foreground">{t('statsTitle')}</h1>
           <p className="text-xs text-muted-foreground">
-            {currentVillage?.name} · Live overview
+            {currentVillage?.name} · {t('liveOverview')}
           </p>
         </div>
       </div>
@@ -165,55 +165,49 @@ const VillageStatsPage: React.FC = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
         <StatCard
           icon={<Users size={22} className="text-primary-foreground" />}
-          label="Active Members"
-          labelTe="చురుకైన సభ్యులు"
+          label={t('activeMembers')}
           value={membersCount ?? '—'}
-          sub="approved & active"
+          sub={t('approvedActive')}
           color="bg-primary"
           loading={loadingMembers}
         />
         <StatCard
           icon={<FileText size={22} className="text-blue-50" />}
-          label="Posts This Week"
-          labelTe="ఈ వారం పోస్టులు"
+          label={t('postsThisWeek')}
           value={postsThisWeek ?? '—'}
-          sub="since Monday"
+          sub={t('sinceMonday')}
           color="bg-info"
           loading={loadingPosts}
         />
         <StatCard
           icon={<AlertTriangle size={22} className="text-yellow-900" />}
-          label="Active Complaints"
-          labelTe="పరిష్కారంలో ఫిర్యాదులు"
+          label={t('activeComplaints')}
           value={activeComplaints ?? '—'}
-          sub="reported + in progress"
+          sub={t('reportedInProgress')}
           color="bg-warning"
           loading={loadingComplaints}
         />
         <StatCard
           icon={<Calendar size={22} className="text-blue-50" />}
-          label="Upcoming Events"
-          labelTe="రాబోయే కార్యక్రమాలు"
+          label={t('upcomingEvents')}
           value={upcomingEvents ?? '—'}
-          sub="scheduled ahead"
+          sub={t('scheduledAhead')}
           color="bg-[hsl(var(--info))]"
           loading={loadingEvents}
         />
         <StatCard
           icon={<DollarSign size={22} className="text-white" />}
-          label="Total Donations"
-          labelTe="మొత్తం విరాళాలు"
+          label={t('totalDonations')}
           value={totalDonations !== undefined ? formatCurrency(totalDonations) : '—'}
-          sub="all time"
+          sub={t('allTime')}
           color="bg-success"
           loading={loadingDonations}
         />
         <StatCard
           icon={<TrendingUp size={22} className="text-white" />}
-          label="Village"
-          labelTe="గ్రామం"
+          label={t('village')}
           value={currentVillage?.name ?? '—'}
-          sub={`${currentVillage?.district ?? ''}, ${currentVillage?.state ?? ''}`}
+          sub={currentVillage ? `${currentVillage.district ?? ''}, ${currentVillage.state ?? ''}` : ''}
           color="bg-accent/80"
           loading={false}
         />
@@ -223,14 +217,14 @@ const VillageStatsPage: React.FC = () => {
       <div className="vcp-card p-5">
         <h2 className="font-bold text-base text-foreground mb-4 flex items-center gap-2">
           <TrendingUp size={16} className="text-primary" />
-          Recent Activity
+          {t('recentActivity')}
         </h2>
         {loadingActivity ? (
           <div className="flex justify-center py-8">
             <Loader2 size={22} className="animate-spin text-primary" />
           </div>
         ) : !recentActivity?.length ? (
-          <p className="text-sm text-muted-foreground text-center py-8">No recent activity</p>
+          <p className="text-sm text-muted-foreground text-center py-8">{t('noActivityYet')}</p>
         ) : (
           <div className="space-y-3">
             {recentActivity.map((item, i) => (
@@ -240,7 +234,7 @@ const VillageStatsPage: React.FC = () => {
                   <p className="text-sm text-foreground font-medium line-clamp-1">{item.title}</p>
                   <div className="flex items-center gap-2 mt-0.5 flex-wrap">
                     {item.author && (
-                      <span className="text-xs text-muted-foreground">by {item.author}</span>
+                      <span className="text-xs text-muted-foreground">{t('reportedBy')}: {item.author}</span>
                     )}
                     {item.status && (
                       <span className={cn("text-xs font-medium capitalize", statusColor[item.status] ?? 'text-muted-foreground')}>

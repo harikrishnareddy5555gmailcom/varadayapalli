@@ -64,10 +64,10 @@ function getNextAccountIndex(validCount) {
 }
 
 // ── Upload to one specific Cloudinary account ─────────────────────────────────
-function uploadToOneAccount(file, account, onProgress, signal) {
+function uploadToOneAccount(file, account, resourceType, onProgress, signal) {
   return new Promise((resolve, reject) => {
     const xhr  = new XMLHttpRequest();
-    const url  = `https://api.cloudinary.com/v1_1/${account.cloudName}/auto/upload`;
+    const url  = `https://api.cloudinary.com/v1_1/${account.cloudName}/${resourceType}/upload`;
     const form = new FormData();
     form.append("file", file);
     form.append("upload_preset", account.preset);
@@ -95,15 +95,109 @@ function uploadToOneAccount(file, account, onProgress, signal) {
     };
 
     xhr.onerror = () => reject(new Error(`${account.label}: network error`));
+    xhr.onabort = () => reject(new Error("Cancelled by user"));
+
+    const onAbort = () => {
+      xhr.abort();
+      reject(new Error("Cancelled by user"));
+    };
 
     if (signal) {
-      signal.addEventListener("abort", () => {
-        xhr.abort();
+      if (signal.aborted) {
         reject(new Error("Cancelled by user"));
-      });
+        return;
+      }
+      signal.addEventListener("abort", onAbort);
     }
 
     xhr.send(form);
+  });
+}
+
+// ── Upload to one specific Cloudinary account in 5MB chunks (handles large files safely) ──
+function uploadChunked(file, account, resourceType, onProgress, signal) {
+  return new Promise(async (resolve, reject) => {
+    const chunkSize = 20 * 1024 * 1024; // 20MB chunks for significantly faster uploads
+    const totalSize = file.size;
+    const url = `https://api.cloudinary.com/v1_1/${account.cloudName}/${resourceType}/upload`;
+
+    let start = 0;
+    let xhr = null;
+    
+    // Cloudinary requires the SAME upload ID for all chunks of the same file!
+    const uniqueUploadId = `chunked-${Date.now()}-${file.name}`;
+    
+    const onAbort = () => {
+      if (xhr) {
+        xhr.abort();
+      }
+      reject(new Error("Cancelled by user"));
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        reject(new Error("Cancelled by user"));
+        return;
+      }
+      signal.addEventListener("abort", onAbort);
+    }
+
+    try {
+      while (start < totalSize) {
+        if (signal?.aborted) throw new Error("Cancelled by user");
+
+        const end = Math.min(start + chunkSize, totalSize);
+        const chunk = file.slice(start, end);
+
+        const success = await new Promise((resolveChunk, rejectChunk) => {
+          xhr = new XMLHttpRequest();
+          xhr.open("POST", url);
+
+          // Set Cloudinary chunked upload headers
+          xhr.setRequestHeader("X-Unique-Upload-Id", uniqueUploadId);
+          xhr.setRequestHeader("Content-Range", `bytes ${start}-${end - 1}/${totalSize}`);
+
+          const form = new FormData();
+          form.append("file", chunk, file.name || "video.webm");
+          form.append("upload_preset", account.preset);
+
+          xhr.upload.onprogress = (e) => {
+            if (e.lengthComputable && onProgress) {
+              const chunkProgress = e.loaded / e.total;
+              const totalUploadedBytes = start + chunkProgress * (end - start);
+              onProgress(Math.min(99, Math.round((totalUploadedBytes / totalSize) * 100)));
+            }
+          };
+
+          xhr.onload = () => {
+            try {
+              const res = JSON.parse(xhr.responseText);
+              if (res.error) {
+                rejectChunk(new Error(`${account.label}: ${res.error.message}`));
+              } else {
+                resolveChunk(res);
+              }
+            } catch {
+              rejectChunk(new Error(`${account.label}: invalid chunk response`));
+            }
+          };
+
+          xhr.onerror = () => rejectChunk(new Error(`${account.label}: network error during chunk upload`));
+          xhr.onabort = () => rejectChunk(new Error("Cancelled by user"));
+          xhr.send(form);
+        });
+
+        start = end;
+        if (start >= totalSize) {
+          if (signal) signal.removeEventListener("abort", onAbort);
+          resolve(success.secure_url);
+          return;
+        }
+      }
+    } catch (err) {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      reject(err);
+    }
   });
 }
 
@@ -146,6 +240,9 @@ export async function uploadToCloudinary(file, onProgress, signal) {
   );
 
   let lastError = new Error("Unknown error");
+  const resourceType = file.type.startsWith("image/") ? "image"
+                     : (file.type.startsWith("video/") || file.type.startsWith("audio/")) ? "video"
+                     : "raw";
 
   for (const idx of order) {
     const account = validAccounts[idx];
@@ -153,10 +250,15 @@ export async function uploadToCloudinary(file, onProgress, signal) {
     if (signal?.aborted) throw new Error("Cancelled by user");
 
     try {
-      const url = await uploadToOneAccount(file, account, onProgress, signal);
+      let url;
+      if (file.size > 5 * 1024 * 1024) {
+        url = await uploadChunked(file, account, resourceType, onProgress, signal);
+      } else {
+        url = await uploadToOneAccount(file, account, resourceType, onProgress, signal);
+      }
       return url;
     } catch (err) {
-      if (err.message === "Cancelled by user") throw err;
+      if (err.message === "Cancelled by user" || signal?.aborted) throw new Error("Cancelled by user");
       lastError = err;
       // Reset progress bar for retry
       if (onProgress) onProgress(0);

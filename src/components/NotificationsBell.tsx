@@ -10,6 +10,8 @@ import { cn } from '@/lib/utils';
 import { APP_RELEASE_FILENAME, downloadFile } from '@/lib/download';
 import { showMobileNotification } from '@/lib/pushNotifications';
 import { useVillageNotificationSettings } from '@/hooks/useVillageNotificationSettings';
+import { useUserNotificationPreferences } from '@/hooks/useUserNotificationPreferences';
+import { CategoryPreferences, isNotificationAllowed } from '@/lib/notificationPreferences';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -63,6 +65,7 @@ const NotificationsBell: React.FC = () => {
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const latestToastIdRef = useRef<string | null>(null);
   const { data: notificationSettings } = useVillageNotificationSettings();
+  const { data: userNotificationPreferences } = useUserNotificationPreferences();
 
   const { data: notifications = [], isLoading } = useQuery<NotificationItem[]>({
     queryKey: ['notifications', user?.id],
@@ -84,9 +87,22 @@ const NotificationsBell: React.FC = () => {
       const actionUrl = notification.action_url ?? '';
       if (actionUrl.includes('status=') && notificationSettings?.status_notifications_enabled === false) return false;
       if (actionUrl.includes('/feed') && !actionUrl.includes('status=') && notificationSettings?.feed_notifications_enabled === false) return false;
-      return true;
+      if (userNotificationPreferences?.in_app_notifications_enabled === false) return false;
+      return isNotificationAllowed(
+        notification,
+        notificationSettings?.category_preferences as CategoryPreferences | undefined,
+        userNotificationPreferences?.category_preferences as CategoryPreferences | undefined,
+        'inApp',
+      );
     });
-  }, [notificationSettings?.feed_notifications_enabled, notificationSettings?.status_notifications_enabled, notifications]);
+  }, [
+    notificationSettings?.category_preferences,
+    notificationSettings?.feed_notifications_enabled,
+    notificationSettings?.status_notifications_enabled,
+    notifications,
+    userNotificationPreferences?.category_preferences,
+    userNotificationPreferences?.in_app_notifications_enabled,
+  ]);
 
   const unreadCount = useMemo(() => visibleNotifications.filter((n) => !n.is_read).length, [visibleNotifications]);
 
@@ -181,9 +197,25 @@ const NotificationsBell: React.FC = () => {
           const actionUrl = incoming.action_url ?? '';
           if (actionUrl.includes('status=') && notificationSettings?.status_notifications_enabled === false) return;
           if (actionUrl.includes('/feed') && !actionUrl.includes('status=') && notificationSettings?.feed_notifications_enabled === false) return;
+          if (userNotificationPreferences?.in_app_notifications_enabled === false) return;
+          if (!isNotificationAllowed(
+            incoming,
+            notificationSettings?.category_preferences as CategoryPreferences | undefined,
+            userNotificationPreferences?.category_preferences as CategoryPreferences | undefined,
+            'inApp',
+          )) return;
 
           latestToastIdRef.current = incoming.id;
-          if (notificationSettings?.push_notifications_enabled !== false) {
+          if (
+            notificationSettings?.push_notifications_enabled !== false &&
+            userNotificationPreferences?.push_notifications_enabled !== false &&
+            isNotificationAllowed(
+              incoming,
+              notificationSettings?.category_preferences as CategoryPreferences | undefined,
+              userNotificationPreferences?.category_preferences as CategoryPreferences | undefined,
+              'push',
+            )
+          ) {
             void showMobileNotification({
               title: incoming.title,
               body: incoming.message,
@@ -213,7 +245,19 @@ const NotificationsBell: React.FC = () => {
         supabase.removeChannel(channelRef.current);
       }
     };
-  }, [navigate, notificationSettings?.feed_notifications_enabled, notificationSettings?.notification_center_enabled, notificationSettings?.push_notifications_enabled, notificationSettings?.status_notifications_enabled, queryClient, user]);
+  }, [
+    navigate,
+    notificationSettings?.category_preferences,
+    notificationSettings?.feed_notifications_enabled,
+    notificationSettings?.notification_center_enabled,
+    notificationSettings?.push_notifications_enabled,
+    notificationSettings?.status_notifications_enabled,
+    queryClient,
+    user,
+    userNotificationPreferences?.category_preferences,
+    userNotificationPreferences?.in_app_notifications_enabled,
+    userNotificationPreferences?.push_notifications_enabled,
+  ]);
 
   if (notificationSettings?.notification_center_enabled === false) {
     return null;

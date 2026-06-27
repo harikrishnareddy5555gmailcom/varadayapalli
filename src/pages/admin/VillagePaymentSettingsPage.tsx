@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import MediaLightbox from '@/components/MediaLightbox';
+import { uploadFile } from '@/services/storageService';
 
 const VillagePaymentSettingsPage: React.FC = () => {
   const { user, role } = useAuth();
@@ -50,12 +51,7 @@ const VillagePaymentSettingsPage: React.FC = () => {
       let qrUrl: string | null = (village as any)?.qr_code_url ?? null;
       if (qrFile) {
         setUploading(true);
-        const ext = qrFile.name.split('.').pop();
-        const path = `${currentVillage!.id}/payment-qr.${ext}`;
-        const { error: upErr } = await supabase.storage.from('village-assets').upload(path, qrFile, { upsert: true });
-        if (upErr) throw upErr;
-        const { data: urlData } = supabase.storage.from('village-assets').getPublicUrl(path);
-        qrUrl = urlData.publicUrl;
+        qrUrl = await uploadFile(qrFile);
         setUploading(false);
       }
       const { error } = await supabase

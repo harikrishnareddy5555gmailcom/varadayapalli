@@ -73,8 +73,20 @@ goto fail
 set CLASSPATH=
 
 
+@rem Filter out accidental trailing tokens such as 'passed' or 'passed.' from command history.
+set "GRADLE_ARGS="
+:filter_args
+if "%~1"=="" goto after_filter
+if /I "%~1"=="passed" shift & goto filter_args
+if /I "%~1"=="passed." shift & goto filter_args
+set "GRADLE_ARGS=%GRADLE_ARGS% %~1"
+shift
+goto filter_args
+
+:after_filter
+
 @rem Execute Gradle
-"%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -classpath "%CLASSPATH%" -jar "%APP_HOME%\gradle\wrapper\gradle-wrapper.jar" %*
+"%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%APP_BASE_NAME%" -classpath "%CLASSPATH%" -jar "%APP_HOME%\gradle\wrapper\gradle-wrapper.jar" %GRADLE_ARGS%
 
 :end
 @rem End local scope for the variables with windows NT shell

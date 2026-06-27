@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from '@/contexts/LanguageContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
@@ -19,6 +20,7 @@ import { formatDistanceToNow } from 'date-fns';
 import { cn } from '@/lib/utils';
 
 const DiscussionsPage: React.FC = () => {
+  const { t } = useTranslation();
   const { user, role } = useAuth();
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
@@ -121,32 +123,32 @@ const DiscussionsPage: React.FC = () => {
             <MessageSquare size={20} className="text-accent-foreground" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-foreground">Discussions / చర్చలు</h1>
-            <p className="text-xs text-muted-foreground">Start and join village discussions</p>
+            <h1 className="text-xl font-bold text-foreground">{t('discussionsTitle')}</h1>
+            <p className="text-xs text-muted-foreground">{t('discussionsSub')}</p>
           </div>
         </div>
         <Button size="sm" className="btn-primary-gradient" onClick={() => setShowForm(!showForm)}>
           {showForm ? <X size={14} className="mr-1" /> : <Plus size={14} className="mr-1" />}
-          {showForm ? 'Cancel' : 'New Discussion'}
+          {showForm ? t('cancel') : t('newTopic')}
         </Button>
       </div>
 
       {/* Create Form */}
       {showForm && (
         <div className="vcp-card p-5 mb-5 animate-fade-in-up">
-          <h3 className="font-semibold text-foreground mb-4">Start a Discussion</h3>
+          <h3 className="font-semibold text-foreground mb-4">{t('startDiscussion')}</h3>
           <div className="space-y-3">
             <div>
-              <Label className="text-sm">Topic / విషయం *</Label>
+              <Label className="text-sm">{t('title')} *</Label>
               <Input value={title} onChange={e => setTitle(e.target.value)} placeholder="What do you want to discuss?" className="mt-1" />
             </div>
             <div>
-              <Label className="text-sm">Details (optional)</Label>
+              <Label className="text-sm">{t('description')} ({t('optional')})</Label>
               <Textarea value={body} onChange={e => setBody(e.target.value)} placeholder="Add more context..." className="mt-1 resize-none" rows={3} />
             </div>
             <Button className="btn-primary-gradient w-full" onClick={() => createDiscussion.mutate()} disabled={createDiscussion.isPending}>
               {createDiscussion.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
-              Post Discussion
+              {t('postDiscussion')}
             </Button>
           </div>
         </div>
@@ -158,8 +160,8 @@ const DiscussionsPage: React.FC = () => {
       ) : (discussions as any[]).length === 0 ? (
         <div className="text-center py-16">
           <div className="text-5xl mb-3">💬</div>
-          <p className="font-medium text-foreground">No discussions yet</p>
-          <p className="text-sm text-muted-foreground mt-1">Be the first to start a conversation!</p>
+          <p className="font-medium text-foreground">{t('noDiscussionsYet')}</p>
+          <p className="text-sm text-muted-foreground mt-1">{t('beFirstDiscuss')}</p>
         </div>
       ) : (
         <div className="space-y-3">
@@ -223,7 +225,7 @@ const DiscussionsPage: React.FC = () => {
                             type="text"
                             value={replyText[d.id] ?? ''}
                             onChange={e => setReplyText(r => ({ ...r, [d.id]: e.target.value }))}
-                            placeholder="Write a reply..."
+                            placeholder={t('writeReply')}
                             className="flex-1 bg-muted/50 rounded-lg px-3 py-2 text-xs outline-none focus:ring-1 focus:ring-primary/50 text-foreground placeholder:text-muted-foreground"
                             onKeyDown={e => e.key === 'Enter' && addReply.mutate(d.id)}
                           />
@@ -248,20 +250,20 @@ const DiscussionsPage: React.FC = () => {
       <AlertDialog open={!!deleteDiscussionId} onOpenChange={open => !open && setDeleteDiscussionId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Discussion?</AlertDialogTitle>
+            <AlertDialogTitle>{t('deleteDiscussion')}</AlertDialogTitle>
             <AlertDialogDescription>
               Permanently delete "<strong>{deleteTarget?.title}</strong>" and all its replies. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={() => deleteDiscussionId && deleteDiscussion.mutate(deleteDiscussionId)}
               disabled={deleteDiscussion.isPending}
             >
               {deleteDiscussion.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
-              Delete
+              {t('delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

@@ -8,6 +8,7 @@ type PermissionState = 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale'
 
 interface PermissionRequestOptions {
   force?: boolean;
+  quiet?: boolean;
 }
 
 interface PermissionRequestResult {
@@ -47,7 +48,9 @@ export async function requestNotificationPermissions(
     let receive = (permissions.receive ?? 'unknown') as PermissionState;
 
     if (receive !== 'granted' && canPrompt(PROMPT_KEYS.notifications, options.force)) {
-      toast.info('Allow notifications so village updates can reach your notification bar.');
+      if (!options.quiet) {
+        toast.info('Allow notifications so village updates can reach your notification bar.');
+      }
       rememberPrompt(PROMPT_KEYS.notifications);
       const requested = await PushNotifications.requestPermissions();
       receive = (requested.receive ?? 'unknown') as PermissionState;
@@ -62,13 +65,15 @@ export async function requestNotificationPermissions(
     }
 
     const granted = receive === 'granted' && display === 'granted';
-    if (!granted) {
+    if (!granted && !options.quiet) {
       toast.error('Notification permission denied. You can retry later from the app.');
     }
 
     return { granted, state: receive };
   } catch (error) {
-    toast.error('Could not request notification permission.');
+    if (!options.quiet) {
+      toast.error('Could not request notification permission.');
+    }
     return { granted: false, state: 'unknown' };
   }
 }
@@ -83,22 +88,26 @@ export async function requestStoragePermission(
     const publicStorage = ((permissions as { publicStorage?: PermissionState }).publicStorage ?? 'granted');
     if (publicStorage === 'granted') return { granted: true, state: 'granted' };
 
-    let requestedStorage = publicStorage;
+    let requestedStorage: PermissionState = publicStorage;
     if (canPrompt(PROMPT_KEYS.storage, options.force)) {
-      toast.info('Allow file access so downloads and reports can be saved on this device.');
+      if (!options.quiet) {
+        toast.info('Allow file access so downloads and reports can be saved on this device.');
+      }
       rememberPrompt(PROMPT_KEYS.storage);
       const requested = await Filesystem.requestPermissions();
       requestedStorage = ((requested as { publicStorage?: PermissionState }).publicStorage ?? publicStorage);
     }
 
     const granted = requestedStorage === 'granted';
-    if (!granted) {
+    if (!granted && !options.quiet) {
       toast.error('Storage permission denied. Downloads may not save outside the app.');
     }
 
     return { granted, state: requestedStorage };
   } catch (error) {
-    toast.error('Could not request storage permission.');
+    if (!options.quiet) {
+      toast.error('Could not request storage permission.');
+    }
     return { granted: false, state: 'unknown' };
   }
 }
@@ -115,7 +124,9 @@ export async function requestLocationPermission(
     return { granted: false, state: 'unknown' };
   }
 
-  toast.info('Allow GPS access for maps, check-ins, and location-based features.');
+  if (!options.quiet) {
+    toast.info('Allow GPS access for maps, check-ins, and location-based features.');
+  }
   rememberPrompt(PROMPT_KEYS.location);
 
   return await new Promise((resolve) => {
@@ -123,7 +134,7 @@ export async function requestLocationPermission(
       () => resolve({ granted: true, state: 'granted' }),
       (error) => {
         const denied = error.code === error.PERMISSION_DENIED;
-        if (denied) {
+        if (denied && !options.quiet) {
           toast.error('Location permission denied. You can retry later from the app.');
         }
         resolve({ granted: false, state: denied ? 'denied' : 'unknown' });

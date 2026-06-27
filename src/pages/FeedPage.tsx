@@ -1671,6 +1671,10 @@ import { broadcastVillageNotification, buildNotificationPath } from '@/lib/notif
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 import { buildPublicPostShareUrl } from '@/lib/shareLinks';
 import { useVillageNotificationSettings } from '@/hooks/useVillageNotificationSettings';
+import { compressImages } from '@/lib/imageCompression';
+import { useTranslation } from '@/contexts/LanguageContext';
+import { addToOfflineQueue, registerOfflineSync } from '@/lib/offlineQueue';
+import { translateContent } from '@/services/aiService';
 
 // ---- Types ----
 interface PostWithAuthor {
@@ -1699,6 +1703,7 @@ type FeedSort = 'pinned_newest' | 'newest' | 'oldest' | 'likes' | 'comments';
 
 // ---- Create Post Component ----
 const CreatePost: React.FC = () => {
+  const { t } = useTranslation();
   const [content, setContent] = useState('');
   const [locationTag, setLocationTag] = useState('');
   const [showLocation, setShowLocation] = useState(false);
@@ -1771,7 +1776,8 @@ const CreatePost: React.FC = () => {
 
   const uploadImages = async (): Promise<string[]> => {
     if (!imageFiles.length) return [];
-    return await Promise.all(imageFiles.map((file) => uploadWithRetry(file)));
+    const compressed = await compressImages(imageFiles, 'post');
+    return await Promise.all(compressed.map((file) => uploadWithRetry(file)));
   };
 
   const createMutation = useMutation({
@@ -1825,7 +1831,7 @@ const CreatePost: React.FC = () => {
         (prev = []) => [{ ...newPost, liked_by_user: false }, ...prev]
       );
       queryClient.invalidateQueries({ queryKey: ['posts', currentVillage?.id] });
-      toast.success('Post published!');
+      toast.success(t('postPublished'));
     },
     onError: (err: Error) => {
       setUploading(false);
@@ -1834,7 +1840,7 @@ const CreatePost: React.FC = () => {
   });
 
   const handlePost = (isAnnouncement = false) => {
-    if (!content.trim() && imageFiles.length === 0) return toast.error('Write something or add an image');
+    if (!content.trim() && imageFiles.length === 0) return toast.error(t('writeOrAddImage'));
     createMutation.mutate({ isAnnouncement });
   };
 
@@ -1851,7 +1857,7 @@ const CreatePost: React.FC = () => {
           </AvatarFallback>
         </Avatar>
         <Textarea
-          placeholder="Share something with your village…"
+          placeholder={t('shareSomething')}
           value={content}
           onChange={(e) => setContent(e.target.value)}
           className="min-h-[72px] flex-1 resize-none rounded-xl border border-border/50 bg-muted/30 px-3 py-2 text-sm leading-relaxed focus-visible:ring-1 focus-visible:ring-primary/40"
@@ -1864,7 +1870,7 @@ const CreatePost: React.FC = () => {
           <MapPin size={13} className="text-primary flex-shrink-0" />
           <input
             type="text"
-            placeholder="Location tag…"
+            placeholder={`${t('location')} tag…`}
             value={locationTag}
             onChange={(e) => setLocationTag(e.target.value)}
             className="flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
@@ -1897,9 +1903,9 @@ const CreatePost: React.FC = () => {
         {/* Icon tools */}
         <button
           onClick={() => setShowLocation(!showLocation)}
-          title="Add location"
+          title={t('location')}
           className={cn(
-            "flex h-7 w-7 items-center justify-center rounded-lg transition-colors",
+            "flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover-3d-button",
             showLocation ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted hover:text-foreground"
           )}
         >
@@ -1908,9 +1914,9 @@ const CreatePost: React.FC = () => {
         <button
           onClick={() => fileInputRef.current?.click()}
           disabled={imagePreviews.length >= 4}
-          title="Add photos (max 4)"
+          title={`${t('photos')} (max 4)`}
           className={cn(
-            "flex h-7 w-7 items-center justify-center rounded-lg transition-colors",
+            "flex h-7 w-7 items-center justify-center rounded-lg transition-colors hover-3d-button",
             imagePreviews.length >= 4
               ? "cursor-not-allowed text-muted-foreground/40"
               : "text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -1931,25 +1937,25 @@ const CreatePost: React.FC = () => {
           <Button
             size="sm"
             variant="outline"
-            className="h-7 rounded-lg border-amber-300/60 bg-amber-50 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100"
+            className="h-7 hover-3d-button rounded-lg border-amber-300/60 bg-amber-50 px-2.5 text-[11px] font-medium text-amber-700 hover:bg-amber-100"
             onClick={() => handlePost(true)}
             loading={isPending}
-            loadingText={uploading ? 'Uploading…' : 'Posting…'}
+            loadingText={uploading ? t('uploading') : t('posting')}
           >
             <Megaphone size={12} className="mr-1" />
-            Announce
+            {t('announce')}
           </Button>
         )}
         <Button
           size="sm"
-          className="h-7 btn-primary-gradient rounded-lg px-3 text-[11px] font-medium"
+          className="h-7 btn-primary-gradient hover-3d-button rounded-lg px-3 text-[11px] font-medium"
           onClick={() => handlePost(false)}
           disabled={isPending || (!content.trim() && imageFiles.length === 0)}
         >
           {isPending ? (
-            <><Loader2 size={11} className="animate-spin mr-1" />{uploading ? 'Uploading…' : 'Posting…'}</>
+            <><Loader2 size={11} className="animate-spin mr-1" />{uploading ? t('uploading') : t('posting')}</>
           ) : (
-            <><Send size={11} className="mr-1" />Post</>
+            <><Send size={11} className="mr-1" />{t('publishToFeed')}</>
           )}
         </Button>
       </div>
@@ -1959,6 +1965,7 @@ const CreatePost: React.FC = () => {
 
 // ---- Post Card Component ----
 const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted?: boolean }> = React.memo(({ post, villageId, highlighted = false }) => {
+  const { t } = useTranslation();
   const { user, role } = useAuth();
   const queryClient = useQueryClient();
   const [showComments, setShowComments] = useState(false);
@@ -1968,6 +1975,34 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [translatedText, setTranslatedText] = useState<string | null>(null);
+  const [translating, setTranslating] = useState(false);
+  const [showTranslation, setShowTranslation] = useState(false);
+  const { language } = useTranslation();
+
+  const handleTranslate = async () => {
+    if (showTranslation) {
+      setShowTranslation(false);
+      return;
+    }
+    if (translatedText) {
+      setShowTranslation(true);
+      return;
+    }
+
+    setTranslating(true);
+    try {
+      const targetLang = language === 'te' ? 'te' : 'en';
+      const translation = await translateContent(post.content, targetLang);
+      setTranslatedText(translation);
+      setShowTranslation(true);
+    } catch (e: any) {
+      console.error(e);
+      toast.error('Translation failed. Please try again.');
+    } finally {
+      setTranslating(false);
+    }
+  };
 
   const isAdmin = role === 'admin' || role === 'super_admin' || role === 'moderator';
   const isSuperAdminOrAdmin = role === 'admin' || role === 'super_admin';
@@ -1976,6 +2011,13 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
   const likeMutation = useMutation({
     mutationFn: async () => {
       const sb = supabase as any;
+      const shouldLike = !post.liked_by_user;
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        addToOfflineQueue('like', { postId: post.id, userId: user!.id, shouldLike });
+        return;
+      }
+
       if (post.liked_by_user) {
         const { error } = await sb.from('likes').delete().eq('post_id', post.id).eq('user_id', user!.id);
         if (error) throw error;
@@ -2011,6 +2053,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
       return { previousPosts };
     },
     onSuccess: () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return; // Keep optimistic UI offline
       // Refetch to get accurate counts from database
       queryClient.invalidateQueries({ queryKey: ['posts', villageId] });
     },
@@ -2026,6 +2069,13 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
   const commentMutation = useMutation({
     mutationFn: async () => {
       if (!commentText.trim()) throw new Error('Empty comment');
+
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        addToOfflineQueue('comment', { postId: post.id, authorId: user!.id, content: commentText.trim() });
+        setCommentText('');
+        return;
+      }
+
       const { error } = await (supabase as any).from('comments').insert({
         post_id: post.id,
         author_id: user!.id,
@@ -2055,6 +2105,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
     },
     onSuccess: () => {
       setCommentText('');
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return; // Keep optimistic UI offline
       // Refetch to get accurate counts from database
       queryClient.invalidateQueries({ queryKey: ['posts', villageId] });
       queryClient.invalidateQueries({ queryKey: ['comments', post.id] });
@@ -2423,7 +2474,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
       <div
         id={`post-${post.id}`}
         className={cn(
-          "feed-card scroll-mt-24 overflow-hidden border border-border/70 bg-[linear-gradient(180deg,rgba(255,255,255,0.98),rgba(247,250,248,0.92))] p-4 shadow-[0_16px_40px_rgba(20,63,41,0.08)] transition-all dark:border-white/10 dark:bg-[linear-gradient(180deg,rgba(20,26,24,0.98),rgba(13,18,17,0.96))] dark:shadow-[0_18px_48px_rgba(0,0,0,0.38)] sm:p-5",
+          "feed-card hover-3d-card scroll-mt-24 overflow-hidden border border-border/70 bg-[linear-gradient(180deg,rgba(255,255,255,0.98),rgba(247,250,248,0.92))] p-4 shadow-[0_16px_40px_rgba(20,63,41,0.08)] transition-all dark:border-white/10 dark:bg-[linear-gradient(180deg,rgba(20,26,24,0.98),rgba(13,18,17,0.96))] dark:shadow-[0_18px_48px_rgba(0,0,0,0.38)] sm:p-5",
           post.is_announcement && "border-l-4 border-l-accent",
           highlighted && "ring-2 ring-primary/40 shadow-lg"
         )}
@@ -2431,7 +2482,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
         {post.is_announcement && (
           <div className="mb-4 flex items-center gap-2 rounded-full border border-accent/30 bg-accent/18 px-3 py-1.5 text-xs font-medium text-accent-foreground dark:border-accent/40 dark:bg-accent/15 dark:text-accent">
             <Megaphone size={13} />
-            <span>📢 Official Announcement</span>
+            <span>📢 {t('officialAnnouncement')}</span>
             {post.is_pinned && <Pin size={12} className="ml-1" />}
           </div>
         )}
@@ -2472,10 +2523,10 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem className="text-destructive" onClick={() => setShowDeleteConfirm(true)}>
-                  <Trash2 size={14} className="mr-2" />Delete Post
+                  <Trash2 size={14} className="mr-2" />{t('deletePost')}
                 </DropdownMenuItem>
                 <DropdownMenuItem>
-                  <Flag size={14} className="mr-2" />Report Post
+                  <Flag size={14} className="mr-2" />{t('reportPost')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -2487,7 +2538,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
             <AlertDialogHeader>
               <AlertDialogTitle>Delete Post?</AlertDialogTitle>
               <AlertDialogDescription>
-                This will remove this {post.is_announcement ? 'announcement' : 'post'} from the live feed. Super admins can permanently delete it later.
+                This will remove this {post.is_announcement ? 'announcement' : 'post'} from the live feed. Admins can permanently delete it later.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -2507,7 +2558,38 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
         </AlertDialog>
 
         {/* Content */}
-        <p className="mb-4 text-[15px] leading-7 text-foreground/95 dark:text-foreground/90">{post.content}</p>
+        <div className="mb-4 space-y-2">
+          {showTranslation && translatedText ? (
+            <div className="bg-primary/5 border border-primary/10 rounded-xl p-3 text-xs leading-relaxed animate-fade-in-up">
+              <p className="font-semibold text-primary mb-1 flex items-center gap-1.5">
+                <span>🌐 {t('translatedFrom')} {language === 'te' ? 'English' : 'తెలుగు'}:</span>
+              </p>
+              <p className="text-foreground/95 dark:text-foreground/90">{translatedText}</p>
+              <button 
+                onClick={() => setShowTranslation(false)}
+                className="mt-2 text-primary font-semibold hover:underline block"
+              >
+                {t('originalPost')}
+              </button>
+            </div>
+          ) : (
+            <p className="text-[15px] leading-7 text-foreground/95 dark:text-foreground/90">{post.content}</p>
+          )}
+
+          {post.content && post.content.trim().length > 3 && (
+            <button
+              onClick={handleTranslate}
+              disabled={translating}
+              className="text-xs text-primary font-medium hover:underline flex items-center gap-1 mt-1.5"
+            >
+              {translating ? (
+                <><Loader2 size={10} className="animate-spin" /> {t('loading')}</>
+              ) : (
+                <>🌐 {showTranslation ? t('originalPost') : t('translatePost')}</>
+              )}
+            </button>
+          )}
+        </div>
 
         {/* ── Photo Collage ── */}
         {mediaUrls.length > 0 && (
@@ -2623,7 +2705,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
             onClick={() => likeMutation.mutate()}
             disabled={likeMutation.isPending}
             className={cn(
-              "flex items-center justify-center gap-1.5 rounded-2xl px-3 py-2.5 text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed",
+              "flex items-center justify-center gap-1.5 rounded-2xl px-3 py-2.5 text-sm transition-colors hover-3d-button disabled:opacity-50 disabled:cursor-not-allowed",
               post.liked_by_user
                 ? "text-destructive bg-destructive/10"
                 : "bg-muted/45 text-muted-foreground hover:text-destructive hover:bg-destructive/10 dark:bg-white/[0.05] dark:hover:bg-destructive/15"
@@ -2636,14 +2718,14 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
           <button
             onClick={() => setShowComments(!showComments)}
             disabled={commentMutation.isPending}
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white/[0.05] dark:hover:bg-primary/15"
+            className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 hover-3d-button disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white/[0.05] dark:hover:bg-primary/15"
           >
             <MessageCircle size={16} />
             <span className="font-medium">{post.comments_count}</span>
           </button>
 
           <button
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 dark:bg-white/[0.05] dark:hover:bg-primary/15"
+            className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 hover-3d-button dark:bg-white/[0.05] dark:hover:bg-primary/15"
             onClick={async () => {
               const shareUrl = buildPublicPostShareUrl(post.id);
               const text = `${post.profiles?.full_name ?? 'Someone'} posted: ${post.content.slice(0, 120)}${post.content.length > 120 ? '…' : ''}`;
@@ -2698,7 +2780,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
                 type="text"
                 value={commentText}
                 onChange={(e) => setCommentText(e.target.value)}
-                placeholder="Add a comment..."
+                placeholder={t('commentPlaceholder')}
                 disabled={commentMutation.isPending}
                 className="min-w-0 flex-1 rounded-lg bg-muted/50 px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-50"
                 onKeyDown={(e) => e.key === 'Enter' && !commentMutation.isPending && commentMutation.mutate()}
@@ -2706,8 +2788,8 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
               <button
                 onClick={() => commentMutation.mutate()}
                 disabled={!commentText.trim() || commentMutation.isPending}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary text-sm text-primary-foreground transition-colors hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-50"
-                aria-label="Send comment"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary text-sm text-primary-foreground transition-colors hover:bg-primary/90 hover-3d-button disabled:cursor-not-allowed disabled:opacity-50"
+                aria-label={t('addComment')}
               >
                 {commentMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
               </button>
@@ -2803,9 +2885,15 @@ const FeedPage: React.FC = () => {
   const [permanentDeletePostId, setPermanentDeletePostId] = useState<string | null>(null);
   const isSuperAdmin = role === 'super_admin';
   const showDeletedFeed = isSuperAdmin && superAdminView === 'deleted';
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { data: notificationSettings } = useVillageNotificationSettings();
   const feedDisplayName = notificationSettings?.feed_display_name || 'Village Feed';
+
+  useEffect(() => {
+    const unregister = registerOfflineSync(queryClient, () => currentVillage?.id);
+    return () => unregister();
+  }, [queryClient, currentVillage?.id]);
 
   const { data: posts = [], isLoading, error } = useQuery({
     queryKey: ['posts', currentVillage?.id],
@@ -3053,7 +3141,7 @@ const FeedPage: React.FC = () => {
               className="hidden items-center justify-center gap-2 self-start rounded-full border border-white/20 bg-white/10 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-white/20 sm:inline-flex"
               aria-expanded={showFeedHeaderDetails}
             >
-              {showFeedHeaderDetails ? 'Hide details' : 'Village details'}
+              {showFeedHeaderDetails ? t('hideDetails') : t('viewDetails')}
               {showFeedHeaderDetails ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </button>
           </div>
@@ -3213,7 +3301,7 @@ const FeedPage: React.FC = () => {
           <div className="flex items-center justify-between rounded-[24px] border border-destructive/20 bg-card p-4 shadow-sm">
             <div>
               <p className="text-sm font-bold text-foreground">Deleted Feed Posts</p>
-              <p className="text-xs text-muted-foreground">Only super admins can restore or permanently delete these posts.</p>
+              <p className="text-xs text-muted-foreground">Only admins can restore or permanently delete these posts.</p>
             </div>
             <span className="rounded-full bg-destructive/10 px-3 py-1 text-xs font-bold text-destructive">
               {deletedPosts.length}
@@ -3282,7 +3370,7 @@ const FeedPage: React.FC = () => {
         <div className="mb-5 rounded-[28px] border border-border/70 bg-card/95 p-4 shadow-[0_14px_40px_rgba(20,63,41,0.08)] xl:hidden">
           <div className="mb-3 flex items-center gap-2">
             <SlidersHorizontal size={14} className="text-primary" />
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{feedDisplayName} Organizer</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">{t('feedOrganizer')}</p>
           </div>
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="sm:col-span-2 relative">
@@ -3291,7 +3379,7 @@ const FeedPage: React.FC = () => {
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search posts, people, location..."
+                placeholder={t('searchFeed')}
                 className="w-full rounded-2xl border border-border bg-muted/40 py-3 pl-9 pr-8 text-sm outline-none focus:ring-2 focus:ring-primary/20"
               />
               {searchQuery && (
@@ -3308,11 +3396,11 @@ const FeedPage: React.FC = () => {
               onChange={(e) => setFeedFilter(e.target.value as FeedFilter)}
               className="rounded-2xl border border-border bg-muted/40 px-3 py-3 text-sm outline-none focus:ring-2 focus:ring-primary/20"
             >
-              <option value="all">All Posts</option>
-              <option value="announcement">Announcements</option>
-              <option value="media">Media Posts</option>
-              <option value="text">Text Posts</option>
-              <option value="pinned">Pinned Only</option>
+              <option value="all">{t('allPosts')}</option>
+              <option value="announcement">{t('announcements')}</option>
+              <option value="media">{t('mediaPosts')}</option>
+              <option value="text">{t('textPosts')}</option>
+              <option value="pinned">{t('pinnedOnly')}</option>
             </select>
           </div>
           <div className="mt-3 flex items-center gap-2">
@@ -3322,11 +3410,11 @@ const FeedPage: React.FC = () => {
               onChange={(e) => setFeedSort(e.target.value as FeedSort)}
               className="rounded-full border border-border bg-muted/40 px-3 py-2 text-xs outline-none focus:ring-2 focus:ring-primary/20"
             >
-              <option value="pinned_newest">Pinned + Newest</option>
-              <option value="newest">Newest First</option>
-              <option value="oldest">Oldest First</option>
-              <option value="likes">Most Liked</option>
-              <option value="comments">Most Commented</option>
+              <option value="pinned_newest">Pinned + {t('newestFirst')}</option>
+              <option value="newest">{t('newestFirst')}</option>
+              <option value="oldest">{t('oldestFirst')}</option>
+              <option value="likes">{t('mostLiked')}</option>
+              <option value="comments">{t('mostCommented')}</option>
             </select>
             <span className="ml-auto rounded-full bg-primary/8 px-3 py-1 text-[11px] font-medium text-primary">{visiblePosts.length} visible</span>
           </div>
@@ -3352,9 +3440,9 @@ const FeedPage: React.FC = () => {
       ) : (posts as PostWithAuthor[]).length === 0 ? (
         <div className="vcp-card p-12 text-center">
           <div className="text-4xl mb-4">🌾</div>
-          <h3 className="font-semibold text-foreground mb-2">No posts yet</h3>
+          <h3 className="font-semibold text-foreground mb-2">{t('noPostsYet')}</h3>
           <p className="text-muted-foreground text-sm">
-            Be the first to share something with {currentVillage.name}!
+            {t('beFirstShare')}
           </p>
         </div>
       ) : visiblePosts.length === 0 ? (
@@ -3385,7 +3473,7 @@ const FeedPage: React.FC = () => {
               <div className="mb-4 flex items-center gap-2">
                 <SlidersHorizontal size={16} className="text-primary" />
                 <div>
-                  <p className="text-sm font-semibold text-foreground">{feedDisplayName} Organizer</p>
+                  <p className="text-sm font-semibold text-foreground">{t('feedOrganizer')}</p>
                   <p className="text-xs text-muted-foreground">Refine what you want to see</p>
                 </div>
               </div>
@@ -3396,7 +3484,7 @@ const FeedPage: React.FC = () => {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder={`Search ${feedDisplayName.toLowerCase()}...`}
+                    placeholder={t('searchFeed')}
                     className="w-full rounded-2xl border border-border bg-muted/40 py-3 pl-9 pr-9 text-sm outline-none focus:ring-2 focus:ring-primary/20"
                   />
                   {searchQuery && (
@@ -3413,22 +3501,22 @@ const FeedPage: React.FC = () => {
                   onChange={(e) => setFeedFilter(e.target.value as FeedFilter)}
                   className="w-full rounded-2xl border border-border bg-muted/40 px-3 py-3 text-sm outline-none focus:ring-2 focus:ring-primary/20"
                 >
-                  <option value="all">All Posts</option>
-                  <option value="announcement">Announcements</option>
-                  <option value="media">Media Posts</option>
-                  <option value="text">Text Posts</option>
-                  <option value="pinned">Pinned Only</option>
+                  <option value="all">{t('allPosts')}</option>
+                  <option value="announcement">{t('announcements')}</option>
+                  <option value="media">{t('mediaPosts')}</option>
+                  <option value="text">{t('textPosts')}</option>
+                  <option value="pinned">{t('pinnedOnly')}</option>
                 </select>
                 <select
                   value={feedSort}
                   onChange={(e) => setFeedSort(e.target.value as FeedSort)}
                   className="w-full rounded-2xl border border-border bg-muted/40 px-3 py-3 text-sm outline-none focus:ring-2 focus:ring-primary/20"
                 >
-                  <option value="pinned_newest">Pinned + Newest</option>
-                  <option value="newest">Newest First</option>
-                  <option value="oldest">Oldest First</option>
-                  <option value="likes">Most Liked</option>
-                  <option value="comments">Most Commented</option>
+                  <option value="pinned_newest">Pinned + {t('newestFirst')}</option>
+                  <option value="newest">{t('newestFirst')}</option>
+                  <option value="oldest">{t('oldestFirst')}</option>
+                  <option value="likes">{t('mostLiked')}</option>
+                  <option value="comments">{t('mostCommented')}</option>
                 </select>
               </div>
             </div>

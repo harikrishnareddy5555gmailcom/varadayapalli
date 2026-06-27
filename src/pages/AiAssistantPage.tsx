@@ -1,0 +1,981 @@
+import React, { useState, useEffect, useRef } from "react";
+import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/contexts/AuthContext";
+import { useVillage } from "@/contexts/VillageContext";
+import { useTranslation } from "@/contexts/LanguageContext";
+import {
+  Sparkles, Send, Mic, MicOff, Volume2, VolumeX, Trash2, Loader2,
+  AlertTriangle, Megaphone, Calendar, ArrowLeft, ArrowRight, CornerDownLeft
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Card } from "@/components/ui/card";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { toast } from "sonner";
+import { supabase } from "@/services/supabaseService";
+import { broadcastVillageNotification, buildNotificationPath } from "@/lib/notifications";
+import {
+  sendMessageToAi,
+  fetchChatHistory,
+  clearChatHistory,
+  ChatMessage
+} from "@/services/aiService";
+import { matchRoutineQuery } from "@/services/aiAssistantHelpers";
+
+// Fix SpeechRecognition types for browsers
+const SpeechRecognitionAPI =
+  (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+const PAGE_ROUTE_MAP: Record<string, string> = {
+  feed: "/feed",
+  donations: "/donations",
+  memories: "/memories",
+  polls: "/polls",
+  games: "/games",
+  documents: "/documents",
+  discussions: "/discussions",
+  events: "/events",
+  businesses: "/businesses",
+  complaints: "/complaints",
+  projects: "/projects",
+  teams: "/teams",
+  members: "/members",
+  map: "/map",
+  stats: "/stats",
+  profile: "/profile",
+};
+
+const SUGGESTIONS_EN = [
+  "How do I raise a complaint?",
+  "List local electricians or plumbers",
+  "Is there a cricket match scheduled soon?",
+  "Draft a community announcement about water pipelines",
+  "What is the weather today?",
+];
+
+const SUGGESTIONS_TE = [
+  "ఫిర్యాదు ఎలా నమోదు చేయాలి?",
+  "స్థానిక ఎలక్ట్రీషియన్లు లేదా ప్లంబర్ల జాబితా చూపించు",
+  "త్వరలో ఏదైనా క్రికెట్ మ్యాచ్ ఉందా?",
+  "నీటి పైపుల రిపేరు గురించి ఒక ప్రకటన రాయండి",
+  "ఈరోజు వాతావరణం ఎలా ఉంది?",
+];
+
+export default function AiAssistantPage() {
+  const { user } = useAuth();
+  const { currentVillage } = useVillage();
+  const { language, t } = useTranslation();
+  const navigate = useNavigate();
+
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [inputText, setInputText] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(true);
+
+  // Audio Features State
+  const [ttsEnabled, setTtsEnabled] = useState<boolean>(() => {
+    if (typeof window !== "undefined") {
+      return localStorage.getItem("vc-tts-enabled") === "true";
+    }
+    return false;
+  });
+  const [isListening, setIsListening] = useState(false);
+
+  // Voice Conversation Mode (Continuous Voice Loop)
+  const [voiceConversationActive, _setVoiceConversationActive] = useState(false);
+  const voiceConversationActiveRef = useRef(false);
+  const setVoiceConversationActive = (val: boolean) => {
+    _setVoiceConversationActive(val);
+    voiceConversationActiveRef.current = val;
+  };
+
+  const [aiLanguage, setAiLanguage] = useState<"en" | "te">(() => {
+    return language === "te" ? "te" : "en";
+  });
+
+  useEffect(() => {
+    setAiLanguage(language);
+  }, [language]);
+
+  const consecutiveSilenceCount = useRef(0);
+  const messageSentByVoiceRef = useRef(false);
+  const startListeningTimeoutRef = useRef<any>(null);
+
+  const recognitionRef = useRef<any>(null);
+  const scrollAreaRef = useRef<HTMLDivElement>(null);
+
+  // 1. Fetch Chat History on mount
+  useEffect(() => {
+    if (!user?.id) return;
+    const loadHistory = async () => {
+      try {
+        const history = await fetchChatHistory(user.id);
+        setMessages(history);
+      } catch (e) {
+        console.error("Failed to load chat history:", e);
+      } finally {
+        setHistoryLoading(false);
+      }
+    };
+    void loadHistory();
+  }, [user?.id]);
+
+  // Save TTS preference to localStorage
+  useEffect(() => {
+    localStorage.setItem("vc-tts-enabled", String(ttsEnabled));
+    if (!ttsEnabled && typeof window !== "undefined") {
+      window.speechSynthesis?.cancel();
+    }
+  }, [ttsEnabled]);
+
+  // Auto-scroll on new message
+  useEffect(() => {
+    if (scrollAreaRef.current) {
+      const scrollContainer = scrollAreaRef.current.querySelector('[data-radix-scroll-area-viewport]');
+      if (scrollContainer) {
+        scrollContainer.scrollTop = scrollContainer.scrollHeight;
+      }
+    }
+  }, [messages, loading]);
+
+  // Ref to handleSendMessage to avoid React hook stale closures
+  const handleSendMessageRef = useRef<any>(null);
+  useEffect(() => {
+    handleSendMessageRef.current = handleSendMessage;
+  }, [messages, inputText, ttsEnabled, voiceConversationActive]);
+
+  // Helper to strip JSON action blocks from response text
+  const stripJsonBlocks = (text: string): string => {
+    let cleaned = text.replace(/```json[\s\S]*?```/g, "");
+    cleaned = cleaned.replace(/```[\s\S]*?```/g, "");
+    
+    const actionIndex = cleaned.indexOf('"action"');
+    if (actionIndex !== -1) {
+      const openBraceIndex = cleaned.lastIndexOf('{', actionIndex);
+      if (openBraceIndex !== -1) {
+        let braceCount = 0;
+        let closeBraceIndex = -1;
+        for (let i = openBraceIndex; i < cleaned.length; i++) {
+          if (cleaned[i] === '{') braceCount++;
+          else if (cleaned[i] === '}') {
+            braceCount--;
+            if (braceCount === 0) {
+              closeBraceIndex = i;
+              break;
+            }
+          }
+        }
+        if (closeBraceIndex !== -1) {
+          cleaned = cleaned.substring(0, openBraceIndex) + cleaned.substring(closeBraceIndex + 1);
+        } else {
+          cleaned = cleaned.substring(0, openBraceIndex);
+        }
+      }
+    }
+    return cleaned.trim();
+  };
+
+  // Helper to expand abbreviations like e.g. and eg to example / for example
+  const formatAbbreviations = (text: string, lang: "en" | "te"): string => {
+    let formatted = text;
+    if (lang === "te") {
+      formatted = formatted.replace(/\be\.g\.?\b/gi, "ఉదాహరణకు");
+      formatted = formatted.replace(/\beg\b/gi, "ఉదాహరణకు");
+    } else {
+      formatted = formatted.replace(/\be\.g\.?\b/gi, "for example");
+      formatted = formatted.replace(/\beg\b/gi, "for example");
+    }
+    return formatted;
+  };
+
+  // Setup Speech-to-Text Recognition
+  useEffect(() => {
+    if (!SpeechRecognitionAPI) return;
+
+    const recog = new SpeechRecognitionAPI();
+    recog.continuous = false;
+    recog.interimResults = false;
+
+    recog.onstart = () => {
+      setIsListening(true);
+    };
+
+    recog.onresult = (event: any) => {
+      let transcript = event.results[0][0].transcript;
+      if (transcript && transcript.trim()) {
+        // Correct common speech recognition mishearings for Varadayapalli
+        transcript = transcript.replace(/\bvadanappally\b/gi, "Varadayapalli");
+        transcript = transcript.replace(/\bvadanapalli\b/gi, "Varadayapalli");
+        transcript = transcript.replace(/\bvaradapalli\b/gi, "Varadayapalli");
+
+        setInputText(transcript);
+        setTtsEnabled(true); // Auto-speak response if they asked via voice
+        messageSentByVoiceRef.current = true;
+        consecutiveSilenceCount.current = 0; // Reset silence counter on valid result
+        if (handleSendMessageRef.current) {
+          void handleSendMessageRef.current(transcript);
+        }
+      }
+    };
+
+    recog.onerror = (event: any) => {
+      console.error("Speech recognition error:", event.error);
+      // Suppress silence (no-speech) and programmatically aborted (aborted) errors to avoid spam
+      if (event.error !== "no-speech" && event.error !== "aborted") {
+        toast.error(t("micError") || "Voice input error. Try typing.");
+      }
+    };
+
+    recog.onend = () => {
+      setIsListening(false);
+      
+      // If voice conversation is active and user didn't send anything (silence or error occurred)
+      if (voiceConversationActiveRef.current && !messageSentByVoiceRef.current) {
+        consecutiveSilenceCount.current++;
+        if (consecutiveSilenceCount.current < 3) {
+          startListeningDelayed();
+        } else {
+          setVoiceConversationActive(false);
+          consecutiveSilenceCount.current = 0;
+          toast.info(
+            aiLanguage === "te"
+              ? "నిశ్శబ్దం కారణంగా వాయిస్ మోడ్ ఆపివేయబడింది."
+              : "Voice Mode deactivated due to silence."
+          );
+        }
+      }
+      messageSentByVoiceRef.current = false;
+    };
+
+    recognitionRef.current = recog;
+
+    return () => {
+      recog.abort();
+      if (startListeningTimeoutRef.current) {
+        clearTimeout(startListeningTimeoutRef.current);
+      }
+      if (typeof window !== "undefined") {
+        window.speechSynthesis?.cancel();
+      }
+    };
+  }, [t, aiLanguage]);
+
+  // Clean Markdown/JSON before reading text
+  const cleanTextForTts = (text: string) => {
+    let cleaned = stripJsonBlocks(text);
+    // Remove formatting stars, hashtags
+    cleaned = cleaned.replace(/[*#_~`-]/g, "");
+    
+    // Replace abbreviations with full words for natural reading
+    cleaned = formatAbbreviations(cleaned, aiLanguage);
+    cleaned = cleaned.replace(/\bi\.e\.\b/gi, "that is");
+    cleaned = cleaned.replace(/\betc\./gi, "and so on");
+    
+    return cleaned.trim();
+  };
+
+  const startListeningDelayed = () => {
+    if (startListeningTimeoutRef.current) {
+      clearTimeout(startListeningTimeoutRef.current);
+    }
+    startListeningTimeoutRef.current = setTimeout(() => {
+      if (!voiceConversationActiveRef.current) return;
+      if (recognitionRef.current && !isListening) {
+        recognitionRef.current.lang = aiLanguage === "te" ? "te-IN" : "en-US";
+        try {
+          messageSentByVoiceRef.current = false;
+          recognitionRef.current.start();
+        } catch (e) {
+          console.warn("Could not start recognition:", e);
+        }
+      }
+    }, 800); // 800ms delay to make sure speech output is completely quiet
+  };
+
+  // Run Text-to-Speech Voice Synthesis
+  const speakText = (text: string) => {
+    if (typeof window === "undefined" || !window.speechSynthesis) return;
+
+    window.speechSynthesis.cancel(); // Stop any current speech
+    const cleaned = cleanTextForTts(text);
+    if (!cleaned) {
+      if (voiceConversationActiveRef.current) {
+        startListeningDelayed();
+      }
+      return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(cleaned);
+    utterance.lang = aiLanguage === "te" ? "te-IN" : "en-US";
+    
+    utterance.onend = () => {
+      if (voiceConversationActiveRef.current) {
+        startListeningDelayed();
+      }
+    };
+
+    utterance.onerror = (e: any) => {
+      if (e.error !== "interrupted" && e.error !== "canceled") {
+        console.error("Speech utterance error:", e);
+        if (voiceConversationActiveRef.current) {
+          startListeningDelayed();
+        }
+      }
+    };
+
+    window.speechSynthesis.speak(utterance);
+  };
+
+  // Toggle Voice Input
+  const toggleListening = () => {
+    if (!recognitionRef.current) {
+      toast.error(t("speechNotSupported") || "Speech typing not supported on this browser.");
+      return;
+    }
+
+    if (isListening) {
+      if (voiceConversationActive) {
+        disableVoiceConversation();
+      } else {
+        recognitionRef.current.stop();
+      }
+    } else {
+      // Set language dynamically
+      recognitionRef.current.lang = aiLanguage === "te" ? "te-IN" : "en-US";
+      try {
+        messageSentByVoiceRef.current = false;
+        recognitionRef.current.start();
+      } catch {
+        // Recognition might be already starting
+      }
+    }
+  };
+
+  const toggleVoiceConversation = () => {
+    if (!recognitionRef.current) {
+      toast.error(t("speechNotSupported") || "Speech typing not supported on this browser.");
+      return;
+    }
+
+    if (voiceConversationActive) {
+      disableVoiceConversation();
+    } else {
+      setVoiceConversationActive(true);
+      setTtsEnabled(true);
+      consecutiveSilenceCount.current = 0;
+      messageSentByVoiceRef.current = false;
+      toast.success(
+        aiLanguage === "te"
+          ? "లైవ్ వాయిస్ చాట్ ఆన్ చేయబడింది. మాట్లాడండి..."
+          : "Voice Conversation Mode started. Speak now..."
+      );
+      if (typeof window !== "undefined") {
+        window.speechSynthesis?.cancel(); // cancel current speech to avoid overlap
+      }
+      recognitionRef.current.lang = aiLanguage === "te" ? "te-IN" : "en-US";
+      try {
+        recognitionRef.current.start();
+      } catch (e) {
+        console.warn("Could not start recognition:", e);
+      }
+    }
+  };
+
+  const disableVoiceConversation = () => {
+    setVoiceConversationActive(false);
+    consecutiveSilenceCount.current = 0;
+    messageSentByVoiceRef.current = false;
+    if (startListeningTimeoutRef.current) {
+      clearTimeout(startListeningTimeoutRef.current);
+    }
+    if (typeof window !== "undefined") {
+      window.speechSynthesis?.cancel();
+    }
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+      } catch (e) {
+        console.warn("Could not abort recognition:", e);
+      }
+    }
+    toast.info(
+      aiLanguage === "te"
+        ? "వాయిస్ మోడ్ ఆపివేయబడింది."
+        : "Voice Mode stopped."
+    );
+  };
+
+  // Clear Conversations
+  const handleClearHistory = async () => {
+    if (!user?.id) return;
+    const success = await clearChatHistory(user.id);
+    if (success) {
+      setMessages([]);
+      toast.success(t("chatCleared"));
+      if (typeof window !== "undefined") {
+        window.speechSynthesis?.cancel();
+      }
+    } else {
+      toast.error("Failed to clear chat history.");
+    }
+  };
+
+  const handleInputChange = (text: string) => {
+    setInputText(text);
+    if (voiceConversationActive) {
+      // Deactivate hands-free mode if they choose to type
+      setVoiceConversationActive(false);
+      if (startListeningTimeoutRef.current) {
+        clearTimeout(startListeningTimeoutRef.current);
+      }
+    }
+  };
+
+  // Action execution callbacks (Safe Submit)
+  const handleExecuteAction = async (msgIndex: number, action: string, data: any) => {
+    if (!currentVillage || !user) return;
+
+    try {
+      setLoading(true);
+      if (action === "CREATE_COMPLAINT") {
+        const { data: complaint, error } = await supabase
+          .from("complaints")
+          .insert({
+            village_id: currentVillage.id,
+            reporter_id: user.id,
+            title: data.title,
+            description: data.description,
+            category: data.category || "Other",
+            status: "reported",
+          })
+          .select("id, title")
+          .single();
+
+        if (error) throw error;
+
+        // Send alert push notifications
+        await broadcastVillageNotification({
+          villageId: currentVillage.id,
+          title: "New complaint reported",
+          message: `AI Drafted: "${complaint.title}"`,
+          type: "complaint_update",
+          actionUrl: buildNotificationPath("/complaints", "complaint", complaint.id),
+          referenceId: complaint.id,
+          excludeUserId: user.id,
+        });
+
+        toast.success(t("complaintSubmitted") || "Complaint submitted successfully!");
+      } else if (action === "CREATE_POST") {
+        const { data: post, error } = await supabase
+          .from("posts")
+          .insert({
+            village_id: currentVillage.id,
+            author_id: user.id,
+            content: data.content,
+            post_type: "text",
+            is_announcement: data.is_announcement || false,
+            is_pinned: data.is_announcement || false,
+          })
+          .select("id")
+          .single();
+
+        if (error) throw error;
+
+        await broadcastVillageNotification({
+          villageId: currentVillage.id,
+          title: data.is_announcement ? "New announcement" : "New feed post",
+          message: `AI Drafted post shared.`,
+          type: data.is_announcement ? "announcement" : "general",
+          actionUrl: buildNotificationPath("/feed", "post", post.id),
+          referenceId: post.id,
+          excludeUserId: user.id,
+        });
+
+        toast.success(t("postPublished") || "Post published successfully!");
+      } else if (action === "CREATE_EVENT") {
+        const dateInput = new Date().toISOString().split("T")[0]; // default today
+        const { error } = await supabase.from("events").insert({
+          village_id: currentVillage.id,
+          created_by: user.id,
+          title: data.title,
+          description: data.description,
+          event_date: `${dateInput}T09:00:00`,
+          location_tag: data.venue || null,
+        });
+
+        if (error) throw error;
+        toast.success("Event created successfully!");
+      }
+
+      // Mark the draft as completed in state by removing its action data
+      setMessages((prev) =>
+        prev.map((msg, i) => (i === msgIndex ? { ...msg, action_data: null } : msg))
+      );
+    } catch (e: any) {
+      console.error(e);
+      toast.error(e.message || "Failed to execute draft.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Run screen navigation commands automatically
+  const handleNavigation = (page: string) => {
+    const route = PAGE_ROUTE_MAP[page.toLowerCase()];
+    if (route) {
+      const pageNamesTe: Record<string, string> = {
+        feed: "ఫీడ్",
+        donations: "విరాళాలు",
+        memories: "జ్ఞాపకాలు",
+        polls: "పోల్స్",
+        games: "ఆటలు",
+        documents: "పత్రాలు",
+        discussions: "చర్చలు",
+        events: "కార్యక్రమాలు",
+        businesses: "వ్యాపారాలు",
+        complaints: "ఫిర్యాదులు",
+        projects: "ప్రాజెక్టులు",
+        teams: "బృందాలు",
+        members: "సభ్యులు",
+        map: "మ్యాప్",
+        stats: "గణాంకాలు",
+        profile: "ప్రొఫైల్",
+      };
+      const label = aiLanguage === "te" ? pageNamesTe[page] || page : page;
+      toast.info(`${aiLanguage === "te" ? "స్క్రీన్ కి వెళుతోంది..." : "Navigating to"} ${label}...`);
+      setTimeout(() => navigate(route), 1500);
+    }
+  };
+
+  // Send message
+  const handleSendMessage = async (textToSend?: string) => {
+    const messageText = (textToSend || inputText).trim();
+    if (!messageText) return;
+
+    if (typeof window !== "undefined" && !navigator.onLine) {
+      toast.error(t("actionQueued") || "You are offline. Cannot query AI.");
+      return;
+    }
+
+    setInputText("");
+    setLoading(true);
+
+    // Optimistically insert user's message
+    const userMsg: ChatMessage = { role: "user", content: messageText };
+    setMessages((prev) => [...prev, userMsg]);
+
+    try {
+      // 1. Try local routing matching first
+      const hasTeluguCharacters = /[\u0C00-\u0C7F]/.test(messageText);
+      const queryLanguage = (aiLanguage === "te" || hasTeluguCharacters) ? "te" : "en";
+      const villageName = currentVillage?.name || "Varadayapalli";
+      const userName = user?.email?.split('@')[0] || "Member";
+
+      const localMatch = matchRoutineQuery(messageText, queryLanguage, villageName, userName);
+      if (localMatch) {
+        // Save user's message and local AI response to database
+        if (user?.id) {
+          await supabase.from("ai_chat_history").insert([
+            {
+              user_id: user.id,
+              role: "user",
+              content: messageText,
+            },
+            {
+              user_id: user.id,
+              role: "model",
+              content: localMatch.text,
+              action_data: localMatch.actionData,
+            }
+          ]);
+        }
+
+        // Append AI response
+        const modelMsg: ChatMessage = {
+          role: "model",
+          content: localMatch.text,
+          action_data: localMatch.actionData,
+        };
+        setMessages((prev) => [...prev, modelMsg]);
+
+        // Handle voice read-back if active
+        if (ttsEnabled) {
+          speakText(localMatch.text);
+        }
+
+        // Check for navigation commands
+        if (localMatch.actionData?.action === "NAVIGATE") {
+          handleNavigation(localMatch.actionData.data.page);
+        }
+        
+        setLoading(false);
+        return;
+      }
+
+      // 2. Normal cloud query
+      const response = await sendMessageToAi(messageText, aiLanguage);
+
+      // Append AI response
+      const modelMsg: ChatMessage = {
+        role: "model",
+        content: response.content,
+        action_data: response.actionData,
+      };
+      setMessages((prev) => [...prev, modelMsg]);
+
+      // Handle voice read-back if active
+      if (ttsEnabled) {
+        speakText(response.content);
+      }
+
+      // Check for navigation commands
+      if (response.actionData?.action === "NAVIGATE") {
+        handleNavigation(response.actionData.data.page);
+      }
+    } catch (e: any) {
+      console.error(e);
+      // Turn off voice mode on error to avoid loop crash
+      if (voiceConversationActive) {
+        disableVoiceConversation();
+      }
+      setInputText(messageText); // Preserve message in text input so it is not lost
+      if (e.message === "OFFLINE_ERROR") {
+        toast.error(t("aiOfflineMessage"));
+      } else {
+        toast.error("Village AI is busy. Please try again in a moment.");
+      }
+      // Remove the user message if it failed
+      setMessages((prev) => prev.slice(0, -1));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const currentSuggestions = aiLanguage === "te" ? SUGGESTIONS_TE : SUGGESTIONS_EN;
+
+  return (
+    <div className="flex flex-col h-[calc(100vh-64px)] lg:h-[calc(100vh-2px)] bg-background">
+      {/* 1. Header banner */}
+      <div className="px-4 py-3 bg-gradient-to-r from-emerald-600 to-green-700 dark:from-emerald-800 dark:to-green-950 text-white flex items-center justify-between shadow-sm flex-shrink-0">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center animate-pulse-slow">
+            <Sparkles size={20} className="text-emerald-200" />
+          </div>
+          <div>
+            <h1 className="text-base font-bold leading-none">{t("villageAi")}</h1>
+            <p className="text-[11px] text-emerald-100/80 mt-1">{t("aiAssistantSub")}</p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {/* local language selector */}
+          <button
+            onClick={() => {
+              const newLang = aiLanguage === "en" ? "te" : "en";
+              setAiLanguage(newLang);
+              toast.success(
+                newLang === "te"
+                  ? "సంభాషణ భాష తెలుగులోకి మార్చబడింది."
+                  : "Conversation language switched to English."
+              );
+            }}
+            className="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 shadow-inner"
+            title={aiLanguage === "te" ? "Switch to English" : "తెలుగులోకి మార్చండి"}
+          >
+            <span>🌐</span>
+            <span>{aiLanguage === "te" ? "తెలుగు" : "English"}</span>
+          </button>
+
+          {/* Voice Mode Toggle */}
+          <button
+            onClick={toggleVoiceConversation}
+            className={`p-2 rounded-lg transition-all flex items-center gap-1 ${
+              voiceConversationActive
+                ? "bg-red-500 text-white animate-pulse"
+                : "text-white/60 hover:text-white hover:bg-white/5"
+            }`}
+            title={voiceConversationActive ? "Stop Voice Mode" : "Start Voice Mode"}
+          >
+            <Mic size={18} className={voiceConversationActive ? "animate-bounce" : ""} />
+            <span className="text-[10px] hidden sm:inline font-bold">
+              {aiLanguage === "te" ? "వాయిస్ మోడ్" : "Voice Mode"}
+            </span>
+          </button>
+
+          {/* Read aloud toggle */}
+          <button
+            onClick={() => setTtsEnabled(!ttsEnabled)}
+            className={`p-2 rounded-lg transition-colors ${
+              ttsEnabled ? "bg-white/20 text-white" : "text-white/60 hover:text-white hover:bg-white/5"
+            }`}
+            title={ttsEnabled ? "Disable Read Aloud" : "Enable Read Aloud"}
+          >
+            {ttsEnabled ? <Volume2 size={18} /> : <VolumeX size={18} />}
+          </button>
+          
+          {/* Clear history */}
+          {messages.length > 0 && (
+            <button
+              onClick={handleClearHistory}
+              className="p-2 text-white/60 hover:text-destructive-foreground hover:bg-red-500/20 rounded-lg transition-colors"
+              title={t("clearChat")}
+            >
+              <Trash2 size={18} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 2. Messages area */}
+      <ScrollArea className="flex-1 px-4 py-4" ref={scrollAreaRef}>
+        {historyLoading ? (
+          <div className="flex flex-col items-center justify-center h-[50vh] gap-3 text-muted-foreground">
+            <Loader2 size={24} className="animate-spin text-primary" />
+            <p className="text-xs">{t("loading")}</p>
+          </div>
+        ) : messages.length === 0 ? (
+          <div className="flex flex-col items-center justify-center min-h-[50vh] text-center max-w-sm mx-auto space-y-6 py-8">
+            <div className="text-5xl animate-bounce-slow">🤖</div>
+            <div className="space-y-2">
+              <h3 className="font-bold text-foreground text-sm">
+                {aiLanguage === "te" ? "గ్రామ సహాయకుడిని అడగండి" : "Ask your Village Assistant"}
+              </h3>
+              <p className="text-xs text-muted-foreground px-4">
+                {aiLanguage === "te"
+                  ? "వాతావరణం, ఎలక్ట్రీషియన్లు, క్రికెట్ మ్యాచ్‌లు లేదా ఏదైనా సహాయం కోసం అడగండి. నేను మీ బదులు పోస్టులు లేదా ఫిర్యాదులను కూడా రాయగలను!"
+                  : "Ask about weather, local businesses, cricket updates, or general news. I can even draft posts or complaints for you!"}
+              </p>
+            </div>
+
+            {/* Suggestions list */}
+            <div className="w-full space-y-2 pt-2">
+              {currentSuggestions.map((suggestion, i) => (
+                <button
+                  key={i}
+                  onClick={() => handleSendMessage(suggestion)}
+                  className="w-full text-left text-xs bg-muted/50 hover:bg-primary/10 border border-border/50 hover:border-primary/20 px-3.5 py-2.5 rounded-xl transition-all text-muted-foreground hover:text-primary leading-snug"
+                >
+                  {suggestion}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="space-y-4 max-w-2xl mx-auto pb-4">
+            {messages.map((msg, index) => {
+              const isAi = msg.role === "model";
+              return (
+                <div key={index} className={`flex items-start gap-3 ${!isAi ? "justify-end" : "justify-start"}`}>
+                  {isAi && (
+                    <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 mt-0.5 shadow-sm">
+                      AI
+                    </div>
+                  )}
+                  <div className="max-w-[85%] space-y-2">
+                    <Card
+                      className={`px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ${
+                        !isAi
+                          ? "bg-primary text-primary-foreground font-medium rounded-tr-none shadow-sm"
+                          : "bg-card border text-foreground rounded-tl-none"
+                      }`}
+                    >
+                      {/* Render text with basic paragraph spacing and bold tags */}
+                      <div className="whitespace-pre-line">
+                        {/* Strip JSON drafts out of text so they don't look ugly to the user and format e.g. abbreviations */}
+                        {isAi
+                          ? formatAbbreviations(stripJsonBlocks(msg.content), aiLanguage)
+                          : msg.content}
+                      </div>
+                    </Card>
+
+                    {/* RENDER ACTION DRAFT PROPOSALS PREVENTING WRONG DB MUTATIONS */}
+                    {isAi && msg.action_data && (
+                      <ActionProposalCard
+                        actionData={msg.action_data}
+                        onConfirm={(action, data) => handleExecuteAction(index, action, data)}
+                        onCancel={() => {
+                          setMessages((prev) =>
+                            prev.map((m, i) => (i === index ? { ...m, action_data: null } : m))
+                          );
+                          toast.info("Draft cancelled.");
+                        }}
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {loading && (
+              <div className="flex items-start gap-3">
+                <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 mt-0.5">
+                  AI
+                </div>
+                <Card className="px-3.5 py-2.5 rounded-2xl bg-card border text-foreground rounded-tl-none">
+                  <div className="flex items-center gap-1.5 py-1">
+                    <div className="w-1.5 h-1.5 bg-emerald-600 rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
+                    <div className="w-1.5 h-1.5 bg-emerald-600 rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
+                    <div className="w-1.5 h-1.5 bg-emerald-600 rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
+                  </div>
+                </Card>
+              </div>
+            )}
+          </div>
+        )}
+      </ScrollArea>
+
+      {/* 3. Input toolbar area */}
+      <div className="p-3 border-t bg-card flex-shrink-0">
+        <div className="max-w-2xl mx-auto flex items-center gap-2">
+          {/* Speech-to-Text Button */}
+          <button
+            onClick={toggleListening}
+            className={`p-3 rounded-2xl transition-all border ${
+              isListening
+                ? "bg-red-500 text-white border-red-500 animate-pulse scale-105"
+                : "bg-muted text-muted-foreground border-border hover:bg-muted/80 hover:text-foreground"
+            }`}
+            title={t("speakToAi")}
+          >
+            {isListening ? <MicOff size={18} /> : <Mic size={18} />}
+          </button>
+
+          {/* Text Input */}
+          <div className="flex-1 relative">
+            <Input
+              value={inputText}
+              onChange={(e) => handleInputChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !loading) {
+                  void handleSendMessage();
+                }
+              }}
+              placeholder={t("aiSearchPlaceholder")}
+              disabled={loading}
+              className="pr-10 py-5 rounded-2xl border-border bg-muted/40 focus-visible:ring-emerald-500/20 text-xs"
+            />
+            {inputText.trim() && (
+              <button
+                onClick={() => void handleSendMessage()}
+                disabled={loading}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-2 rounded-xl text-primary hover:bg-primary/10 transition-colors"
+              >
+                <Send size={15} />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Inline Sub-component for drafting Card Proposals
+interface ActionCardProps {
+  actionData: {
+    action: "CREATE_COMPLAINT" | "CREATE_POST" | "CREATE_EVENT" | "NAVIGATE";
+    data: any;
+  };
+  onConfirm: (action: string, data: any) => void;
+  onCancel: () => void;
+}
+
+function ActionProposalCard({ actionData, onConfirm, onCancel }: ActionCardProps) {
+  const { action, data } = actionData;
+
+  const renderIcon = () => {
+    switch (action) {
+      case "CREATE_COMPLAINT":
+        return <AlertTriangle className="text-amber-500" size={16} />;
+      case "CREATE_POST":
+        return <Megaphone className="text-sky-500" size={16} />;
+      case "CREATE_EVENT":
+        return <Calendar className="text-emerald-500" size={16} />;
+      default:
+        return <Sparkles className="text-primary" size={16} />;
+    }
+  };
+
+  const getTitle = () => {
+    switch (action) {
+      case "CREATE_COMPLAINT":
+        return "Prefilled Complaint Proposed";
+      case "CREATE_POST":
+        return "Prefilled Update Proposed";
+      case "CREATE_EVENT":
+        return "Prefilled Event Proposed";
+      default:
+        return "Draft Proposed";
+    }
+  };
+
+  return (
+    <Card className="border border-border/80 bg-muted/40 p-3.5 rounded-2xl shadow-sm animate-fade-in-up space-y-3">
+      <div className="flex items-center gap-2 border-b pb-1.5">
+        {renderIcon()}
+        <span className="text-xs font-bold text-foreground">{getTitle()}</span>
+      </div>
+
+      <div className="space-y-1 text-xs text-muted-foreground">
+        {action === "CREATE_COMPLAINT" && (
+          <>
+            <p>
+              <strong className="text-foreground">Category:</strong> {data.category}
+            </p>
+            <p>
+              <strong className="text-foreground">Title:</strong> {data.title}
+            </p>
+            <p className="mt-1 bg-background/50 p-2 rounded border leading-relaxed">
+              {data.description}
+            </p>
+          </>
+        )}
+
+        {action === "CREATE_POST" && (
+          <>
+            {data.title && (
+              <p>
+                <strong className="text-foreground">Title:</strong> {data.title}
+              </p>
+            )}
+            <p className="mt-1 bg-background/50 p-2 rounded border leading-relaxed">
+              {data.content}
+            </p>
+          </>
+        )}
+
+        {action === "CREATE_EVENT" && (
+          <>
+            <p>
+              <strong className="text-foreground">Event:</strong> {data.title}
+            </p>
+            {data.venue && (
+              <p>
+                <strong className="text-foreground">Venue:</strong> {data.venue}
+              </p>
+            )}
+            <p className="mt-1 bg-background/50 p-2 rounded border leading-relaxed">
+              {data.description}
+            </p>
+          </>
+        )}
+
+        {action === "NAVIGATE" && (
+          <p>
+            Navigating automatically to page: <strong className="text-foreground">{data.page}</strong>
+          </p>
+        )}
+      </div>
+
+      {action !== "NAVIGATE" && (
+        <div className="flex gap-2 justify-end pt-1">
+          <Button size="sm" variant="outline" onClick={onCancel} className="text-[11px] h-7 rounded-xl">
+            Cancel
+          </Button>
+          <Button size="sm" className="btn-primary-gradient text-[11px] h-7 rounded-xl font-medium" onClick={() => onConfirm(action, data)}>
+            Confirm & Submit
+          </Button>
+        </div>
+      )}
+    </Card>
+  );
+}

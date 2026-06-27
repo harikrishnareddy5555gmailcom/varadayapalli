@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import type { Database } from '@/integrations/supabase/types';
@@ -72,7 +72,7 @@ export const VillageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (currentVillage) {
       const matchingVillage = villages.find((v) => v.id === currentVillage.id);
       if (matchingVillage) {
-        setCurrentVillageState(matchingVillage);
+        setCurrentVillageState((prev) => prev?.id === matchingVillage.id ? prev : matchingVillage);
         return;
       }
     }
@@ -80,7 +80,7 @@ export const VillageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setCurrentVillage(villages[0]);
   }, [currentVillage, setCurrentVillage, villages]);
 
-  const refreshVillage = async () => {
+  const refreshVillage = useCallback(async () => {
     const result = await queryClient.fetchQuery({
       queryKey: ['villages'],
       queryFn: async () => {
@@ -93,16 +93,18 @@ export const VillageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const updated = (result as Village[]).find(v => v.id === currentVillage.id);
       if (updated) setCurrentVillage(updated);
     }
-  };
+  }, [currentVillage, queryClient, setCurrentVillage]);
+
+  const value = useMemo(() => ({
+    currentVillage,
+    villages,
+    loading: isLoading && !currentVillage,
+    setCurrentVillage,
+    refreshVillage,
+  }), [currentVillage, villages, isLoading, setCurrentVillage, refreshVillage]);
 
   return (
-    <VillageContext.Provider value={{
-      currentVillage,
-      villages,
-      loading: isLoading && !currentVillage,
-      setCurrentVillage,
-      refreshVillage,
-    }}>
+    <VillageContext.Provider value={value}>
       {children}
     </VillageContext.Provider>
   );

@@ -1,4 +1,7 @@
 import React from 'react';
+import { Share2, Sun, Award, Calculator, Cloud, CloudRain, Wind, Droplets, RefreshCw } from 'lucide-react';
+import { useWeather } from '../../../hooks/useWeather';
+import { toast } from 'sonner';
 import { CricketBattingPanel } from './CricketBattingPanel';
 import { CricketBallEditor } from './CricketBallEditor';
 import { CricketBowlingPanel } from './CricketBowlingPanel';
@@ -172,6 +175,21 @@ export function CricketMatchPage(props: Props) {
         nextBatsmanCandidates={props.nextBatsmanCandidates}
       />
 
+      <CricketMatchUtilities
+        game={props.game}
+        teams={props.teams}
+        battingTeam={props.battingTeam}
+        inningsRuns={props.inningsRuns}
+        inningsOvers={props.inningsOvers}
+        runRate={props.runRate}
+        teamSummaries={props.teamSummaries}
+        resultWinner={props.resultWinner}
+        playerStats={props.playerStats}
+        members={props.members}
+        recentBallViews={props.recentBallViews}
+        formatOversFromBalls={props.formatOversFromBalls}
+      />
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
         <CricketBattingPanel
           striker={props.striker}
@@ -235,6 +253,246 @@ export function CricketMatchPage(props: Props) {
   );
 }
 
+function CricketMatchUtilities({
+  game,
+  teams,
+  battingTeam,
+  inningsRuns,
+  inningsOvers,
+  runRate,
+  teamSummaries,
+  resultWinner,
+  playerStats,
+  members,
+  recentBallViews,
+  formatOversFromBalls,
+}: {
+  game: GameRow;
+  teams: TeamRow[];
+  battingTeam: TeamRow | null;
+  inningsRuns: number;
+  inningsOvers: string;
+  runRate: string;
+  teamSummaries: any[];
+  resultWinner: TeamRow | null;
+  playerStats: CricketPlayerStatsRow[];
+  members: MemberRow[];
+  recentBallViews: any[];
+  formatOversFromBalls: (balls: number) => string;
+}) {
+  const shareScore = () => {
+    let text = `🏏 ${game.title}\n`;
+    if (game.venue) text += `📍 Venue: ${game.venue}\n`;
+    
+    teamSummaries.forEach(t => {
+      text += `${t.isBatting ? '🏏 ' : '🛡️ '}${t.teamName}: ${t.runs}/${t.wickets} (${t.overs} ov)\n`;
+    });
+
+    if (game.target_score && battingTeam) {
+      const parts = inningsOvers.split('.');
+      const oversBowled = Number(parts[0]) || 0;
+      const ballsInOver = Number(parts[1]) || 0;
+      const ballsBowled = (oversBowled * 6) + ballsInOver;
+      const totalBalls = (game.overs_limit ?? 20) * 6;
+      const ballsRemaining = Math.max(0, totalBalls - ballsBowled);
+      const runsNeeded = Math.max(0, game.target_score - inningsRuns);
+      if (runsNeeded > 0 && ballsRemaining > 0) {
+        text += `👉 ${battingTeam.name} needs ${runsNeeded} runs in ${ballsRemaining} balls (RRR: ${((runsNeeded) / (ballsRemaining / 6)).toFixed(2)})\n`;
+      }
+    }
+    
+    if (game.status === 'completed') {
+      text += `🏆 Match Completed!`;
+      if (resultWinner) text += ` Winner: ${resultWinner.name}`;
+      else text += ` Match Tied!`;
+    } else {
+      text += `⚡ Live on Village Connect!`;
+    }
+
+    navigator.clipboard.writeText(text);
+    toast.success('Match summary copied!');
+  };
+
+  const hasTarget = !!game.target_score && game.status === 'ongoing' && battingTeam;
+  let runsNeeded = 0;
+  let ballsRemaining = 0;
+  let rrr = '0.00';
+  let projScore = '0';
+
+  if (battingTeam) {
+    const parts = inningsOvers.split('.');
+    const oversBowled = Number(parts[0]) || 0;
+    const ballsInOver = Number(parts[1]) || 0;
+    const ballsBowled = (oversBowled * 6) + ballsInOver;
+    const crrNum = Number(runRate) || 0;
+    
+    if (game.overs_limit) {
+      const totalBalls = game.overs_limit * 6;
+      ballsRemaining = Math.max(0, totalBalls - ballsBowled);
+      projScore = Math.round(crrNum * game.overs_limit).toString();
+    }
+    
+    if (game.target_score) {
+      runsNeeded = Math.max(0, game.target_score - inningsRuns);
+      rrr = ballsRemaining > 0 ? ((runsNeeded) / (ballsRemaining / 6)).toFixed(2) : 'N/A';
+    }
+  }
+
+  // Weather Hook
+  const { weather, loading: weatherLoading, refresh: refreshWeather } = useWeather(game.venue ?? '');
+  const [pitchVal, setPitchVal] = React.useState(() => localStorage.getItem(`pitch_cricket_${game.id}`) || 'Dry Grass (Hard)');
+
+  React.useEffect(() => {
+    const handleStorage = () => {
+      setPitchVal(localStorage.getItem(`pitch_cricket_${game.id}`) || 'Dry Grass (Hard)');
+    };
+    window.addEventListener('storage', handleStorage);
+    const interval = setInterval(handleStorage, 2000);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+      clearInterval(interval);
+    };
+  }, [game.id]);
+
+  // Performance optimized MVP selector
+  const mvps = React.useMemo(() => {
+    return [...playerStats]
+      .map(stat => {
+        const member = members.find(m => m.id === stat.member_id);
+        const team = teams.find(t => t.id === stat.team_id);
+        return {
+          name: member?.member_name ?? 'Unknown Player',
+          teamName: team?.name ?? '',
+          color: team?.color_tag ?? '#64748b',
+          runs: stat.runs_scored ?? 0,
+          wickets: stat.wickets_taken ?? 0,
+        };
+      })
+      .filter(p => p.runs > 0 || p.wickets > 0)
+      .sort((a, b) => (b.runs + b.wickets * 20) - (a.runs + a.wickets * 20))
+      .slice(0, 3);
+  }, [playerStats, members, teams]);
+
+  return (
+    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
+      <div className="glass-premium" style={{ padding: 16, borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>
+        <h4 style={{ margin: '0 0 12px', fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--foreground)' }}>
+          <Calculator size={16} style={{ color: '#3b82f6' }} /> Run Rate & Projections
+        </h4>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+            <span style={{ color: 'var(--muted-foreground)' }}>Current Run Rate (CRR)</span>
+            <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{runRate}</span>
+          </div>
+          {game.overs_limit && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+              <span style={{ color: 'var(--muted-foreground)' }}>Projected Score (at CRR)</span>
+              <span style={{ fontWeight: 700 }}>{projScore}</span>
+            </div>
+          )}
+          {hasTarget && (
+            <>
+              <div style={{ height: '1px', background: 'var(--border)', margin: '4px 0' }} />
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span style={{ color: 'var(--muted-foreground)' }}>Runs Needed</span>
+                <span style={{ fontWeight: 800, color: '#e11d48' }}>{runsNeeded} runs</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span style={{ color: 'var(--muted-foreground)' }}>Balls Remaining</span>
+                <span style={{ fontWeight: 700 }}>{ballsRemaining} balls</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
+                <span style={{ color: 'var(--muted-foreground)' }}>Required Run Rate (RRR)</span>
+                <span style={{ fontWeight: 800, color: '#ef4444' }}>{rrr}</span>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div className="glass-premium" style={{ padding: 16, borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+        <div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+            <h4 style={{ margin: 0, fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Sun size={16} style={{ color: '#eab308' }} /> Ground & Weather
+            </h4>
+            <button 
+              onClick={refreshWeather}
+              title="Refresh Weather"
+              style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'var(--muted-foreground)' }}
+            >
+              <RefreshCw size={12} className={weatherLoading ? 'animate-spin' : ''} />
+            </button>
+          </div>
+          {weatherLoading ? (
+            <div style={{ fontSize: 12, color: 'var(--muted-foreground)', padding: '10px 0' }}>Loading weather...</div>
+          ) : weather ? (
+            <div style={{ gridTemplateColumns: '1fr 1fr', display: 'grid', gap: 10, fontSize: 12, color: 'var(--muted-foreground)' }}>
+              <div>🌡️ Temp: <strong style={{ color: 'var(--foreground)' }}>{weather.temp}°C ({weather.condition})</strong></div>
+              <div>💨 Wind: <strong style={{ color: 'var(--foreground)' }}>{weather.windSpeed} km/h</strong></div>
+              <div>🏏 Pitch: <strong style={{ color: 'var(--foreground)' }}>{pitchVal}</strong></div>
+              <div>💧 Humidity: <strong style={{ color: 'var(--foreground)' }}>{weather.humidity}%</strong></div>
+            </div>
+          ) : (
+            <div style={{ fontSize: 12, color: 'var(--muted-foreground)', padding: '10px 0' }}>Weather data unavailable</div>
+          )}
+        </div>
+        <button
+          onClick={shareScore}
+          className="active:scale-95 transition-transform duration-100 cursor-pointer"
+          style={{
+            marginTop: 14,
+            padding: '10px',
+            borderRadius: 10,
+            background: 'var(--primary)',
+            color: 'var(--primary-foreground)',
+            fontWeight: 800,
+            fontSize: 13,
+            border: 'none',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 6
+          }}
+        >
+          <Share2 size={14} /> Quick Share Score Summary
+        </button>
+      </div>
+
+      <div className="glass-premium" style={{ padding: 16, borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>
+        <h4 style={{ margin: '0 0 12px', fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
+          <Award size={16} style={{ color: '#8b5cf6' }} /> Top Performers (MVP Candidates)
+        </h4>
+        {mvps.length === 0 ? (
+          <div style={{ padding: 12, borderRadius: 8, background: 'var(--muted)', color: 'var(--muted-foreground)', fontSize: 12, textAlign: 'center' }}>
+            Top performance stats will appear once scoring starts.
+          </div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {mvps.map((mvp, i) => (
+              <div key={mvp.name} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 13 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 12, fontWeight: 900, background: mvp.color, color: '#fff', width: 20, height: 20, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                    {i + 1}
+                  </span>
+                  <div>
+                    <strong style={{ color: 'var(--foreground)' }}>{mvp.name}</strong>
+                    <div style={{ fontSize: 10, color: 'var(--muted-foreground)' }}>{mvp.teamName}</div>
+                  </div>
+                </div>
+                <div style={{ fontWeight: 800, color: 'var(--primary)', marginLeft: 'auto' }}>
+                  {mvp.runs > 0 ? `${mvp.runs} runs ` : ''}
+                  {mvp.wickets > 0 ? `· ${mvp.wickets} wkts` : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 function CricketFullScoreDetails({
   teams,
   members,
@@ -246,12 +504,17 @@ function CricketFullScoreDetails({
   playerStats: CricketPlayerStatsRow[];
   formatOversFromBalls: (balls: number) => string;
 }) {
-  const battingRows = members
-    .map(member => ({ member, stats: playerStats.find(stat => stat.member_id === member.id) }))
-    .filter(row => row.stats && ((row.stats.runs_scored ?? 0) > 0 || (row.stats.balls_faced ?? 0) > 0 || row.stats.is_out));
-  const bowlingRows = members
-    .map(member => ({ member, stats: playerStats.find(stat => stat.member_id === member.id) }))
-    .filter(row => row.stats && ((row.stats.overs_bowled_balls ?? 0) > 0 || (row.stats.runs_conceded ?? 0) > 0 || (row.stats.wickets_taken ?? 0) > 0));
+  const battingRows = React.useMemo(() => {
+    return members
+      .map(member => ({ member, stats: playerStats.find(stat => stat.member_id === member.id) }))
+      .filter(row => row.stats && ((row.stats.runs_scored ?? 0) > 0 || (row.stats.balls_faced ?? 0) > 0 || row.stats.is_out));
+  }, [members, playerStats]);
+
+  const bowlingRows = React.useMemo(() => {
+    return members
+      .map(member => ({ member, stats: playerStats.find(stat => stat.member_id === member.id) }))
+      .filter(row => row.stats && ((row.stats.overs_bowled_balls ?? 0) > 0 || (row.stats.runs_conceded ?? 0) > 0 || (row.stats.wickets_taken ?? 0) > 0));
+  }, [members, playerStats]);
 
   return (
     <div style={{ borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>

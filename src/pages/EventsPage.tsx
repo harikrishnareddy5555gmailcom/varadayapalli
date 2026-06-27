@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { useTranslation } from '@/contexts/LanguageContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
@@ -51,6 +52,7 @@ interface EventProgram {
 
 // ---- Program sub-panel ----
 const ProgramsPanel: React.FC<{ event: Event; isAdmin: boolean; userId: string }> = ({ event, isAdmin, userId }) => {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [showForm, setShowForm] = useState(false);
   const [title, setTitle] = useState('');
@@ -105,14 +107,14 @@ const ProgramsPanel: React.FC<{ event: Event; isAdmin: boolean; userId: string }
     <div className="mt-3 pt-3 border-t border-border">
       <div className="flex items-center justify-between mb-2">
         <span className="text-xs font-semibold text-muted-foreground flex items-center gap-1">
-          <ListChecks size={12} /> Programs / Schedule
+          <ListChecks size={12} /> {t('programsSchedule')}
         </span>
         {isAdmin && (
           <button
             onClick={() => setShowForm(f => !f)}
             className="text-xs text-primary hover:underline flex items-center gap-1"
           >
-            <Plus size={11} /> Add Program
+            <Plus size={11} /> {t('addProgram')}
           </button>
         )}
       </div>
@@ -120,33 +122,33 @@ const ProgramsPanel: React.FC<{ event: Event; isAdmin: boolean; userId: string }
       {showForm && isAdmin && (
         <div className="bg-muted/40 rounded-xl p-3 mb-3 space-y-2 border border-border">
           <div>
-            <Label className="text-xs">Program Title *</Label>
-            <Input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Welcome Speech" className="mt-1 h-8 text-sm" />
+            <Label className="text-xs">{t('programTitle')} *</Label>
+            <Input value={title} onChange={e => setTitle(e.target.value)} placeholder={t('programTitlePlaceholder')} className="mt-1 h-8 text-sm" />
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <Label className="text-xs">Start Time</Label>
+              <Label className="text-xs">{t('startTime')}</Label>
               <Input type="time" value={startTime} onChange={e => setStartTime(e.target.value)} className="mt-1 h-8 text-sm" />
               <p className="mt-1 text-[11px] text-muted-foreground">
-                {startTime ? formatTimeValue12Hour(startTime) : 'AM/PM preview will appear here'}
+                {startTime ? formatTimeValue12Hour(startTime) : t('ampmPreview')}
               </p>
             </div>
             <div>
-              <Label className="text-xs">End Time</Label>
+              <Label className="text-xs">{t('endTime')}</Label>
               <Input type="time" value={endTime} onChange={e => setEndTime(e.target.value)} className="mt-1 h-8 text-sm" />
               <p className="mt-1 text-[11px] text-muted-foreground">
-                {endTime ? formatTimeValue12Hour(endTime) : 'Optional AM/PM end time'}
+                {endTime ? formatTimeValue12Hour(endTime) : t('optionalEndTime')}
               </p>
             </div>
           </div>
           <div>
-            <Label className="text-xs">Description</Label>
-            <Textarea value={desc} onChange={e => setDesc(e.target.value)} placeholder="Details..." className="mt-1 text-sm resize-none" rows={2} />
+            <Label className="text-xs">{t('description')}</Label>
+            <Textarea value={desc} onChange={e => setDesc(e.target.value)} placeholder={t('detailsPlaceholder')} className="mt-1 text-sm resize-none" rows={2} />
           </div>
           <div className="flex gap-2">
-            <Button variant="outline" size="sm" className="flex-1 h-8 text-xs" onClick={() => setShowForm(false)}>Cancel</Button>
+            <Button variant="outline" size="sm" className="flex-1 h-8 text-xs" onClick={() => setShowForm(false)}>{t('cancel')}</Button>
             <Button size="sm" className="btn-primary-gradient flex-1 h-8 text-xs" onClick={() => addMutation.mutate()} loading={addMutation.isPending} loadingText="Saving...">
-              Save
+              {t('save')}
             </Button>
           </div>
         </div>
@@ -155,7 +157,7 @@ const ProgramsPanel: React.FC<{ event: Event; isAdmin: boolean; userId: string }
       {isLoading ? (
         <div className="flex justify-center py-2"><Loader2 size={14} className="animate-spin text-muted-foreground" /></div>
       ) : programs.length === 0 ? (
-        <p className="text-xs text-muted-foreground italic py-1">No programs added yet.</p>
+        <p className="text-xs text-muted-foreground italic py-1">{t('noProgramsYet')}</p>
       ) : (
         <div className="space-y-1.5">
           {programs.map(p => (
@@ -187,6 +189,7 @@ const ProgramsPanel: React.FC<{ event: Event; isAdmin: boolean; userId: string }
 
 // ---- Main Page ----
 const EventsPage: React.FC = () => {
+  const { t } = useTranslation();
   const { user, role, profile } = useAuth();
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
@@ -325,13 +328,13 @@ const EventsPage: React.FC = () => {
           </div>
           <div>
             <h1 className="text-xl font-bold text-foreground">Events / కార్యక్రమాలు</h1>
-            <p className="text-xs text-muted-foreground">Village events and gatherings</p>
+            <p className="text-xs text-muted-foreground">{t('eventsSub')}</p>
           </div>
         </div>
         {isAdmin && (
           <Button size="sm" className="btn-primary-gradient" onClick={() => { setShowForm(!showForm); setEditingEvent(null); }}>
             {showForm ? <X size={14} className="mr-1" /> : <Plus size={14} className="mr-1" />}
-            {showForm ? 'Cancel' : 'Add Event'}
+            {showForm ? t('cancel') : t('addEvent')}
           </Button>
         )}
       </div>
@@ -339,19 +342,19 @@ const EventsPage: React.FC = () => {
       {/* Create Form */}
       {showForm && isAdmin && (
         <div className="vcp-card p-5 mb-5 animate-fade-in-up">
-          <h3 className="font-semibold text-foreground mb-4">Create Event</h3>
+          <h3 className="font-semibold text-foreground mb-4">{t('createEvent')}</h3>
           <div className="space-y-3">
             <div>
-              <Label className="text-sm">Event Title *</Label>
-              <Input value={title} onChange={e => setTitle(e.target.value)} placeholder="Event name..." className="mt-1" />
+              <Label className="text-sm">{t('title')} *</Label>
+              <Input value={title} onChange={e => setTitle(e.target.value)} placeholder={t('eventNamePlaceholder')} className="mt-1" />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label className="text-sm">Date *</Label>
+                <Label className="text-sm">{t('date')} *</Label>
                 <Input type="date" value={eventDate} onChange={e => setEventDate(e.target.value)} className="mt-1" />
               </div>
               <div>
-                <Label className="text-sm">Time</Label>
+                <Label className="text-sm">{t('time')}</Label>
                 <Input type="time" value={eventTime} onChange={e => setEventTime(e.target.value)} className="mt-1" />
                 <p className="mt-1 text-[11px] text-muted-foreground">
                   {eventTime ? `${formatTimeValue12Hour(eventTime)} IST` : 'Choose start time in AM/PM'}
@@ -360,11 +363,11 @@ const EventsPage: React.FC = () => {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label className="text-sm">End Date</Label>
+                <Label className="text-sm">{t('endDate')}</Label>
                 <Input type="date" value={endEventDate} min={eventDate || undefined} onChange={e => setEndEventDate(e.target.value)} className="mt-1" />
               </div>
               <div>
-                <Label className="text-sm">End Time</Label>
+                <Label className="text-sm">{t('endTime')}</Label>
                 <Input type="time" value={endEventTime} onChange={e => setEndEventTime(e.target.value)} className="mt-1" />
                 <p className="mt-1 text-[11px] text-muted-foreground">
                   {endEventTime ? `${formatTimeValue12Hour(endEventTime)} IST` : 'Optional end time in AM/PM'}
@@ -372,18 +375,18 @@ const EventsPage: React.FC = () => {
               </div>
             </div>
             <div>
-              <Label className="text-sm">Location</Label>
+              <Label className="text-sm">{t('location')}</Label>
               <div className="relative mt-1">
                 <MapPin size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                <Input value={location} onChange={e => setLocation(e.target.value)} placeholder="Venue / Location" className="pl-8" />
+                <Input value={location} onChange={e => setLocation(e.target.value)} placeholder={t('venueLocationPlaceholder')} className="pl-8" />
               </div>
             </div>
             <div>
-              <Label className="text-sm">Description</Label>
-              <Textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Event details..." className="mt-1 resize-none" rows={3} />
+              <Label className="text-sm">{t('description')}</Label>
+              <Textarea value={description} onChange={e => setDescription(e.target.value)} placeholder={t('eventDetailsPlaceholder')} className="mt-1 resize-none" rows={3} />
             </div>
-            <Button className="btn-primary-gradient w-full" onClick={() => createMutation.mutate()} loading={createMutation.isPending} loadingText="Creating Event...">
-              Create Event
+            <Button className="btn-primary-gradient w-full" onClick={() => createMutation.mutate()} loading={createMutation.isPending} loadingText={t('creatingEvent')}>
+              {t('createEvent')}
             </Button>
           </div>
         </div>
@@ -393,21 +396,21 @@ const EventsPage: React.FC = () => {
       {editingEvent && isAdmin && (
         <div className="vcp-card p-5 mb-5 border-2 border-primary/30 animate-fade-in-up">
           <div className="flex items-center justify-between mb-4">
-            <h3 className="font-semibold text-foreground">Edit Event</h3>
+            <h3 className="font-semibold text-foreground">{t('editEvent')}</h3>
             <Button size="sm" variant="ghost" onClick={() => setEditingEvent(null)}><X size={14} /></Button>
           </div>
           <div className="space-y-3">
             <div>
-              <Label className="text-sm">Event Title *</Label>
-              <Input value={editTitle} onChange={e => setEditTitle(e.target.value)} placeholder="Event name..." className="mt-1" />
+              <Label className="text-sm">{t('title')} *</Label>
+              <Input value={editTitle} onChange={e => setEditTitle(e.target.value)} placeholder={t('eventNamePlaceholder')} className="mt-1" />
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label className="text-sm">Date *</Label>
+                <Label className="text-sm">{t('date')} *</Label>
                 <Input type="date" value={editDate} onChange={e => setEditDate(e.target.value)} className="mt-1" />
               </div>
               <div>
-                <Label className="text-sm">Time</Label>
+                <Label className="text-sm">{t('time')}</Label>
                 <Input type="time" value={editTime} onChange={e => setEditTime(e.target.value)} className="mt-1" />
                 <p className="mt-1 text-[11px] text-muted-foreground">
                   {editTime ? `${formatTimeValue12Hour(editTime)} IST` : 'Choose start time in AM/PM'}
@@ -416,11 +419,11 @@ const EventsPage: React.FC = () => {
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label className="text-sm">End Date</Label>
+                <Label className="text-sm">{t('endDate')}</Label>
                 <Input type="date" value={editEndDate} min={editDate || undefined} onChange={e => setEditEndDate(e.target.value)} className="mt-1" />
               </div>
               <div>
-                <Label className="text-sm">End Time</Label>
+                <Label className="text-sm">{t('endTime')}</Label>
                 <Input type="time" value={editEndTime} onChange={e => setEditEndTime(e.target.value)} className="mt-1" />
                 <p className="mt-1 text-[11px] text-muted-foreground">
                   {editEndTime ? `${formatTimeValue12Hour(editEndTime)} IST` : 'Optional end time in AM/PM'}
@@ -428,20 +431,20 @@ const EventsPage: React.FC = () => {
               </div>
             </div>
             <div>
-              <Label className="text-sm">Location</Label>
+              <Label className="text-sm">{t('location')}</Label>
               <div className="relative mt-1">
                 <MapPin size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-                <Input value={editLocation} onChange={e => setEditLocation(e.target.value)} placeholder="Venue / Location" className="pl-8" />
+                <Input value={editLocation} onChange={e => setEditLocation(e.target.value)} placeholder={t('venueLocationPlaceholder')} className="pl-8" />
               </div>
             </div>
             <div>
-              <Label className="text-sm">Description</Label>
-              <Textarea value={editDescription} onChange={e => setEditDescription(e.target.value)} placeholder="Event details..." className="mt-1 resize-none" rows={3} />
+              <Label className="text-sm">{t('description')}</Label>
+              <Textarea value={editDescription} onChange={e => setEditDescription(e.target.value)} placeholder={t('eventDetailsPlaceholder')} className="mt-1 resize-none" rows={3} />
             </div>
             <div className="flex gap-2">
-              <Button variant="outline" className="flex-1" onClick={() => setEditingEvent(null)}>Cancel</Button>
-              <Button className="btn-primary-gradient flex-1" onClick={() => updateMutation.mutate()} loading={updateMutation.isPending} loadingText="Saving Changes...">
-                Save Changes
+              <Button variant="outline" className="flex-1" onClick={() => setEditingEvent(null)}>{t('cancel')}</Button>
+              <Button className="btn-primary-gradient flex-1" onClick={() => updateMutation.mutate()} loading={updateMutation.isPending} loadingText={t('saveChanges')}>
+                {t('saveChanges')}
               </Button>
             </div>
           </div>
@@ -450,16 +453,16 @@ const EventsPage: React.FC = () => {
 
       {/* Tabs */}
       <div className="flex gap-1 mb-4 bg-muted p-1 rounded-xl w-fit">
-        {(['upcoming', 'past'] as const).map(t => (
+        {(['upcoming', 'past'] as const).map(tabKey => (
           <button
-            key={t}
-            onClick={() => setTab(t)}
+            key={tabKey}
+            onClick={() => setTab(tabKey)}
             className={cn(
               'px-4 py-1.5 rounded-lg text-sm font-medium transition-colors capitalize',
-              tab === t ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+              tab === tabKey ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
           >
-            {t} ({t === 'upcoming' ? upcoming.length : past.length})
+            {t(tabKey)} ({tabKey === 'upcoming' ? upcoming.length : past.length})
           </button>
         ))}
       </div>
@@ -470,7 +473,7 @@ const EventsPage: React.FC = () => {
       ) : displayed.length === 0 ? (
         <div className="text-center py-16">
           <div className="text-5xl mb-3">{tab === 'upcoming' ? '📅' : '📂'}</div>
-          <p className="font-medium text-foreground">{tab === 'upcoming' ? 'No upcoming events' : 'No past events'}</p>
+          <p className="font-medium text-foreground">{tab === 'upcoming' ? t('noUpcomingEvents') : t('noPastEvents')}</p>
           <p className="text-sm text-muted-foreground mt-1 telugu">
             {tab === 'upcoming' ? 'రాబోయే కార్యక్రమాలు లేవు' : 'గత కార్యక్రమాలు లేవు'}
           </p>
@@ -521,7 +524,7 @@ const EventsPage: React.FC = () => {
                   <div className="flex-shrink-0 flex flex-col items-end gap-2">
                     {!isEvenPast && (
                       <span className="text-xs bg-primary/10 text-primary border border-primary/20 rounded-full px-2 py-0.5 font-medium">
-                        Upcoming
+                        {t('upcoming')}
                       </span>
                     )}
                     <div className="flex items-center gap-1">
@@ -563,18 +566,18 @@ const EventsPage: React.FC = () => {
       <AlertDialog open={!!deleteEventId} onOpenChange={open => !open && setDeleteEventId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Event?</AlertDialogTitle>
-            <AlertDialogDescription>This will permanently delete the event and all its programs.</AlertDialogDescription>
+            <AlertDialogTitle>{t('deleteEvent')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('deleteEventConfirmDesc')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={() => deleteEventId && deleteMutation.mutate(deleteEventId)}
               disabled={deleteMutation.isPending}
             >
               {deleteMutation.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
-              Delete
+              {t('delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

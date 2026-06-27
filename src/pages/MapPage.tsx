@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
+import { useTranslation } from '@/contexts/LanguageContext';
 import { MapContainer, TileLayer, Marker, Popup, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -93,6 +94,7 @@ const DEFAULT_LNG = 78.4867;
 const MapPage: React.FC = () => {
   const { currentVillage, refreshVillage } = useVillage();
   const { role } = useAuth();
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
 
   const [showBusinesses, setShowBusinesses] = useState(true);
@@ -229,7 +231,7 @@ const MapPage: React.FC = () => {
         <div className="flex items-center gap-2">
           <MapPin size={20} className="text-primary" />
           <div>
-            <h1 className="font-bold text-foreground text-sm">Village Map</h1>
+            <h1 className="font-bold text-foreground text-sm">{t('mapTitle')}</h1>
             {currentVillage && (
               <p className="text-xs text-muted-foreground">{currentVillage.name} · {currentVillage.district}</p>
             )}
@@ -239,11 +241,11 @@ const MapPage: React.FC = () => {
           {isLoading && <Loader2 size={14} className="animate-spin text-muted-foreground" />}
           {hasLocation ? (
             <span className="text-[10px] text-green-700 bg-green-50 border border-green-200 rounded-full px-2 py-0.5">
-              📍 Location set
+              📍 {t('locationSet')}
             </span>
           ) : (
             <span className="text-[10px] text-muted-foreground bg-muted border border-border rounded-full px-2 py-0.5">
-              📍 Approx. location
+              📍 {t('approxLocation')}
             </span>
           )}
           <button
@@ -253,7 +255,7 @@ const MapPage: React.FC = () => {
             title="Center map to my current location"
           >
             {nearMeLoading ? <Loader2 size={10} className="animate-spin" /> : <Navigation size={10} />}
-            Near Me
+            {t('myLocation')}
           </button>
           {canEditPin && !editingPin && (
             <button
@@ -261,7 +263,7 @@ const MapPage: React.FC = () => {
               className="flex items-center gap-1 text-[10px] bg-primary/10 text-primary border border-primary/20 rounded-full px-2 py-0.5 hover:bg-primary/20 transition-colors"
               title="Move/remove village pin"
             >
-              <Move size={10} /> Edit Pin
+              <Move size={10} /> {t('editPin')}
             </button>
           )}
         </div>
@@ -272,7 +274,7 @@ const MapPage: React.FC = () => {
         <div className="flex items-center gap-2 px-4 py-2 bg-primary/5 border-b border-primary/20 flex-shrink-0" style={{ position: 'relative', zIndex: 10 }}>
           <Move size={13} className="text-primary flex-shrink-0" />
           <p className="text-xs text-primary font-medium flex-1">
-            {pendingLat ? 'Drag the pin or click map to move it' : 'Click on the map to place the village pin'}
+            {pendingLat ? t('dragPinToMove') : t('clickMapToPlacePin')}
           </p>
           {hasLocation && (
             <button
@@ -304,7 +306,7 @@ const MapPage: React.FC = () => {
       <div className="flex items-center gap-2 px-4 py-2 bg-card border-b border-border overflow-x-auto flex-shrink-0" style={{ position: 'relative', zIndex: 10 }}>
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground whitespace-nowrap">
           <span className="w-2 h-2 rounded-full bg-primary inline-block" />
-          Village Centre
+          {t('villageCentre')}
         </div>
         <div className="w-px h-3 bg-border" />
         <button
@@ -315,14 +317,14 @@ const MapPage: React.FC = () => {
           )}
         >
           {showComplaints ? <Eye size={11} /> : <EyeOff size={11} />}
-          <AlertTriangle size={11} className="ml-0.5" /> {mappedComplaints.length} Complaints
+          <AlertTriangle size={11} className="ml-0.5" /> {mappedComplaints.length} {t('complaints')}
         </button>
         {/* Complaint status sub-filters — only visible when complaints are shown */}
         {showComplaints && (
           <>
             <div className="w-px h-3 bg-border" />
             {(['all', 'reported', 'in_progress', 'resolved'] as const).map(s => {
-              const labels = { all: 'All', reported: '⚠️', in_progress: '🔧', resolved: '✅' };
+              const labels = { all: t('all'), reported: '⚠️', in_progress: '🔧', resolved: '✅' };
               const active = complaintStatusFilter === s;
               return (
                 <button
@@ -348,11 +350,11 @@ const MapPage: React.FC = () => {
           )}
         >
           {showBusinesses ? <Eye size={11} /> : <EyeOff size={11} />}
-          <Building2 size={11} className="ml-0.5" /> {mappedBusinesses.length} Businesses
+          <Building2 size={11} className="ml-0.5" /> {mappedBusinesses.length} {t('business')}
         </button>
         <div className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground whitespace-nowrap">
           <Info size={10} />
-          Only pinned
+          {t('onlyPinned')}
         </div>
       </div>
 
@@ -362,7 +364,7 @@ const MapPage: React.FC = () => {
         {!currentVillage ? (
           <div className="flex flex-col items-center justify-center h-full gap-3 text-muted-foreground">
             <MapPin size={40} className="opacity-30" />
-            <p className="text-sm">No village selected</p>
+            <p className="text-sm">{t('noData')}</p>
           </div>
         ) : (
           <MapContainer
@@ -409,14 +411,14 @@ const MapPage: React.FC = () => {
                     <p className="font-bold text-sm">{currentVillage.name}</p>
                     <p className="text-xs text-gray-500">{currentVillage.district}, {currentVillage.state}</p>
                     {currentVillage.population && (
-                      <p className="text-xs mt-1">👥 {currentVillage.population.toLocaleString()} residents</p>
+                      <p className="text-xs mt-1">👥 {currentVillage.population.toLocaleString()} {t('residents')}</p>
                     )}
                     {editingPin ? (
-                      <p className="text-xs text-blue-600 mt-1">🖱️ Drag to move pin</p>
+                      <p className="text-xs text-blue-600 mt-1">🖱️ {t('dragToMovePin')}</p>
                     ) : hasLocation ? (
-                      <p className="text-xs text-green-600 mt-1">📍 Exact location</p>
+                      <p className="text-xs text-green-600 mt-1">📍 {t('exactLocation')}</p>
                     ) : (
-                      <p className="text-xs text-orange-500 mt-1">📍 Approximate location</p>
+                      <p className="text-xs text-orange-500 mt-1">📍 {t('approxLocation')}</p>
                     )}
                     {!editingPin && (
                       <div className="mt-2 flex flex-col gap-1">
@@ -426,7 +428,7 @@ const MapPage: React.FC = () => {
                           rel="noopener noreferrer"
                           className="text-xs text-blue-600 underline"
                         >
-                          Get directions in Google Maps
+                          {t('getDirectionsGoogleMaps')}
                         </a>
                         <a
                           href={villageMapsUrl}
@@ -434,7 +436,7 @@ const MapPage: React.FC = () => {
                           rel="noopener noreferrer"
                           className="text-xs text-blue-600 underline"
                         >
-                          Open village in Google Maps
+                          {t('openVillageGoogleMaps')}
                         </a>
                       </div>
                     )}
@@ -448,7 +450,7 @@ const MapPage: React.FC = () => {
               <Marker position={[userLat, userLng]} icon={userLocationIcon}>
                 <Popup>
                   <div className="p-1">
-                    <p className="font-semibold text-sm">📍 You are here</p>
+                    <p className="font-semibold text-sm">📍 {t('youAreHere')}</p>
                     <p className="text-xs text-gray-500 mt-0.5">{userLat.toFixed(5)}, {userLng.toFixed(5)}</p>
                   </div>
                 </Popup>
@@ -477,7 +479,7 @@ const MapPage: React.FC = () => {
                       rel="noopener noreferrer"
                       className="text-xs text-blue-600 underline mt-1 block"
                     >
-                      Open in Google Maps
+                      {t('viewOnMap')}
                     </a>
                   </div>
                 </Popup>
@@ -509,7 +511,7 @@ const MapPage: React.FC = () => {
                       rel="noopener noreferrer"
                       className="text-xs text-blue-600 underline mt-1 block"
                     >
-                      View on Google Maps
+                      {t('viewOnMap')}
                     </a>
                   </div>
                 </Popup>
@@ -519,23 +521,23 @@ const MapPage: React.FC = () => {
         )}
       </div>
 
-      {/* Legend */}
+      {/* {t('legend')} */}
       <div className="px-4 py-2 bg-card border-t border-border flex-shrink-0" style={{ position: 'relative', zIndex: 10 }}>
         <div className="flex items-center gap-4 overflow-x-auto">
-          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide whitespace-nowrap">Legend</p>
+          <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide whitespace-nowrap">{t('legend')}</p>
           {[
-            { color: 'hsl(142,70%,30%)', label: 'Village', emoji: '🏘️' },
-            { color: 'hsl(38,95%,50%)', label: 'Reported', emoji: '⚠️' },
-            { color: 'hsl(210,80%,50%)', label: 'In Progress', emoji: '🔧' },
-            { color: 'hsl(142,60%,42%)', label: 'Resolved', emoji: '✅' },
-            { color: 'hsl(280,60%,50%)', label: 'Business', emoji: '🏪' },
+            { color: 'hsl(142,70%,30%)', label: 'villageCentre', emoji: '🏘️' },
+            { color: 'hsl(38,95%,50%)', label: 'reported', emoji: '⚠️' },
+            { color: 'hsl(210,80%,50%)', label: 'inProgress', emoji: '🔧' },
+            { color: 'hsl(142,60%,42%)', label: 'resolved', emoji: '✅' },
+            { color: 'hsl(280,60%,50%)', label: 'business', emoji: '🏪' },
           ].map(item => (
             <div key={item.label} className="flex items-center gap-1 whitespace-nowrap">
               <div className="w-4 h-4 rounded-full border-2 border-white shadow-sm flex items-center justify-center text-[8px]"
                 style={{ background: item.color }}>
                 {item.emoji}
               </div>
-              <span className="text-[10px] text-muted-foreground">{item.label}</span>
+              <span className="text-[10px] text-muted-foreground">{t(item.label)}</span>
             </div>
           ))}
         </div>

@@ -5,11 +5,12 @@ import {
   Briefcase, Calendar, AlertTriangle, Building2,
   LogOut, MapPin, BarChart3, Globe,
   Menu, X, IndianRupee, BookUser, Sun, Moon, ShieldAlert,
-  BookHeart, Vote, CreditCard, Trophy, FolderArchive, Download
+  BookHeart, Vote, CreditCard, Trophy, FolderArchive, Download, Sparkles
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
 import { useTheme } from '@/contexts/ThemeContext';
+import { useTranslation } from '@/contexts/LanguageContext';
 import varadayapalliLogo from '@/assets/varadayapalli-logo.png';
 import { cn } from '@/lib/utils';
 import NotificationsBell from '@/components/NotificationsBell';
@@ -28,25 +29,26 @@ interface NavItem {
 
 const navItems: NavItem[] = [
   { to: '/feed', icon: <Home size={18} />, label: 'Home Feed', labelTe: 'హోమ్ ఫీడ్' },
-  { to: '/donations', icon: <IndianRupee size={18} />, label: 'Donations /చందా/విరాళాలు', labelTe: 'చందా/విరాళాలు' },
+  { to: '/ai-assistant', icon: <Sparkles size={18} />, label: 'Village AI', labelTe: 'గ్రామ AI' },
+  { to: '/donations', icon: <IndianRupee size={18} />, label: 'Donations / Collection', labelTe: 'చందా/విరాళాలు' },
   { to: '/memories', icon: <BookHeart size={18} />, label: 'Memories', labelTe: 'జ్ఞాపకాలు' },
   { to: '/polls', icon: <Vote size={18} />, label: 'Polls', labelTe: 'ఓటింగ్' },
   { to: '/games', icon: <Trophy size={18} />, label: 'Games', labelTe: 'ఆటలు' },
-  { to: '/documents', icon: <FolderArchive size={18} />, label: 'Documents', labelTe: 'Documents' },
+  { to: '/documents', icon: <FolderArchive size={18} />, label: 'Documents', labelTe: 'పత్రాలు' },
   { to: '/discussions', icon: <MessageSquare size={18} />, label: 'Discussions', labelTe: 'చర్చలు' },
-  { to: '/events', icon: <Calendar size={18} />, label: 'Events', labelTe: 'Events' },
-  { to: '/businesses', icon: <Briefcase size={18} />, label: 'Business', labelTe: 'Business' },
-  { to: '/complaints', icon: <AlertTriangle size={18} />, label: 'Complaints', labelTe: 'Complaints' },
-  { to: '/projects', icon: <Building2 size={18} />, label: 'Projects', labelTe: 'Projects' },
-  { to: '/teams', icon: <Users size={18} />, label: 'Teams', labelTe: 'Teams' },
-  { to: '/members', icon: <Users size={18} />, label: 'Members', labelTe: 'Members' },
-  { to: '/map', icon: <MapPin size={18} />, label: 'Village Map', labelTe: 'Village Map' },
+  { to: '/events', icon: <Calendar size={18} />, label: 'Events', labelTe: 'కార్యక్రమాలు' },
+  { to: '/businesses', icon: <Briefcase size={18} />, label: 'Business', labelTe: 'వ్యాపారాలు' },
+  { to: '/complaints', icon: <AlertTriangle size={18} />, label: 'Complaints', labelTe: 'ఫిర్యాదులు' },
+  { to: '/projects', icon: <Building2 size={18} />, label: 'Projects', labelTe: 'ప్రాజెక్టులు' },
+  { to: '/teams', icon: <Users size={18} />, label: 'Teams', labelTe: 'బృందాలు' },
+  { to: '/members', icon: <Users size={18} />, label: 'Members', labelTe: 'సభ్యులు' },
+  { to: '/map', icon: <MapPin size={18} />, label: 'Village Map', labelTe: 'గ్రామ మ్యాప్' },
   { to: '/stats', icon: <BarChart3 size={18} />, label: 'Village Stats', labelTe: 'గ్రామ గణాంకాలు' },
-  { to: '/profile', icon: <BookUser size={18} />, label: 'Profile', labelTe: 'Profile' },
+  { to: '/profile', icon: <BookUser size={18} />, label: 'Profile', labelTe: 'ప్రొఫైల్' },
   { to: '/admin', icon: <BarChart3 size={18} />, label: 'Admin Dashboard', labelTe: 'అడ్మిన్ డాష్‌బోర్డ్', adminOnly: true },
-  { to: '/admin/users', icon: <Users size={18} />, label: 'Manage Users', labelTe: 'యూజర్లు', adminOnly: true },
+  { to: '/admin/users', icon: <Users size={18} />, label: 'Manage Users', labelTe: 'యూజర్ల నిర్వహణ', adminOnly: true },
   { to: '/admin/audit', icon: <ShieldAlert size={18} />, label: 'Audit Log', labelTe: 'ఆడిట్ లాగ్', adminOnly: true },
-  { to: '/admin/payment', icon: <CreditCard size={18} />, label: 'Payment Settings', labelTe: 'పేమెంట్', adminOnly: true },
+  { to: '/admin/payment', icon: <CreditCard size={18} />, label: 'Payment Settings', labelTe: 'పేమెంట్ సెట్టింగ్స్', adminOnly: true },
   { to: '/admin/villages', icon: <Globe size={18} />, label: 'Villages', labelTe: 'గ్రామాలు', superAdminOnly: true },
   { to: '/admin/settings', icon: <Settings size={18} />, label: 'Settings', labelTe: 'సెట్టింగ్స్', adminOnly: true },
 ];
@@ -64,6 +66,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
   const { profile, role, signOut } = useAuth();
   const { currentVillage } = useVillage();
   const { theme, toggleTheme } = useTheme();
+  const { language, setLanguage, t } = useTranslation();
   const location = useLocation();
   const isAdmin = role === 'admin' || role === 'super_admin' || role === 'moderator';
   const appDownloadUrl = (currentVillage as any)?.app_download_url as string | undefined;
@@ -113,22 +116,25 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
       <nav className="flex-1 px-2 py-1 space-y-0.5 overflow-y-auto">
         {navItems
           .filter((item) => !item.adminOnly && !item.superAdminOnly)
-          .map((item) => (
-          <Link
-            key={item.to}
-            to={item.to}
-            onClick={onClose}
-            className={cn(
-              "nav-link",
-              location.pathname === item.to || location.pathname.startsWith(item.to + '/')
-                ? 'active'
-                : 'text-sidebar-foreground/80'
-            )}
-          >
-            {item.icon}
-            <span className="flex-1">{item.label}</span>
-          </Link>
-        ))}
+          .map((item) => {
+            const labelText = language === 'te' ? item.labelTe : item.label;
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                onClick={onClose}
+                className={cn(
+                  "nav-link transition-all duration-300 transform hover:translate-x-1.5 hover:shadow-md hover:bg-sidebar-accent/50",
+                  location.pathname === item.to || location.pathname.startsWith(item.to + '/')
+                    ? 'active border-l-4 border-l-primary shadow-sm bg-primary/10 text-primary'
+                    : 'text-sidebar-foreground/80'
+                )}
+              >
+                {item.icon}
+                <span className="flex-1">{labelText}</span>
+              </Link>
+            );
+          })}
 
         {isAdmin && (
           <>
@@ -139,22 +145,25 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
             </div>
             {adminNavItems
               .filter(item => !item.superAdminOnly || role === 'super_admin')
-              .map((item) => (
-                <Link
-                  key={item.to}
-                  to={item.to}
-                  onClick={onClose}
-                  className={cn(
-                    "nav-link",
-                    location.pathname === item.to || location.pathname.startsWith(item.to + '/')
-                      ? 'active'
-                      : 'text-sidebar-foreground/80'
-                  )}
-                >
-                  {item.icon}
-                  <span className="flex-1">{item.label}</span>
-                </Link>
-              ))}
+              .map((item) => {
+                const labelText = language === 'te' ? item.labelTe : item.label;
+                return (
+                  <Link
+                    key={item.to}
+                    to={item.to}
+                    onClick={onClose}
+                    className={cn(
+                      "nav-link transition-all duration-300 transform hover:translate-x-1.5 hover:shadow-md hover:bg-sidebar-accent/50",
+                      location.pathname === item.to || location.pathname.startsWith(item.to + '/')
+                        ? 'active border-l-4 border-l-primary shadow-sm bg-primary/10 text-primary'
+                        : 'text-sidebar-foreground/80'
+                    )}
+                  >
+                    {item.icon}
+                    <span className="flex-1">{labelText}</span>
+                  </Link>
+                );
+              })}
           </>
         )}
       </nav>
@@ -168,12 +177,21 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
               void downloadFile(appDownloadUrl, APP_RELEASE_FILENAME);
               if (onClose) onClose();
             }}
-            className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar-primary text-sidebar-primary-foreground hover:opacity-90 transition-opacity text-xs font-semibold"
+            className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar-primary text-sidebar-primary-foreground hover:opacity-90 transition-opacity text-xs font-semibold animate-pulse"
           >
             <Download size={13} />
-            <span className="truncate">Download App{appVersion ? ` ${appVersion}` : ''}</span>
+            <span className="truncate">{t('Download App')}{appVersion ? ` ${appVersion}` : ''}</span>
           </button>
         )}
+
+        {/* Language Toggle */}
+        <button
+          onClick={() => setLanguage(language === 'en' ? 'te' : 'en')}
+          className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent transition-all duration-300 text-xs font-medium transform hover:translate-x-1"
+        >
+          <Globe size={13} className="text-primary animate-pulse" />
+          <span>{language === 'en' ? 'తెలుగు (Telugu)' : 'English'}</span>
+        </button>
 
         {/* Dark Mode Toggle */}
         <button
@@ -181,7 +199,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
           className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent transition-colors text-xs font-medium"
         >
           {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
-          <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+          <span>{theme === 'dark' ? t('Light Mode') : t('Dark Mode')}</span>
         </button>
 
         {profile && (
@@ -210,6 +228,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
 export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [sidebarOpen, setSidebarOpen] = React.useState(false);
   const { theme, toggleTheme } = useTheme();
+  const { language, setLanguage } = useTranslation();
   const location = useLocation();
 
   useOverlayBackNavigation(sidebarOpen, () => setSidebarOpen(false), 'mobile-sidebar');
@@ -241,14 +260,21 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
           <button onClick={() => setSidebarOpen(true)} className="text-foreground/70 hover:text-foreground">
             <Menu size={22} />
           </button>
-          <img src={varadayapalliLogo} alt="Varadayapalli" className="w-7 h-7 rounded-lg object-contain" />
+          <img src={varadayapalliLogo} alt="Varadayapalli" className="w-7 h-7 rounded-lg object-contain animate-pulse-slow" />
           <div className="flex-1 min-w-0">
             <p className="font-bold text-sm text-foreground leading-tight">వరదయపల్లి</p>
             <p className="text-[10px] text-muted-foreground leading-tight">Varadayapalli</p>
           </div>
           <button
+            onClick={() => setLanguage(language === 'en' ? 'te' : 'en')}
+            className="text-foreground/70 hover:text-foreground p-1 transition-all duration-300 hover:scale-110"
+            title={language === 'en' ? 'Switch to Telugu' : 'Switch to English'}
+          >
+            <Globe size={18} className="text-primary animate-pulse" />
+          </button>
+          <button
             onClick={toggleTheme}
-            className="text-foreground/70 hover:text-foreground p-1"
+            className="text-foreground/70 hover:text-foreground p-1 transition-all duration-300 hover:scale-110"
             title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
           >
             {theme === 'dark' ? <Sun size={18} /> : <Moon size={18} />}

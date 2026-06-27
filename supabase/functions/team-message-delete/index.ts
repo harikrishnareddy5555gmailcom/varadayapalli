@@ -109,11 +109,74 @@ serve(async (req) => {
       return json({ error: authError?.message ?? "Unauthorized" }, 401);
     }
 
-    const { messageId } = await req.json();
-    if (!messageId) {
-      return json({ error: "messageId is required" }, 400);
+    const { messageId, mediaId } = await req.json();
+    if (!messageId && !mediaId) {
+      return json({ error: "messageId or mediaId is required" }, 400);
     }
 
+    const { data: roles, error: rolesError } = await adminClient
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", user.id);
+
+    if (rolesError) return json({ error: rolesError.message }, 400);
+    const roleSet = new Set((roles ?? []).map((entry) => entry.role));
+
+    // ── CASE 1: Delete Team Media ───────────────────────────────────────────────
+    if (mediaId) {
+      const { data: media, error: mediaError } = await adminClient
+        .from("team_media")
+        .select("id, uploader_id, media_url")
+        .eq("id", mediaId)
+        .maybeSingle();
+
+      if (mediaError) return json({ error: mediaError.message }, 400);
+      if (!media) return json({ error: "Media not found" }, 404);
+
+      const canDelete =
+        media.uploader_id === user.id ||
+        roleSet.has("super_admin") ||
+        roleSet.has("admin") ||
+        roleSet.has("moderator");
+
+      if (!canDelete) {
+        return json({ error: "You do not have permission to delete this media" }, 403);
+      }
+
+      const cloudinaryResults: Record<string, string> = {};
+      if (media.media_url) {
+        const publicId = extractPublicId(media.media_url);
+        const cloudName = extractCloudNameFromUrl(media.media_url);
+        const accountMap = new Map(getCloudinaryAccounts().map((account) => [account.cloudName, account]));
+
+        if (publicId && cloudName && accountMap.has(cloudName)) {
+          const account = accountMap.get(cloudName)!;
+          const resourceType = media.media_url.includes("/video/") ? "video" : "image";
+          try {
+            cloudinaryResults[publicId] = await deleteFromCloudinary(
+              publicId,
+              resourceType,
+              account.cloudName!,
+              account.apiKey!,
+              account.apiSecret!,
+            );
+          } catch (e: any) {
+            cloudinaryResults[publicId] = `error: ${e.message}`;
+          }
+        }
+      }
+
+      const { error: deleteError } = await adminClient
+        .from("team_media")
+        .delete()
+        .eq("id", mediaId);
+
+      if (deleteError) return json({ error: deleteError.message }, 400);
+
+      return json({ success: true, mediaId, cloudinaryResults });
+    }
+
+    // ── CASE 2: Delete Team Message ─────────────────────────────────────────────
     const { data: message, error: messageError } = await adminClient
       .from("team_messages")
       .select("id, user_id, media_url")
@@ -123,14 +186,6 @@ serve(async (req) => {
     if (messageError) return json({ error: messageError.message }, 400);
     if (!message) return json({ error: "Message not found" }, 404);
 
-    const { data: roles, error: rolesError } = await adminClient
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", user.id);
-
-    if (rolesError) return json({ error: rolesError.message }, 400);
-
-    const roleSet = new Set((roles ?? []).map((entry) => entry.role));
     const canDelete =
       message.user_id === user.id ||
       roleSet.has("super_admin") ||
@@ -150,13 +205,17 @@ serve(async (req) => {
       if (publicId && cloudName && accountMap.has(cloudName)) {
         const account = accountMap.get(cloudName)!;
         const resourceType = message.media_url.includes("/video/") ? "video" : "image";
-        cloudinaryResults[publicId] = await deleteFromCloudinary(
-          publicId,
-          resourceType,
-          account.cloudName!,
-          account.apiKey!,
-          account.apiSecret!,
-        );
+        try {
+          cloudinaryResults[publicId] = await deleteFromCloudinary(
+            publicId,
+            resourceType,
+            account.cloudName!,
+            account.apiKey!,
+            account.apiSecret!,
+          );
+        } catch (e: any) {
+          cloudinaryResults[publicId] = `error: ${e.message}`;
+        }
       }
     }
 

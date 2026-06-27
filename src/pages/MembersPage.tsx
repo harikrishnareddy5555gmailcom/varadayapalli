@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useVillage } from '@/contexts/VillageContext';
 import { useAuth } from '@/contexts/AuthContext';
+import { useTranslation } from '@/contexts/LanguageContext';
 import { Users, Search, Briefcase, Phone, Lock } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
@@ -31,6 +32,7 @@ interface Member {
 const MembersPage: React.FC = () => {
   const { currentVillage } = useVillage();
   const { role } = useAuth();
+  const { t } = useTranslation();
   const isSuperAdmin = role === 'super_admin';
 
   const [search, setSearch] = useState('');
@@ -85,16 +87,16 @@ const MembersPage: React.FC = () => {
           <Users size={20} className="text-secondary-foreground" />
         </div>
         <div>
-          <h1 className="text-xl font-bold text-foreground">Members Directory</h1>
+          <h1 className="text-xl font-bold text-foreground">{t('membersDirectory')}</h1>
           <p className="text-xs text-muted-foreground">
-            {isLoading ? 'Loading…' : `${filtered.length} active member${filtered.length !== 1 ? 's' : ''} in ${currentVillage?.name}`}
+            {isLoading ? t('loading') : `${filtered.length} ${t('members')} in ${currentVillage?.name}`}
           </p>
         </div>
       </div>
 
       {/* Privacy notice */}
       <div className="mb-4 p-3 bg-info/10 border border-info/20 rounded-xl text-xs text-info-foreground">
-        🔒 Some member details may be private based on their privacy preferences.
+        {t('memberPrivacyNotice')}
       </div>
 
       {/* Search + Filter */}
@@ -104,17 +106,17 @@ const MembersPage: React.FC = () => {
           <Input
             value={search}
             onChange={e => setSearch(e.target.value)}
-            placeholder="Search name, occupation, skill…"
+            placeholder={t('searchMembersPlaceholder')}
             className="pl-8"
           />
         </div>
         <Select value={occupationFilter} onValueChange={setOccupationFilter}>
           <SelectTrigger className="w-full sm:w-[200px]">
             <Briefcase size={13} className="mr-2 text-muted-foreground" />
-            <SelectValue placeholder="All Occupations" />
+            <SelectValue placeholder={t('allOccupations')} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Occupations</SelectItem>
+            <SelectItem value="all">{t('allOccupations')}</SelectItem>
             {occupations.map(occ => (
               <SelectItem key={occ} value={occ}>{occ}</SelectItem>
             ))}
@@ -130,9 +132,9 @@ const MembersPage: React.FC = () => {
       ) : filtered.length === 0 ? (
         <div className="text-center py-16">
           <div className="text-5xl mb-3">👥</div>
-          <p className="font-medium text-foreground">No members found</p>
+          <p className="font-medium text-foreground">{t('noMembersFound')}</p>
           <p className="text-sm text-muted-foreground mt-1">
-            {search || occupationFilter !== 'all' ? 'Try adjusting your filters' : 'No active members yet'}
+            {search || occupationFilter !== 'all' ? t('adjustFilters') : t('noActiveMembers')}
           </p>
         </div>
       ) : (
@@ -147,6 +149,7 @@ const MembersPage: React.FC = () => {
 };
 
 const MemberCard: React.FC<{ member: Member; isSuperAdmin: boolean }> = ({ member, isSuperAdmin }) => {
+  const { t } = useTranslation();
   const [avatarZoomOpen, setAvatarZoomOpen] = useState(false);
   const initials = member.full_name
     ?.split(' ')
@@ -200,7 +203,7 @@ const MemberCard: React.FC<{ member: Member; isSuperAdmin: boolean }> = ({ membe
         ) : !showOccupation && member.occupation ? (
           <div className="flex items-center gap-1 mb-1.5">
             <Lock size={11} className="text-muted-foreground/50 flex-shrink-0" />
-            <span className="text-xs text-muted-foreground/50">Occupation private</span>
+            <span className="text-xs text-muted-foreground/50">{t('occupationPrivate')}</span>
           </div>
         ) : null}
 
@@ -216,7 +219,7 @@ const MemberCard: React.FC<{ member: Member; isSuperAdmin: boolean }> = ({ membe
               </Badge>
             ))}
             {member.skills.length > 4 && (
-              <span className="text-[10px] text-muted-foreground self-center">+{member.skills.length - 4} more</span>
+              <span className="text-[10px] text-muted-foreground self-center">+{member.skills.length - 4} {t('more')}</span>
             )}
           </div>
         )}
@@ -233,7 +236,7 @@ const MemberCard: React.FC<{ member: Member; isSuperAdmin: boolean }> = ({ membe
         ) : isFemale && !member.show_mobile ? (
           <div className="flex items-center gap-1 mt-1.5 text-[10px] text-muted-foreground/50">
             <Lock size={10} />
-            Contact info private
+            {t('contactPrivate')}
           </div>
         ) : null}
       </div>

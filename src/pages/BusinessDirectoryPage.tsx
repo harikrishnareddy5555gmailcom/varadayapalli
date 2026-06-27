@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { useTranslation } from '@/contexts/LanguageContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap } from 'react-leaflet';
 import L from 'leaflet';
@@ -104,6 +105,7 @@ interface BizFormData {
 const emptyForm: BizFormData = { name: '', ownerName: '', category: '', description: '', phone: '', address: '', bizLat: '', bizLng: '' };
 
 const BusinessDirectoryPage: React.FC = () => {
+  const { t } = useTranslation();
   const { user, role } = useAuth();
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
@@ -399,54 +401,54 @@ const BusinessDirectoryPage: React.FC = () => {
   const renderForm = (isEdit: boolean) => (
     <div ref={formCardRef} className={cn("vcp-card p-5 mb-5 animate-fade-in-up", isEdit && "border-2 border-primary/30")}>
       <div className="flex items-center justify-between mb-4">
-        <h3 className="font-semibold text-foreground">{isEdit ? 'Edit Business' : 'Add Your Business'}</h3>
+        <h3 className="font-semibold text-foreground">{isEdit ? t('editBusiness') : t('addBusiness')}</h3>
         <Button size="sm" variant="ghost" onClick={resetForm}><X size={14} /></Button>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
         <div>
-          <Label className="text-sm">Business Name *</Label>
-          <Input value={form.name} onChange={e => setField('name')(e.target.value)} placeholder="Business name" className="mt-1" />
+          <Label className="text-sm">{t('businessName')} *</Label>
+          <Input value={form.name} onChange={e => setField('name')(e.target.value)} placeholder={t('businessName')} className="mt-1" />
         </div>
         <div>
-          <Label className="text-sm">Owner Name</Label>
+          <Label className="text-sm">{t('ownerName')}</Label>
           <div className="relative mt-1">
             <Link2 size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input value={form.ownerName} onChange={e => setField('ownerName')(e.target.value)} placeholder="Owner's name" className="pl-8" />
+            <Input value={form.ownerName} onChange={e => setField('ownerName')(e.target.value)} placeholder={t('ownerName')} className="pl-8" />
           </div>
         </div>
         <div>
-          <Label className="text-sm">Category</Label>
+          <Label className="text-sm">{t('category')}</Label>
           <Select value={form.category} onValueChange={setField('category')}>
-            <SelectTrigger className="mt-1"><SelectValue placeholder="Select category" /></SelectTrigger>
+            <SelectTrigger className="mt-1"><SelectValue placeholder={t('selectCategory')} /></SelectTrigger>
             <SelectContent>{CATEGORIES.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}</SelectContent>
           </Select>
         </div>
         <div>
-          <Label className="text-sm">Phone</Label>
+          <Label className="text-sm">{t('phone')}</Label>
           <div className="relative mt-1">
             <Phone size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <Input value={form.phone} onChange={e => setField('phone')(e.target.value)} placeholder="9876543210 or +1 555 123 4567" className="pl-8" />
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">Local 10-digit numbers default to India (+91). Add your country code for other countries.</p>
+          <p className="mt-1 text-xs text-muted-foreground">{t('phoneNotice')}</p>
         </div>
         <div className="sm:col-span-2">
-          <Label className="text-sm">Address</Label>
+          <Label className="text-sm">{t('address')}</Label>
           <div className="relative mt-1">
             <MapPin size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <Input value={form.address} onChange={e => setField('address')(e.target.value)} placeholder="Full address" className="pl-8" />
+            <Input value={form.address} onChange={e => setField('address')(e.target.value)} placeholder={t('address')} className="pl-8" />
           </div>
         </div>
         <div className="sm:col-span-2">
-          <Label className="text-sm">Description</Label>
-          <Textarea value={form.description} onChange={e => setField('description')(e.target.value)} placeholder="What does your business offer?" className="mt-1 resize-none" rows={2} />
+          <Label className="text-sm">{t('description')}</Label>
+          <Textarea value={form.description} onChange={e => setField('description')(e.target.value)} placeholder={t('description')} className="mt-1 resize-none" rows={2} />
         </div>
       </div>
 
       {/* Photos upload */}
       <div className="mb-4">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <Label className="text-sm block">Business Photos</Label>
-          <span className="text-[11px] text-muted-foreground">First photo is used as the display picture</span>
+          <Label className="text-sm block">{t('businessPhotos')}</Label>
+          <span className="text-[11px] text-muted-foreground">{t('firstPhotoDisplay')}</span>
         </div>
         <div className="flex flex-wrap gap-2">
           {/* Existing photos (edit mode) */}
@@ -466,7 +468,7 @@ const BusinessDirectoryPage: React.FC = () => {
 
                 {i === 0 && (
                   <div className="absolute left-1 right-6 top-1 rounded bg-primary/90 px-1.5 py-0.5 text-center text-[10px] font-medium text-primary-foreground">
-                    Display
+                    {t('display')}
                   </div>
                 )}
 
@@ -492,7 +494,7 @@ const BusinessDirectoryPage: React.FC = () => {
                       i === 0 ? "bg-primary/90 opacity-100" : "bg-black/70 opacity-0 group-hover:opacity-100"
                     )}
                   >
-                    {i === 0 ? 'Display image' : 'Make display'}
+                    {i === 0 ? t('displayImage') : t('makeDisplay')}
                   </button>
                 )}
               </div>
@@ -509,7 +511,7 @@ const BusinessDirectoryPage: React.FC = () => {
               <img src={src} alt={i === 0 ? 'Selected display picture preview' : 'Selected business photo preview'} className="w-full h-full object-contain bg-muted" />
               {i === 0 && (
                 <div className="absolute left-1 right-6 top-1 rounded bg-primary/90 px-1.5 py-0.5 text-center text-[10px] font-medium text-primary-foreground">
-                  Display
+                  {t('display')}
                 </div>
               )}
               <button
@@ -527,7 +529,7 @@ const BusinessDirectoryPage: React.FC = () => {
                   i === 0 ? "bg-primary/90 opacity-100" : "bg-black/70 opacity-0 group-hover:opacity-100"
                 )}
               >
-                {i === 0 ? 'Display image' : 'Make display'}
+                {i === 0 ? t('displayImage') : t('makeDisplay')}
               </button>
             </div>
           ))}
@@ -539,12 +541,12 @@ const BusinessDirectoryPage: React.FC = () => {
               className="w-20 h-20 rounded-xl border-2 border-dashed border-border hover:border-primary hover:bg-primary/5 flex flex-col items-center justify-center gap-1 text-muted-foreground hover:text-primary transition-colors"
             >
               <Camera size={18} />
-              <span className="text-xs">Add</span>
+              <span className="text-xs">{t('add')}</span>
             </button>
           )}
           <input ref={fileInputRef} type="file" accept="image/*" multiple className="hidden" onChange={handleImageSelect} />
         </div>
-        <p className="text-xs text-muted-foreground mt-1">Up to 5 photos · Auto-compressed</p>
+        <p className="text-xs text-muted-foreground mt-1">{t('photosLimitCompress')}</p>
       </div>
 
       {/* Map Location Picker */}
@@ -552,20 +554,20 @@ const BusinessDirectoryPage: React.FC = () => {
         <div className="flex flex-col gap-2 px-4 py-2.5 bg-muted/50 border-b border-border sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2">
             <MapPin size={14} className="text-primary" />
-            <span className="text-sm font-medium text-foreground">Shop Location</span>
-            <span className="text-xs text-muted-foreground">(optional)</span>
+            <span className="text-sm font-medium text-foreground">{t('shopLocation')}</span>
+            <span className="text-xs text-muted-foreground">({t('optional')})</span>
           </div>
           <Button type="button" size="sm" variant="outline" className="h-8 w-full text-xs sm:h-7 sm:w-auto" onClick={handleGeolocate} loading={locating} loadingText="Detecting...">
-            <Navigation size={11} className="mr-1" />Use My Location
+            <Navigation size={11} className="mr-1" />{t('useMyLocation')}
           </Button>
         </div>
         <div className="grid grid-cols-1 gap-3 px-4 py-2 bg-muted/30 border-b border-border sm:grid-cols-2">
           <div className="flex-1">
-            <Label className="text-xs text-muted-foreground">Latitude</Label>
+            <Label className="text-xs text-muted-foreground">{t('latitude')}</Label>
             <Input value={form.bizLat} onChange={e => setField('bizLat')(e.target.value)} placeholder="e.g. 14.4673" className="mt-0.5 h-8 text-sm" />
           </div>
           <div className="flex-1">
-            <Label className="text-xs text-muted-foreground">Longitude</Label>
+            <Label className="text-xs text-muted-foreground">{t('longitude')}</Label>
             <Input value={form.bizLng} onChange={e => setField('bizLng')(e.target.value)} placeholder="e.g. 78.8242" className="mt-0.5 h-8 text-sm" />
           </div>
         </div>
@@ -596,7 +598,7 @@ const BusinessDirectoryPage: React.FC = () => {
             )}
           </MapContainer>
           <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-[500] bg-background/90 backdrop-blur-sm border border-border rounded-full px-3 py-1 text-xs text-muted-foreground pointer-events-none shadow">
-            {pickedLat && pickedLng ? `📍 ${pickedLat.toFixed(4)}, ${pickedLng.toFixed(4)}` : '👆 Click map to pin location'}
+            {pickedLat && pickedLng ? `📍 ${pickedLat.toFixed(4)}, ${pickedLng.toFixed(4)}` : t('clickMapToPin')}
           </div>
         </div>
       </div>
@@ -604,10 +606,11 @@ const BusinessDirectoryPage: React.FC = () => {
       <Button
         className="btn-primary-gradient w-full"
         onClick={() => isEdit ? editMutation.mutate() : createMutation.mutate()}
-        loading={isMutating}
-        loadingText={isEdit ? 'Saving Changes...' : uploadingImages ? 'Uploading Images...' : 'Submitting...'}
+        disabled={createMutation.isPending || editMutation.isPending}
+        loading={createMutation.isPending || editMutation.isPending}
+        loadingText={isEdit ? t('savingChanges') : (uploadingImages ? t('uploadingImages') : t('submitting'))}
       >
-        {isEdit ? 'Save Changes' : 'Submit for Listing'}
+        {isEdit ? t('saveChanges') : t('submitForListing')}
       </Button>
     </div>
   );
@@ -621,13 +624,13 @@ const BusinessDirectoryPage: React.FC = () => {
             <Building2 size={20} className="text-secondary-foreground" />
           </div>
           <div className="min-w-0">
-            <h1 className="text-lg font-bold text-foreground sm:text-xl">Business Directory</h1>
-            <p className="text-xs text-muted-foreground">Local businesses in {currentVillage?.name}</p>
+            <h1 className="text-lg font-bold text-foreground sm:text-xl">{t('businessTitle')}</h1>
+            <p className="text-xs text-muted-foreground">{t('businessSub')} {currentVillage?.name}</p>
           </div>
         </div>
         <Button size="sm" className="btn-primary-gradient w-full sm:w-auto" onClick={() => { setShowForm(!showForm); setEditingBiz(null); setForm(emptyForm); setMapKey(k => k + 1); }}>
           {showForm ? <X size={14} className="mr-1" /> : <Plus size={14} className="mr-1" />}
-          {showForm ? 'Cancel' : 'List Business'}
+          {showForm ? t('cancel') : t('addBusiness')}
         </Button>
       </div>
 
@@ -641,12 +644,12 @@ const BusinessDirectoryPage: React.FC = () => {
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
         <div className="relative flex-1 min-w-[160px]">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <Input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search businesses..." className="pl-8" />
+          <Input value={search} onChange={e => setSearch(e.target.value)} placeholder={t('searchBusinesses')} className="pl-8" />
         </div>
         <Select value={filterCat} onValueChange={setFilterCat}>
           <SelectTrigger className="w-full sm:w-[180px]"><SelectValue /></SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">All Categories</SelectItem>
+            <SelectItem value="all">{t('allCategories')}</SelectItem>
             {CATEGORIES.map(c => <SelectItem key={c} value={c}>{c}</SelectItem>)}
           </SelectContent>
         </Select>
@@ -658,8 +661,8 @@ const BusinessDirectoryPage: React.FC = () => {
       ) : filtered.length === 0 ? (
         <div className="text-center py-16">
           <div className="text-5xl mb-3">🏪</div>
-          <p className="font-medium text-foreground">No businesses found</p>
-          <p className="text-sm text-muted-foreground mt-1">Be the first to list your business!</p>
+          <p className="font-medium text-foreground">{t('noBusinessesFound')}</p>
+          <p className="text-sm text-muted-foreground mt-1">{t('beFirstListBusiness')}</p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -669,31 +672,6 @@ const BusinessDirectoryPage: React.FC = () => {
             const whatsappPhone = getWhatsAppPhone(b.phone);
             return (
               <div key={b.id} className="vcp-card overflow-hidden h-full cursor-pointer transition-shadow hover:shadow-md" onClick={() => openBusinessDetails(b)}>
-                {/* Photo strip */}
-                {/* {bizImages.length > 0 && (
-                  <div className={cn(
-                    "relative overflow-hidden",
-                    bizImages.length === 1 ? "h-44" : "h-36 grid gap-0.5",
-                    bizImages.length === 2 && "grid-cols-2",
-                    bizImages.length >= 3 && "grid-cols-3",
-                  )}>
-                    {bizImages.slice(0, 3).map((item, i) => (
-                      <div
-                        key={i}
-                        className="relative overflow-hidden cursor-pointer group"
-                        style={{ height: bizImages.length === 1 ? '100%' : undefined }}
-                        onClick={() => setLightbox({ items: bizImages, index: i })}
-                      >
-                        <img src={item.url} alt="" className="w-full h-full object-contain bg-muted hover:scale-105 transition-transform duration-300" />
-                        {i === 2 && bizImages.length > 3 && (
-                          <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-                            <span className="text-white font-bold text-lg">+{bizImages.length - 3}</span>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )} */}
                   {/* Cover Image */}
                   {bizImages.length > 0 && (
                     <div
@@ -714,22 +692,13 @@ const BusinessDirectoryPage: React.FC = () => {
                 <div className="flex h-full flex-col p-4">
                   <div className="mb-2 flex items-start justify-between gap-2">
                     <div className="flex min-w-0 items-start gap-2.5">
-                      {/* Owner avatar */}
-                      {/* {b.profiles && (
-                        <Avatar className="w-8 h-8 flex-shrink-0 mt-0.5">
-                          <AvatarImage src={b.profiles?.avatar_url ?? ''} />
-                          <AvatarFallback className="bg-primary/15 text-primary text-xs font-bold">
-                            {b.profiles?.full_name?.charAt(0) ?? '?'}
-                          </AvatarFallback>
-                        </Avatar>
-                      )} */}
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <h4 className="truncate font-semibold text-sm text-foreground">{b.name}</h4>
                           {b.is_verified && <CheckCircle size={13} className="text-success flex-shrink-0" />}
                         </div>
                         {!b.is_verified && canManageBusiness(b) && (
-                          <p className="mt-0.5 text-[11px] font-medium text-amber-600">Pending admin verification</p>
+                          <p className="mt-0.5 text-[11px] font-medium text-amber-600">{t('pendingAdminVerification')}</p>
                         )}
                         {b.owner_name && <p className="truncate text-xs text-muted-foreground">{b.owner_name}</p>}
                       </div>
@@ -760,7 +729,7 @@ const BusinessDirectoryPage: React.FC = () => {
                         rel="noopener noreferrer"
                         className="flex items-center gap-1.5 text-primary hover:underline"
                       >
-                        <Navigation size={11} />Directions
+                        <Navigation size={11} />{t('directions')}
                       </a>
                     )}
                   </div>
@@ -769,12 +738,12 @@ const BusinessDirectoryPage: React.FC = () => {
                   <div className="mt-2 flex flex-col text-[11px] text-muted-foreground">
                     {b.profiles && (
                       <span>
-                        Added by <span className="font-medium text-foreground">{b.profiles.full_name}</span>
+                        {t('addedBy')} <span className="font-medium text-foreground">{b.profiles.full_name}</span>
                       </span>
                     )}
                     {b.updated_at && (
                       <span>
-                        Edited {formatIndiaDate(b.updated_at)}
+                        {t('edited')} {formatIndiaDate(b.updated_at)}
                       </span>
                     )}
                   </div>
@@ -784,7 +753,7 @@ const BusinessDirectoryPage: React.FC = () => {
                     {dialablePhone && (
                       <a href={`tel:${dialablePhone}`} className="flex-1 min-w-[120px]">
                         <Button size="sm" className="h-8 w-full text-xs" onClick={(e) => e.stopPropagation()}>
-                          <Phone size={12} className="mr-1" />Call
+                          <Phone size={12} className="mr-1" />{t('call')}
                         </Button>
                       </a>
                     )}
@@ -807,7 +776,7 @@ const BusinessDirectoryPage: React.FC = () => {
                           e.stopPropagation();
                           startEdit(b);
                         }}>
-                        <Pencil size={12} className="mr-1" />Edit
+                        <Pencil size={12} className="mr-1" />{t('edit')}
                       </Button>
                     )}
                     {isAdmin && !b.is_verified && (
@@ -816,7 +785,7 @@ const BusinessDirectoryPage: React.FC = () => {
                           e.stopPropagation();
                           verifyBusiness.mutate(b.id);
                         }}>
-                        <CheckCircle size={12} className="mr-1" />Verify
+                        <CheckCircle size={12} className="mr-1" />{t('verify')}
                       </Button>
                     )}
                     {canDeleteBusiness(b) && (
@@ -846,8 +815,8 @@ const BusinessDirectoryPage: React.FC = () => {
           <div className="vcp-card overflow-hidden mt-6">
             <div className="flex flex-wrap items-center gap-2 px-4 py-3 border-b border-border bg-muted/40">
               <Map size={15} className="text-primary" />
-              <span className="text-sm font-semibold text-foreground">Businesses on Map</span>
-              <span className="text-xs text-muted-foreground sm:ml-auto">{mappedBizs.length} location{mappedBizs.length !== 1 ? 's' : ''} pinned</span>
+              <span className="text-sm font-semibold text-foreground">{t('businessesOnMap')}</span>
+              <span className="text-xs text-muted-foreground sm:ml-auto">{mappedBizs.length} {t('pinned')}</span>
             </div>
             <div style={{ height: 360, position: 'relative' }}>
               <MapContainer
@@ -867,7 +836,7 @@ const BusinessDirectoryPage: React.FC = () => {
                         {b.address && <div style={{ fontSize: 11, color: '#6b7280', marginTop: 2 }}>{b.address}</div>}
                         <a href={`https://www.google.com/maps?q=${b.latitude},${b.longitude}`} target="_blank" rel="noopener noreferrer"
                           style={{ fontSize: 11, color: '#2563eb', display: 'flex', alignItems: 'center', gap: 4, marginTop: 4 }}>
-                          <ExternalLink size={10} />Open in Maps
+                          <ExternalLink size={10} />{t('openInMaps')}
                         </a>
                       </div>
                     </Popup>
@@ -928,7 +897,7 @@ const BusinessDirectoryPage: React.FC = () => {
                         />
                         <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/0 transition duration-200 group-hover:bg-black/20">
                           <span className="rounded-full bg-black/70 px-3 py-1 text-xs text-white opacity-0 transition duration-200 group-hover:opacity-100">
-                            Tap to enlarge
+                            {t('tapToEnlarge')}
                           </span>
                         </div>
                       </div>
@@ -943,7 +912,7 @@ const BusinessDirectoryPage: React.FC = () => {
                             />
                             {index === 0 && (
                               <div className="absolute left-1 right-6 top-1 rounded bg-primary/90 px-1 py-0.5 text-center text-[10px] font-medium text-primary-foreground">
-                                Display
+                                {t('display')}
                               </div>
                             )}
                             {canManageSelectedBusiness && (
@@ -957,7 +926,7 @@ const BusinessDirectoryPage: React.FC = () => {
                                     index === 0 ? "bg-primary/90 opacity-100" : "bg-black/70 opacity-0 group-hover:opacity-100"
                                   )}
                                 >
-                                  {index === 0 ? 'Display image' : 'Make display'}
+                                  {index === 0 ? t('displayImage') : t('makeDisplay')}
                                 </button>
                                 <button
                                   type="button"
@@ -981,12 +950,12 @@ const BusinessDirectoryPage: React.FC = () => {
                     </span>
                     {selectedBusiness.is_verified && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-success/20 bg-success/10 px-2 py-1 text-xs text-success">
-                        <CheckCircle size={11} />Verified
+                        <CheckCircle size={11} />{t('verified')}
                       </span>
                     )}
                     {!selectedBusiness.is_verified && canManageSelectedBusiness && (
                       <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-700">
-                        Pending admin verification
+                        {t('pendingAdminVerification')}
                       </span>
                     )}
                   </div>
@@ -996,19 +965,19 @@ const BusinessDirectoryPage: React.FC = () => {
                   )}
 
                   <div className="space-y-2 text-sm text-muted-foreground">
-                    {selectedBusiness.owner_name && <div><span className="font-medium text-foreground">Owner:</span> {selectedBusiness.owner_name}</div>}
+                    {selectedBusiness.owner_name && <div><span className="font-medium text-foreground">{t('ownerName')}:</span> {selectedBusiness.owner_name}</div>}
                     {detailDialablePhone && (
-                      <div className="break-all"><span className="font-medium text-foreground">Phone:</span> {selectedBusiness.phone}</div>
+                      <div className="break-all"><span className="font-medium text-foreground">{t('phone')}:</span> {selectedBusiness.phone}</div>
                     )}
-                    {selectedBusiness.address && <div><span className="font-medium text-foreground">Address:</span> {selectedBusiness.address}</div>}
-                    {selectedBusiness.profiles?.full_name && <div><span className="font-medium text-foreground">Added by:</span> {selectedBusiness.profiles.full_name}</div>}
+                    {selectedBusiness.address && <div><span className="font-medium text-foreground">{t('address')}:</span> {selectedBusiness.address}</div>}
+                    {selectedBusiness.profiles?.full_name && <div><span className="font-medium text-foreground">{t('addedBy')}:</span> {selectedBusiness.profiles.full_name}</div>}
                   </div>
 
                   <div className="flex flex-wrap gap-2">
                     {detailDialablePhone && (
                       <a href={`tel:${detailDialablePhone}`} className="flex-1 min-w-[140px]">
                         <Button size="sm" className="h-9 w-full text-xs">
-                          <Phone size={12} className="mr-1" />Call
+                          <Phone size={12} className="mr-1" />{t('call')}
                         </Button>
                       </a>
                     )}
@@ -1027,7 +996,7 @@ const BusinessDirectoryPage: React.FC = () => {
                         className="flex-1 min-w-[140px]"
                       >
                         <Button size="sm" variant="outline" className="h-9 w-full text-xs">
-                          <Navigation size={12} className="mr-1" />Directions
+                          <Navigation size={12} className="mr-1" />{t('directions')}
                         </Button>
                       </a>
                     )}
@@ -1041,7 +1010,7 @@ const BusinessDirectoryPage: React.FC = () => {
                           startEdit(selectedBusiness);
                         }}
                       >
-                        <Pencil size={12} className="mr-1" />Edit Business
+                        <Pencil size={12} className="mr-1" />{t('editBusiness')}
                       </Button>
                     )}
                     {canDeleteBusiness(selectedBusiness) && (
@@ -1051,7 +1020,7 @@ const BusinessDirectoryPage: React.FC = () => {
                         className="h-9 min-w-[140px] flex-1 text-xs border-destructive text-destructive hover:bg-destructive/10"
                         onClick={() => setDeleteBusinessId(selectedBusiness.id)}
                       >
-                        <Trash2 size={12} className="mr-1" />Delete Business
+                        <Trash2 size={12} className="mr-1" />{t('delete')}
                       </Button>
                     )}
                   </div>
@@ -1066,18 +1035,18 @@ const BusinessDirectoryPage: React.FC = () => {
       <AlertDialog open={!!deleteBusinessId} onOpenChange={open => !open && setDeleteBusinessId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete Business?</AlertDialogTitle>
-            <AlertDialogDescription>This will permanently remove this business listing.</AlertDialogDescription>
+            <AlertDialogTitle>{t('deleteBusiness')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('deleteBusinessConfirm')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               onClick={() => deleteBusinessId && deleteBusiness.mutate(deleteBusinessId)}
               disabled={deleteBusiness.isPending}
             >
               {deleteBusiness.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
-              Delete
+              {t('delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

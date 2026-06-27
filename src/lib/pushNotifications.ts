@@ -152,7 +152,7 @@ async function ensurePushListeners({
       await showMobileNotification({
         title: notification.title ?? data.title ?? 'Village update',
         body: notification.body ?? data.body ?? '',
-        data,
+        data: data as any,
       });
     } catch (error) {
     }

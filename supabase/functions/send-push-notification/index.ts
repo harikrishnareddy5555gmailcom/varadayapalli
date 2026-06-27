@@ -19,6 +19,11 @@ type PushBody = {
   audience?: "registration_admins";
 };
 
+type CategoryPreference = {
+  inApp?: boolean;
+  push?: boolean;
+};
+
 type ServiceAccount = {
   client_email: string;
   private_key: string;
@@ -116,7 +121,8 @@ serve(async (req) => {
     const { data: tokenRows, error: tokenError } = await tokenQuery;
     if (tokenError) throw tokenError;
 
-    const tokens = [...new Set((tokenRows ?? []).map((row: { token: string }) => row.token).filter(Boolean))];
+    const allowedTokenRows = await filterPushRecipients(adminClient, body, tokenRows ?? []);
+    const tokens = [...new Set(allowedTokenRows.map((row: { token: string }) => row.token).filter(Boolean))];
     if (tokens.length === 0) {
       console.log("No push tokens found", {
         villageId: body.villageId ?? null,
@@ -177,6 +183,95 @@ serve(async (req) => {
     return json({ error: error instanceof Error ? error.message : "Push notification failed" }, 500);
   }
 });
+
+async function filterPushRecipients(
+  adminClient: ReturnType<typeof createClient>,
+  body: PushBody,
+  tokenRows: Array<{ token: string; user_id: string }>,
+) {
+  if (tokenRows.length === 0) return tokenRows;
+
+  const category = notificationCategory(body);
+  const villageId = body.villageId ?? null;
+  const userIds = [...new Set(tokenRows.map((row) => row.user_id).filter(Boolean))];
+
+  let villagePreferences: Record<string, CategoryPreference> = {};
+  let villagePushEnabled = true;
+  if (villageId) {
+    try {
+      const { data: settings, error: settingsError } = await adminClient
+        .from("village_notification_settings")
+        .select("push_notifications_enabled, category_preferences")
+        .eq("village_id", villageId)
+        .maybeSingle();
+
+      if (!settingsError && settings) {
+        villagePushEnabled = settings.push_notifications_enabled !== false;
+        villagePreferences = (settings.category_preferences ?? {}) as Record<string, CategoryPreference>;
+      }
+    } catch (e) {
+      console.warn("Could not query village_notification_settings (might be missing):", e);
+    }
+  }
+
+  if (!villagePushEnabled || preferenceEnabled(villagePreferences, category, "push") === false) {
+    return [];
+  }
+
+  let userPreferences: any[] = [];
+  try {
+    let userPreferenceQuery = adminClient
+      .from("user_notification_preferences")
+      .select("user_id, push_notifications_enabled, category_preferences")
+      .in("user_id", userIds);
+
+    if (villageId) {
+      userPreferenceQuery = userPreferenceQuery.eq("village_id", villageId);
+    }
+
+    const { data, error: userPrefsError } = await userPreferenceQuery;
+    if (!userPrefsError && data) {
+      userPreferences = data;
+    }
+  } catch (e) {
+    console.warn("Could not query user_notification_preferences (might be missing):", e);
+  }
+
+  const byUserId = new Map(
+    (userPreferences ?? []).map((row: { user_id: string; push_notifications_enabled?: boolean; category_preferences?: Record<string, CategoryPreference> }) => [
+      row.user_id,
+      row,
+    ]),
+  );
+
+  return tokenRows.filter((row) => {
+    const prefs = byUserId.get(row.user_id);
+    if (prefs?.push_notifications_enabled === false) return false;
+    return preferenceEnabled(prefs?.category_preferences ?? {}, category, "push");
+  });
+}
+
+function notificationCategory(body: PushBody) {
+  const actionUrl = body.actionUrl ?? "";
+  const type = body.type ?? "";
+  const text = `${body.title ?? ""} ${body.message ?? ""}`.toLowerCase();
+
+  if (type === "emergency") return "emergency";
+  if (type === "comment") return "comments";
+  if (type === "complaint_update" || actionUrl.includes("/complaints")) return "complaints";
+  if (type === "project_update" || actionUrl.includes("/projects")) return "projects";
+  if (type === "event" || actionUrl.includes("/events")) return "events";
+  if (type === "new_registration" || text.includes("registration")) return "registrations";
+  if (actionUrl.includes("/polls")) return "polls";
+  if (actionUrl.includes("status=")) return "status";
+  if (/^https?:\/\//i.test(actionUrl) || actionUrl.endsWith(".apk") || actionUrl.includes("/app-releases/")) return "app_updates";
+  if (type === "announcement" || actionUrl.includes("/feed")) return "feed";
+  return "general";
+}
+
+function preferenceEnabled(preferences: Record<string, CategoryPreference>, category: string, channel: "push" | "inApp") {
+  return preferences?.[category]?.[channel] !== false;
+}
 
 async function canSendForVillage(adminClient: ReturnType<typeof createClient>, userId: string, villageId: string) {
   const [{ data: profile }, { data: roles }] = await Promise.all([

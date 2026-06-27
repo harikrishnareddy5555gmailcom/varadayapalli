@@ -122,6 +122,10 @@ export function CricketScoreControls(props: Props) {
   const [activeGroup, setActiveGroup] = React.useState<'runs' | 'extras'>('runs');
   const [showManualEntry, setShowManualEntry] = React.useState(false);
 
+  // Validation States
+  const [setupErrors, setSetupErrors] = React.useState<Record<string, string>>({});
+  const [wicketErrors, setWicketErrors] = React.useState<Record<string, string>>({});
+
   if (!canScores || !isOngoing) return null;
 
   const runActions = scoreActions.filter(action => ['run', 'four', 'six'].includes(action.type));
@@ -151,6 +155,44 @@ export function CricketScoreControls(props: Props) {
     setManualDescription('');
   };
 
+  const handleSaveSetupClick = () => {
+    const errors: Record<string, string> = {};
+    if (!cricketSetup.batting_team_id) errors.batting_team_id = 'Batting team is required';
+    if (!cricketSetup.bowling_team_id) errors.bowling_team_id = 'Bowling team is required';
+    if (!cricketSetup.striker_member_id) errors.striker_member_id = 'Striker is required';
+    if (!cricketSetup.non_striker_member_id) errors.non_striker_member_id = 'Non-striker is required';
+    if (!cricketSetup.bowler_member_id) errors.bowler_member_id = 'Bowler is required';
+
+    setSetupErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      return;
+    }
+    onSaveSetup();
+  };
+
+  const handleConfirmWicket = (e: React.MouseEvent) => {
+    const errors: Record<string, string> = {};
+    if (!outPlayerId) {
+      errors.outPlayer = 'Player Out is required';
+    }
+    if (nextBatsmanCandidates.length > 0 && !nextBatsmanId) {
+      errors.nextBatsman = 'Next Batsman is required';
+    }
+
+    setWicketErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    confirmWicket();
+  };
+
+  const handleWicketCancel = () => {
+    setWicketErrors({});
+    setWicketDialog(false);
+  };
+
   return (
     <>
       <div style={{ borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>
@@ -177,6 +219,7 @@ export function CricketScoreControls(props: Props) {
               <button
                 key={value}
                 onClick={() => setActiveGroup(value)}
+                className="active:scale-95 transition-transform duration-100 cursor-pointer"
                 style={{
                   minHeight: 42,
                   borderRadius: 10,
@@ -184,7 +227,6 @@ export function CricketScoreControls(props: Props) {
                   background: activeGroup === value ? '#dbeafe' : 'var(--background)',
                   color: activeGroup === value ? '#1d4ed8' : 'var(--foreground)',
                   fontWeight: 900,
-                  cursor: 'pointer',
                 }}
               >
                 {label}
@@ -201,7 +243,8 @@ export function CricketScoreControls(props: Props) {
                   key={`${action.type}-${action.points}`}
                   onClick={() => onAction(action)}
                   disabled={!scoreboardReady || waitingForBowlerChange}
-                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 48, padding: '12px 8px', borderRadius: 12, border: 'none', background: action.color, color: '#0f172a', fontWeight: 900, fontSize: 14, cursor: !scoreboardReady || waitingForBowlerChange ? 'not-allowed' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1, transform: isPressed ? 'scale(0.98)' : undefined }}
+                  className="active:scale-95 transition-transform duration-100 cursor-pointer"
+                  style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 48, padding: '12px 8px', borderRadius: 12, border: 'none', background: action.color, color: '#0f172a', fontWeight: 900, fontSize: 14, cursor: !scoreboardReady || waitingForBowlerChange ? 'not-allowed' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1 }}
                 >
                   {isPressed && <Loader2 size={15} className="animate-spin" />}
                   {action.label}
@@ -211,6 +254,7 @@ export function CricketScoreControls(props: Props) {
             <button
               onClick={onWicket}
               disabled={!scoreboardReady || waitingForBowlerChange}
+              className="active:scale-95 transition-transform duration-100 cursor-pointer"
               style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 48, padding: '12px 8px', borderRadius: 12, border: 'none', background: '#ef4444', color: '#fff', fontWeight: 900, fontSize: 14, cursor: !scoreboardReady || waitingForBowlerChange ? 'not-allowed' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange ? 0.5 : 1 }}
             >
               {pendingScoreActionKey === 'wicket:0' && <Loader2 size={15} className="animate-spin" />}
@@ -221,7 +265,8 @@ export function CricketScoreControls(props: Props) {
           <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
             <button
               onClick={() => setShowManualEntry(prev => !prev)}
-              style={{ width: '100%', minHeight: 42, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--background)', color: 'var(--foreground)', fontWeight: 900, cursor: 'pointer' }}
+              className="active:scale-98 transition-transform duration-100 cursor-pointer"
+              style={{ width: '100%', minHeight: 42, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--background)', color: 'var(--foreground)', fontWeight: 900 }}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><SlidersHorizontal size={16} /> Manual Ball Entry</span>
               <ChevronDown size={16} style={{ transform: showManualEntry ? 'rotate(180deg)' : undefined, transition: 'transform .15s' }} />
@@ -254,6 +299,7 @@ export function CricketScoreControls(props: Props) {
                   <button
                     onClick={addManualBall}
                     disabled={!scoreboardReady || waitingForBowlerChange || manualPoints.trim() === ''}
+                    className="active:scale-95 transition-transform duration-100 cursor-pointer"
                     style={{ padding: '10px 16px', borderRadius: 10, border: 'none', background: '#0f172a', color: '#fff', fontWeight: 800, cursor: !scoreboardReady || waitingForBowlerChange || manualPoints.trim() === '' ? 'not-allowed' : 'pointer', opacity: !scoreboardReady || waitingForBowlerChange || manualPoints.trim() === '' ? 0.55 : 1 }}
                   >
                     Add
@@ -270,41 +316,111 @@ export function CricketScoreControls(props: Props) {
           <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800 }}>Batsman And Bowler Management</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
             <Field label="Batting Team">
-              <select style={selectStyle} value={cricketSetup.batting_team_id} onChange={e => setCricketSetup(s => ({ ...s, batting_team_id: e.target.value }))}>
+              <select
+                style={{
+                  ...selectStyle,
+                  borderColor: setupErrors.batting_team_id ? 'var(--destructive)' : undefined,
+                  boxShadow: setupErrors.batting_team_id ? '0 0 0 1px var(--destructive)' : undefined,
+                }}
+                value={cricketSetup.batting_team_id}
+                onChange={e => {
+                  setCricketSetup(s => ({ ...s, batting_team_id: e.target.value }));
+                  if (e.target.value) setSetupErrors(prev => ({ ...prev, batting_team_id: '' }));
+                }}
+              >
                 <option value="">Select batting team</option>
                 {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
+              {setupErrors.batting_team_id && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{setupErrors.batting_team_id}</span>}
             </Field>
             <Field label="Bowling Team">
-              <select style={selectStyle} value={cricketSetup.bowling_team_id} onChange={e => setCricketSetup(s => ({ ...s, bowling_team_id: e.target.value }))}>
+              <select
+                style={{
+                  ...selectStyle,
+                  borderColor: setupErrors.bowling_team_id ? 'var(--destructive)' : undefined,
+                  boxShadow: setupErrors.bowling_team_id ? '0 0 0 1px var(--destructive)' : undefined,
+                }}
+                value={cricketSetup.bowling_team_id}
+                onChange={e => {
+                  setCricketSetup(s => ({ ...s, bowling_team_id: e.target.value }));
+                  if (e.target.value) setSetupErrors(prev => ({ ...prev, bowling_team_id: '' }));
+                }}
+              >
                 <option value="">Select bowling team</option>
                 {teams.filter(t => t.id !== cricketSetup.batting_team_id).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
+              {setupErrors.bowling_team_id && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{setupErrors.bowling_team_id}</span>}
             </Field>
             <Field label="Striker">
-              <select style={selectStyle} value={cricketSetup.striker_member_id} onChange={e => setCricketSetup(s => ({ ...s, striker_member_id: e.target.value }))}>
+              <select
+                style={{
+                  ...selectStyle,
+                  borderColor: setupErrors.striker_member_id ? 'var(--destructive)' : undefined,
+                  boxShadow: setupErrors.striker_member_id ? '0 0 0 1px var(--destructive)' : undefined,
+                }}
+                value={cricketSetup.striker_member_id}
+                onChange={e => {
+                  setCricketSetup(s => ({ ...s, striker_member_id: e.target.value }));
+                  if (e.target.value) setSetupErrors(prev => ({ ...prev, striker_member_id: '' }));
+                }}
+              >
                 <option value="">Select striker</option>
                 {getPlayingMembers(cricketSetup.batting_team_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
+              {setupErrors.striker_member_id && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{setupErrors.striker_member_id}</span>}
             </Field>
             <Field label="Non Striker">
-              <select style={selectStyle} value={cricketSetup.non_striker_member_id} onChange={e => setCricketSetup(s => ({ ...s, non_striker_member_id: e.target.value }))}>
+              <select
+                style={{
+                  ...selectStyle,
+                  borderColor: setupErrors.non_striker_member_id ? 'var(--destructive)' : undefined,
+                  boxShadow: setupErrors.non_striker_member_id ? '0 0 0 1px var(--destructive)' : undefined,
+                }}
+                value={cricketSetup.non_striker_member_id}
+                onChange={e => {
+                  setCricketSetup(s => ({ ...s, non_striker_member_id: e.target.value }));
+                  if (e.target.value) setSetupErrors(prev => ({ ...prev, non_striker_member_id: '' }));
+                }}
+              >
                 <option value="">Select non striker</option>
                 {getPlayingMembers(cricketSetup.batting_team_id).filter(m => m.id !== cricketSetup.striker_member_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
+              {setupErrors.non_striker_member_id && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{setupErrors.non_striker_member_id}</span>}
             </Field>
             <Field label="Current Bowler">
-              <select style={selectStyle} value={cricketSetup.bowler_member_id} onChange={e => setCricketSetup(s => ({ ...s, bowler_member_id: e.target.value }))}>
+              <select
+                style={{
+                  ...selectStyle,
+                  borderColor: setupErrors.bowler_member_id ? 'var(--destructive)' : undefined,
+                  boxShadow: setupErrors.bowler_member_id ? '0 0 0 1px var(--destructive)' : undefined,
+                }}
+                value={cricketSetup.bowler_member_id}
+                onChange={e => {
+                  setCricketSetup(s => ({ ...s, bowler_member_id: e.target.value }));
+                  if (e.target.value) setSetupErrors(prev => ({ ...prev, bowler_member_id: '' }));
+                }}
+              >
                 <option value="">Select bowler</option>
                 {getBowlingMembers(cricketSetup.bowling_team_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
+              {setupErrors.bowler_member_id && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{setupErrors.bowler_member_id}</span>}
             </Field>
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
-            <button onClick={onSaveSetup} disabled={saveCricketSetup.isPending} style={{ padding: '10px 16px', borderRadius: 10, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 800, cursor: 'pointer' }}>
+            <button
+              onClick={handleSaveSetupClick}
+              disabled={saveCricketSetup.isPending}
+              className="active:scale-95 transition-transform duration-100 cursor-pointer"
+              style={{ padding: '10px 16px', borderRadius: 10, background: '#2563eb', color: '#fff', border: 'none', fontWeight: 800 }}
+            >
               {saveCricketSetup.isPending ? 'Saving...' : 'Save Setup'}
             </button>
-            <button onClick={onSwapBatters} disabled={swapBatters.isPending || !cricketSetup.striker_member_id || !cricketSetup.non_striker_member_id} style={{ padding: '10px 16px', borderRadius: 10, background: 'var(--background)', color: 'var(--foreground)', border: '1px solid var(--border)', fontWeight: 800, cursor: 'pointer' }}>
+            <button
+              onClick={onSwapBatters}
+              disabled={swapBatters.isPending || !cricketSetup.striker_member_id || !cricketSetup.non_striker_member_id}
+              className="active:scale-95 transition-transform duration-100 cursor-pointer"
+              style={{ padding: '10px 16px', borderRadius: 10, background: 'var(--background)', color: 'var(--foreground)', border: '1px solid var(--border)', fontWeight: 800 }}
+            >
               Swap Batters
             </button>
           </div>
@@ -322,7 +438,8 @@ export function CricketScoreControls(props: Props) {
               <button
                 onClick={onSaveTarget}
                 disabled={saveTarget.isPending}
-                style={{ padding: '10px 14px', borderRadius: 10, background: '#0f766e', color: '#fff', border: 'none', fontWeight: 800, cursor: 'pointer', opacity: saveTarget.isPending ? 0.55 : 1 }}
+                className="active:scale-95 transition-transform duration-100 cursor-pointer"
+                style={{ padding: '10px 14px', borderRadius: 10, background: '#0f766e', color: '#fff', border: 'none', fontWeight: 800, opacity: saveTarget.isPending ? 0.55 : 1 }}
               >
                 {saveTarget.isPending ? 'Saving...' : 'Save Target'}
               </button>
@@ -330,7 +447,8 @@ export function CricketScoreControls(props: Props) {
             <button
               onClick={onEndInnings}
               disabled={!canEndInnings || endInnings.isPending}
-              style={{ marginTop: 10, padding: '10px 16px', borderRadius: 10, background: '#0891b2', color: '#fff', border: 'none', fontWeight: 800, cursor: 'pointer', opacity: !canEndInnings || endInnings.isPending ? 0.55 : 1 }}
+              className="active:scale-95 transition-transform duration-100 cursor-pointer"
+              style={{ marginTop: 10, padding: '10px 16px', borderRadius: 10, background: '#0891b2', color: '#fff', border: 'none', fontWeight: 800, opacity: !canEndInnings || endInnings.isPending ? 0.55 : 1 }}
             >
               {endInnings.isPending ? 'Switching...' : inningsSwitchLabel}
             </button>
@@ -338,7 +456,7 @@ export function CricketScoreControls(props: Props) {
         </div>
       </div>
 
-      <AlertDialog open={wicketDialog} onOpenChange={(open) => !open && setWicketDialog(false)}>
+      <AlertDialog open={wicketDialog} onOpenChange={(open) => !open && handleWicketCancel()}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Record Wicket</AlertDialogTitle>
@@ -351,17 +469,41 @@ export function CricketScoreControls(props: Props) {
               </select>
             </Field>
             <Field label="Player Out">
-              <select style={selectStyle} value={outPlayerId} onChange={e => setOutPlayerId(e.target.value)}>
+              <select
+                style={{
+                  ...selectStyle,
+                  borderColor: wicketErrors.outPlayer ? 'var(--destructive)' : undefined,
+                  boxShadow: wicketErrors.outPlayer ? '0 0 0 1px var(--destructive)' : undefined,
+                }}
+                value={outPlayerId}
+                onChange={e => {
+                  setOutPlayerId(e.target.value);
+                  if (e.target.value) setWicketErrors(prev => ({ ...prev, outPlayer: '' }));
+                }}
+              >
                 <option value="">Select player</option>
                 {battingCandidates.map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
+              {wicketErrors.outPlayer && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{wicketErrors.outPlayer}</span>}
             </Field>
             {nextBatsmanCandidates.length > 0 ? (
               <Field label="Next Batsman">
-                <select style={selectStyle} value={nextBatsmanId} onChange={e => setNextBatsmanId(e.target.value)}>
+                <select
+                  style={{
+                    ...selectStyle,
+                    borderColor: wicketErrors.nextBatsman ? 'var(--destructive)' : undefined,
+                    boxShadow: wicketErrors.nextBatsman ? '0 0 0 1px var(--destructive)' : undefined,
+                  }}
+                  value={nextBatsmanId}
+                  onChange={e => {
+                    setNextBatsmanId(e.target.value);
+                    if (e.target.value) setWicketErrors(prev => ({ ...prev, nextBatsman: '' }));
+                  }}
+                >
                   <option value="">Select next batsman</option>
                   {nextBatsmanCandidates.map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
                 </select>
+                {wicketErrors.nextBatsman && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{wicketErrors.nextBatsman}</span>}
               </Field>
             ) : (
               <div style={{ padding: 12, borderRadius: 12, background: '#fee2e2', border: '1px solid #fecaca', color: '#991b1b', fontSize: 13, fontWeight: 700 }}>
@@ -370,8 +512,8 @@ export function CricketScoreControls(props: Props) {
             )}
           </div>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmWicket} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+            <AlertDialogCancel onClick={handleWicketCancel}>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={handleConfirmWicket} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
               Confirm Wicket
             </AlertDialogAction>
           </AlertDialogFooter>

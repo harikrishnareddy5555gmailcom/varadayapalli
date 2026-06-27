@@ -1,21 +1,20 @@
 import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-function isWindows() {
-  return process.platform === 'win32';
-}
-
 export function sanitizeBuildArgs(args) {
-  return args.filter((arg) => arg !== 'passed' && arg !== '--passed');
+  const strayTokenPattern = /^(?:passed\.?|--passed\.?)$/i;
+
+  return args.filter((arg) => !strayTokenPattern.test(arg));
 }
 
 export function runBuild(args = process.argv.slice(2)) {
   const viteArgs = sanitizeBuildArgs(args);
-  const command = isWindows() ? 'npx.cmd' : 'npx';
+  const viteBin = resolve(process.cwd(), 'node_modules', 'vite', 'bin', 'vite.js');
 
-  const result = spawnSync(command, ['vite', 'build', ...viteArgs], {
+  const result = spawnSync(process.execPath, [viteBin, 'build', ...viteArgs], {
     stdio: 'inherit',
-    shell: true,
+    shell: false,
   });
 
   if (result.error) {

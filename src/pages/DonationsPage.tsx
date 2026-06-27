@@ -2564,7 +2564,7 @@ const DonationDialog: React.FC<{
 
   const upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]; if (!file) return; setUploading(true);
-    try { const compressed = await compressImage(file, 'proof'); const path = `donations/${villageId}/${Date.now()}.jpg`; const { error } = await supabase.storage.from('donation-proofs').upload(path, compressed, { upsert: true }); if (error) throw error; set('proof_url', supabase.storage.from('donation-proofs').getPublicUrl(path).data.publicUrl); toast.success('రుజువు అప్‌లోడ్ అయింది'); }
+    try { const compressed = await compressImage(file, 'proof'); const publicUrl = await uploadFile(compressed); set('proof_url', publicUrl); toast.success('రుజువు అప్‌లోడ్ అయింది'); }
     catch (err: any) { toast.error('Upload failed: ' + err.message); } finally { setUploading(false); }
   };
 
@@ -2662,7 +2662,13 @@ const ExpenseDialog: React.FC<{
 
   const upload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]; if (!file) return; setUploading(true);
-    try { const compressed = await compressImage(file, 'proof'); const path = `expenses/${villageId}/${Date.now()}.jpg`; const { error } = await supabase.storage.from('donation-proofs').upload(path, compressed, { upsert: true }); if (error) throw error; set('proof_url', supabase.storage.from('donation-proofs').getPublicUrl(path).data.publicUrl); toast.success('రుజువు అప్‌లోడ్ అయింది'); }
+    try {
+      const isPdf = file.type === 'application/pdf';
+      const uploadedFile = isPdf ? file : await compressImage(file, 'proof');
+      const publicUrl = await uploadFile(uploadedFile);
+      set('proof_url', publicUrl);
+      toast.success('రుజువు అప్‌లోడ్ అయింది');
+    }
     catch (err: any) { toast.error('Upload failed: ' + err.message); } finally { setUploading(false); }
   };
 
@@ -2747,7 +2753,7 @@ const CampaignDialog: React.FC<{
 
   const uploadImgs = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? []).slice(0, 3 - form.image_urls.length); if (!files.length) return; setUploading(true);
-    try { const urls: string[] = []; for (const f of files) { const c = await compressImage(f, 'post'); const path = `campaigns/${villageId}/${Date.now()}-${Math.random().toString(36).slice(2)}.jpg`; const { error } = await supabase.storage.from('post-media').upload(path, c, { upsert: false }); if (error) throw error; urls.push(supabase.storage.from('post-media').getPublicUrl(path).data.publicUrl); } set('image_urls', [...form.image_urls, ...urls].slice(0, 3)); toast.success(`${urls.length} చిత్రాలు అప్‌లోడ్ అయ్యాయి`); }
+    try { const urls: string[] = []; for (const f of files) { const c = await compressImage(f, 'post'); const publicUrl = await uploadFile(c); urls.push(publicUrl); } set('image_urls', [...form.image_urls, ...urls].slice(0, 3)); toast.success(`${urls.length} చిత్రాలు అప్‌లోడ్ అయ్యాయి`); }
     catch (err: any) { toast.error('Upload failed: ' + err.message); } finally { setUploading(false); }
   };
 
@@ -2853,11 +2859,37 @@ const DonationsPageInner: React.FC = () => {
 
   const addDon    = useMutation({ mutationFn: async (d: Record<string, unknown>) => { const { error } = await supabase.from('donations').insert({ ...d, village_id: villageId!, added_by: profile!.user_id }); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['dons', villageId] }); toast.success(T.donationAdded); setDonDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });
   const updDon    = useMutation({ mutationFn: async ({ id, data }: { id: string; data: Record<string, unknown> }) => { const { error } = await supabase.from('donations').update(data).eq('id', id); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['dons', villageId] }); toast.success(T.donationUpdated); setDonDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });
-  const delDon    = useMutation({ mutationFn: async (id: string) => { const { error } = await supabase.from('donations').delete().eq('id', id); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['dons', villageId] }); toast.success(T.donationDeleted); setDelTarget(null); }, onError: (e: Error) => toast.error(e.message) });
+  const delDon    = useMutation({
+    mutationFn: async (id: string) => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error('Please sign in again.');
+      const { data, error } = await supabase.functions.invoke('donation-campaign-delete', {
+        body: { donationId: id },
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['dons', villageId] }); toast.success(T.donationDeleted); setDelTarget(null); },
+    onError: (e: Error) => toast.error(e.message)
+  });
 
   const addExp    = useMutation({ mutationFn: async (d: Record<string, unknown>) => { const { error } = await supabase.from('expenses').insert({ ...d, village_id: villageId!, responsible_admin: profile!.user_id }); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['exps', villageId] }); toast.success(T.expenseAdded); setExpDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });
   const updExp    = useMutation({ mutationFn: async ({ id, data }: { id: string; data: Record<string, unknown> }) => { const { error } = await supabase.from('expenses').update(data).eq('id', id); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['exps', villageId] }); toast.success(T.expenseUpdated); setExpDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });
-  const delExp    = useMutation({ mutationFn: async (id: string) => { const { error } = await supabase.from('expenses').delete().eq('id', id); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['exps', villageId] }); toast.success(T.expenseDeleted); setDelTarget(null); }, onError: (e: Error) => toast.error(e.message) });
+  const delExp    = useMutation({
+    mutationFn: async (id: string) => {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error('Please sign in again.');
+      const { data, error } = await supabase.functions.invoke('donation-campaign-delete', {
+        body: { expenseId: id },
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+    },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['exps', villageId] }); toast.success(T.expenseDeleted); setDelTarget(null); },
+    onError: (e: Error) => toast.error(e.message)
+  });
 
   const addCamp   = useMutation({ mutationFn: async (d: Record<string, unknown>) => { const { error } = await supabase.from('donation_campaigns').insert({ ...d, village_id: villageId!, created_by: profile!.user_id, is_active: true }); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['camps', villageId] }); toast.success(T.campaignCreated); setCampDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });
   const updCamp   = useMutation({ mutationFn: async ({ id, data }: { id: string; data: Record<string, unknown> }) => { const { error } = await supabase.from('donation_campaigns').update(data).eq('id', id); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['camps', villageId] }); toast.success(T.campaignUpdated); setCampDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });

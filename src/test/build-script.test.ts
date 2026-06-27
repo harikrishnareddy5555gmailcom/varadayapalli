@@ -7,6 +7,10 @@ describe('sanitizeBuildArgs', () => {
     expect(sanitizeBuildArgs(['passed'])).toEqual([]);
   });
 
+  it('ignores the trailing-period variant from terminal history', () => {
+    expect(sanitizeBuildArgs(['passed.'])).toEqual([]);
+  });
+
   it('keeps real Vite build options intact', () => {
     expect(sanitizeBuildArgs(['--mode', 'production'])).toEqual(['--mode', 'production']);
   });

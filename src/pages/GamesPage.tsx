@@ -16,6 +16,7 @@ import { useVillage } from '@/contexts/VillageContext';
 import { supabase } from '@/services/supabaseService';
 import { toast } from 'sonner';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
+import { useTranslation } from '@/contexts/LanguageContext';
 import { CricketMatchPage } from '@/components/games/cricket/CricketMatchPage';
 import { CricketBallEditDraft } from '@/components/games/cricket/types';
 import { KabaddiMatchPage } from '@/components/games/kabaddi/KabaddiMatchPage';
@@ -382,6 +383,7 @@ type Screen =
 
 const GamesPage: React.FC = () => {
   const { user, role } = useAuth();
+  const { t } = useTranslation();
   const { currentVillage } = useVillage();
   const qc = useQueryClient();
   const villageId = currentVillage?.id ?? null;
@@ -547,7 +549,7 @@ const GamesPage: React.FC = () => {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
         <div>
           <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.03em', margin: 0 }}>🎪 Village Games</h1>
-          <p style={{ fontSize: 13, color: 'var(--muted-foreground)', margin: '2px 0 0' }}>Festival match management</p>
+          <p style={{ fontSize: 13, color: 'var(--muted-foreground)', margin: '2px 0 0' }}>{t('gamesSub')}</p>
         </div>
         {isAdminLevel && (
           <button
@@ -558,14 +560,14 @@ const GamesPage: React.FC = () => {
               border: 'none', borderRadius: 12, fontWeight: 700, fontSize: 14, cursor: 'pointer',
             }}
           >
-            <Plus size={16} /> New Game
+            <Plus size={16} /> {t('newGame')}
           </button>
         )}
       </div>
 
       {/* Stats row */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 20 }}>
-        {([['ongoing', '🟢 Live', '#22c55e'], ['planned', '🟡 Upcoming', '#f59e0b'], ['completed', '✓ Done', '#6b7280']] as const).map(([status, label, color]) => (
+        {([['ongoing', '🟢 ' + t('live'), '#22c55e'], ['planned', '🟡 ' + t('upcoming'), '#f59e0b'], ['completed', '✓ ' + t('done'), '#6b7280']] as const).map(([status, label, color]) => (
           <div key={status} style={{ padding: '12px 14px', borderRadius: 14, border: `1.5px solid ${color}30`, background: `${color}08`, textAlign: 'center' }}>
             <div style={{ fontSize: 22, fontWeight: 900, color }}>{games.filter(g => g.status === status).length}</div>
             <div style={{ fontSize: 12, color: 'var(--muted-foreground)', fontWeight: 600 }}>{label}</div>
@@ -575,7 +577,7 @@ const GamesPage: React.FC = () => {
 
       {/* Filter tabs */}
       <div style={{ display: 'flex', gap: 8, marginBottom: 20, overflowX: 'auto', padding: '2px 2px 8px' }}>
-        {([['all', 'All'], ['ongoing', '● Live'], ['planned', 'Upcoming'], ['completed', 'Completed']] as const).map(([v, l]) => (
+        {([['all', t('all')], ['ongoing', '● ' + t('live')], ['planned', t('upcoming')], ['completed', t('completed')]] as const).map(([v, l]) => (
           <button key={v} onClick={() => setStatusFilter(v)} style={{
             padding: '9px 16px', borderRadius: 999, fontWeight: 800, fontSize: 13, minHeight: 38,
             border: '1.5px solid', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'all .15s',
@@ -589,12 +591,12 @@ const GamesPage: React.FC = () => {
 
       {/* Games list */}
       {gamesQuery.isLoading ? (
-        <p style={{ color: 'var(--muted-foreground)', textAlign: 'center', marginTop: 60 }}>Loading games…</p>
+        <p style={{ color: 'var(--muted-foreground)', textAlign: 'center', marginTop: 60 }}>{t('loadingGames')}</p>
       ) : filteredGames.length === 0 ? (
         <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--muted-foreground)' }}>
           <div style={{ fontSize: 48, marginBottom: 12 }}>🏆</div>
-          <p style={{ fontWeight: 600 }}>No games found</p>
-          <p style={{ fontSize: 13 }}>{isAdminLevel ? 'Create your first game!' : 'Check back soon for live matches.'}</p>
+          <p style={{ fontWeight: 600 }}>{t('noGamesFound')}</p>
+          <p style={{ fontSize: 13 }}>{isAdminLevel ? t('createFirstGame') : t('checkBackSoon')}</p>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -654,7 +656,7 @@ const GamesPage: React.FC = () => {
                     </div>
                   ) : (
                     <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 12, background: 'var(--muted)', fontSize: 13, color: 'var(--muted-foreground)' }}>
-                      No teams added yet
+                      {t('noTeamsYet')}
                     </div>
                   )}
 
@@ -667,7 +669,7 @@ const GamesPage: React.FC = () => {
                         border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                       }}
                     >
-                      {game.status === 'ongoing' ? <><Radio size={14} /> View Live</> : <><ChevronRight size={14} /> Open Match</>}
+                      {game.status === 'ongoing' ? <><Radio size={14} /> {t('viewLive')}</> : <><ChevronRight size={14} /> {t('openMatch')}</>}
                     </button>
                     {canEditGameCard && (
                       <>
@@ -686,13 +688,13 @@ const GamesPage: React.FC = () => {
       <AlertDialog open={isDeleteDialogOpen} onOpenChange={open => !open && closeDeleteDialog()}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Delete this game?</AlertDialogTitle>
-            <AlertDialogDescription>All teams, players, scores, commentary, and permissions will be permanently removed.</AlertDialogDescription>
+            <AlertDialogTitle>{t('deleteGameTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('deleteGameConfirmDesc')}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteGame.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogCancel disabled={deleteGame.isPending}>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={e => { e.preventDefault(); if (deleteGameId) deleteGame.mutate(deleteGameId); }}>
-              {deleteGame.isPending ? 'Deleting…' : 'Delete Game'}
+              {deleteGame.isPending ? t('loading') : t('delete')}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -708,6 +710,7 @@ const GameCreateScreen: React.FC<{
   onBack: () => void; onSaved: (id: string) => void;
 }> = ({ editing, villageId, userId, onBack, onSaved }) => {
   const qc = useQueryClient();
+  const { t } = useTranslation();
   const [form, setForm] = React.useState({
     title: editing?.title ?? '',
     game_type: editing?.game_type ?? 'kabaddi',
@@ -769,11 +772,11 @@ const GameCreateScreen: React.FC<{
   return (
     <div style={{ maxWidth: 620, margin: '0 auto', padding: '16px 12px 80px' }}>
       <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted-foreground)', fontWeight: 600, fontSize: 14, marginBottom: 20, padding: 0 }}>
-        <ArrowLeft size={16} /> Dashboard
+        <ArrowLeft size={16} /> {t('back')}
       </button>
 
       <h2 style={{ fontSize: 22, fontWeight: 800, margin: '0 0 24px', letterSpacing: '-0.02em' }}>
-        {editing ? '✏️ Edit Game' : '🆕 Create New Game'}
+        {editing ? '✏️ ' + t('editGame') : '🆕 ' + t('newGame')}
       </h2>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
@@ -830,7 +833,7 @@ const GameCreateScreen: React.FC<{
 
         <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
           <button onClick={onBack} style={{ flex: 1, padding: '12px 0', borderRadius: 12, border: '1.5px solid var(--border)', background: 'var(--background)', fontWeight: 700, cursor: 'pointer' }}>
-            Cancel
+            {t('cancel')}
           </button>
           <button
             onClick={() => save.mutate()}
@@ -841,7 +844,7 @@ const GameCreateScreen: React.FC<{
               fontWeight: 700, fontSize: 15, cursor: 'pointer', opacity: !form.title.trim() ? 0.5 : 1,
             }}
           >
-            {save.isPending ? 'Saving…' : editing ? 'Save Changes' : '→ Create & Add Teams'}
+            {save.isPending ? t('loading') : editing ? t('saveChanges') : '→ ' + t('createMatch')}
           </button>
         </div>
       </div>
@@ -858,6 +861,7 @@ const MatchScreen: React.FC<{
   userId: string; isAdminLevel: boolean; isSuperAdmin: boolean; now: number;
 }> = ({ game, tab, onTabChange, onBack, onEdit, onDelete, userId, isAdminLevel, isSuperAdmin, now }) => {
   const qc = useQueryClient();
+  const { t } = useTranslation();
 
   const teamsQuery = useQuery({
     queryKey: ['game-teams', game.id],
@@ -1296,19 +1300,19 @@ const MatchScreen: React.FC<{
   });
 
   const TABS = [
-    { key: 'live', label: '📊 Scoreboard' },
-    { key: 'teams', label: '🛡️ Teams' },
-    { key: 'players', label: '👤 Players' },
-    { key: 'commentary', label: '🎙️ Commentary' },
-    { key: 'memories', label: 'Memories' },
-    ...(canGrantPermissions ? [{ key: 'permissions', label: '🔑 Permissions' }] : []),
-    { key: 'result', label: 'Result' },
+    { key: 'live', label: '📊 ' + t('scoreboard') },
+    { key: 'teams', label: '🛡️ ' + t('teams') },
+    { key: 'players', label: '👤 ' + t('players') },
+    { key: 'commentary', label: '🎙️ ' + t('commentary') },
+    { key: 'memories', label: t('memories') },
+    ...(canGrantPermissions ? [{ key: 'permissions', label: '🔑 ' + t('permissions') }] : []),
+    { key: 'result', label: t('result') },
   ];
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto', padding: '16px 12px 80px' }}>
       <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted-foreground)', fontWeight: 600, fontSize: 14, marginBottom: 16, padding: 0 }}>
-        <ArrowLeft size={16} /> All Games
+        <ArrowLeft size={16} /> {t('allGames')}
       </button>
 
       <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 4 }}>
@@ -1603,7 +1607,7 @@ const LiveTab: React.FC<{
   cricketPlayerStats: CricketPlayerStatsRow[]; kabaddiState: KabaddiStateRow | null; commentary: CommentaryRow[]; villageMembers: VillageMember[];
   canScores: boolean; canCommentary: boolean; userId: string; qc: ReturnType<typeof useQueryClient>; now: number;
 }> = ({ game, teams, scores, timer, timerSecs, members, cricketState, cricketPlayerStats, kabaddiState, commentary, villageMembers, canScores, canCommentary, userId, qc, now }) => {
-
+  const { t } = useTranslation();
   const [selectedTeamId, setSelectedTeamId] = React.useState<string>('');
   // Wicket dialog state
   const [wicketDialog, setWicketDialog] = React.useState(false);
@@ -2807,7 +2811,7 @@ const LiveTab: React.FC<{
             </Field>
           </div>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t('cancel')}</AlertDialogCancel>
             <AlertDialogAction onClick={confirmWicket} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
               Confirm Wicket
                 </AlertDialogAction>
@@ -2892,6 +2896,7 @@ const CustomScoreInput: React.FC<{
 const TeamsTab: React.FC<{
   game: GameRow; teams: TeamRow[]; canTeams: boolean; userId: string; qc: ReturnType<typeof useQueryClient>;
 }> = ({ game, teams, canTeams, userId, qc }) => {
+  const { t } = useTranslation();
   const [form, setForm] = React.useState({ name: '', captain_name: '', color_tag: TEAM_COLORS[0] });
   const [editId, setEditId] = React.useState<string | null>(null);
 
@@ -3075,6 +3080,7 @@ const PlayersTab: React.FC<{
   game: GameRow; teams: TeamRow[]; members: MemberRow[];
   canTeams: boolean; userId: string; qc: ReturnType<typeof useQueryClient>;
 }> = ({ game, teams, members, canTeams, userId, qc }) => {
+  const { t } = useTranslation();
   const [drafts, setDrafts] = React.useState<Record<string, { member_name: string; role: string; jersey_number: string }>>({});
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editDraft, setEditDraft] = React.useState({ member_name: '', role: 'player', jersey_number: '' });
@@ -3286,6 +3292,7 @@ const CommentaryTab: React.FC<{
   villageMembers: VillageMember[]; canCommentary: boolean;
   userId: string; qc: ReturnType<typeof useQueryClient>;
 }> = ({ game, teams, commentary, villageMembers, canCommentary, userId, qc }) => {
+  const { t } = useTranslation();
   const [text, setText] = React.useState('');
   const [teamId, setTeamId] = React.useState('');
 
@@ -3361,6 +3368,7 @@ const GameMemoriesTab: React.FC<{
   game: GameRow; memories: GameMemoryRow[]; villageMembers: VillageMember[];
   canMemories: boolean; canManage: boolean; userId: string; qc: ReturnType<typeof useQueryClient>;
 }> = ({ game, memories, villageMembers, canMemories, canManage, userId, qc }) => {
+  const { t } = useTranslation();
   const [description, setDescription] = React.useState('');
   const [file, setFile] = React.useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = React.useState(0);
@@ -3488,6 +3496,7 @@ const PermissionsTab: React.FC<{
   game: GameRow; permissions: PermissionRow[]; villageMembers: VillageMember[];
   userId: string; isAdminLevel: boolean; qc: ReturnType<typeof useQueryClient>;
 }> = ({ game, permissions, villageMembers, userId, qc }) => {
+  const { t } = useTranslation();
   const [search, setSearch] = React.useState('');
   const [assignedSearch, setAssignedSearch] = React.useState('');
   const [memberPickerOpen, setMemberPickerOpen] = React.useState(false);
@@ -3723,6 +3732,7 @@ const ResultTab: React.FC<{
   game: GameRow; teams: TeamRow[]; scores: ScoreRow[]; members: MemberRow[];
   canEditResult: boolean; qc: ReturnType<typeof useQueryClient>;
 }> = ({ game, teams, scores, members, canEditResult, qc }) => {
+  const { t } = useTranslation();
   const getTotal = (teamId: string) =>
     (teams.find(t => t.id === teamId)?.score_adjustment ?? 0) +
     scores.filter(s => s.team_id === teamId).reduce((sum, s) => sum + Number(s.points || 0), 0);
@@ -3763,7 +3773,7 @@ const ResultTab: React.FC<{
       {canEditResult && (
         <Card>
           <div style={{ padding: '18px 20px' }}>
-            <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>Edit Result</h3>
+            <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>{t('editResult')}</h3>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10 }}>
               <select style={selectStyle} value={resultDraft} onChange={e => setResultDraft(e.target.value)}>
                 <option value="">Auto by score</option>
@@ -3809,7 +3819,7 @@ const ResultTab: React.FC<{
 
       <Card>
         <div style={{ padding: '18px 20px' }}>
-          <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>📊 Final Scores</h3>
+          <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>📊 {t('finalScores')}</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             {[...teams].sort((a, b) => getTotal(b.id) - getTotal(a.id)).map((team, i) => {
               const total = getTotal(team.id);
@@ -3844,7 +3854,7 @@ const ResultTab: React.FC<{
 
       <Card>
         <div style={{ padding: '18px 20px' }}>
-          <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>📋 Match Summary</h3>
+          <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>📋 {t('matchSummary')}</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
               <span style={{ color: 'var(--muted-foreground)' }}>Game Type</span>

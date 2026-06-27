@@ -66,7 +66,7 @@ const formatActiveHours = (seconds?: number | null) => {
 //   user:        'bg-muted text-muted-foreground border-border',
 // };
   const ROLE_BADGE: Record<string, string> = {
-    super_admin: 'bg-purple-100 text-purple-700 border-purple-300',
+    super_admin: 'bg-blue-100 text-blue-700 border-blue-300',
     admin: 'bg-blue-100 text-blue-700 border-blue-300',
     moderator: 'bg-yellow-100 text-yellow-700 border-yellow-300',
     user: 'bg-gray-100 text-gray-700 border-gray-300',
@@ -177,7 +177,7 @@ const UserManagementPage: React.FC = () => {
 
   const toggleRegistrationRecipient = useMutation({
     mutationFn: async ({ userId, enabled }: { userId: string; enabled: boolean; userName?: string }) => {
-      if (!isSuperAdmin) throw new Error('Only super admins can change registration alerts');
+      if (!isSuperAdmin) throw new Error('Only admins can change registration alerts');
       if (!currentVillage?.id) throw new Error('Select a village first');
 
       if (enabled) {
@@ -475,7 +475,7 @@ const UserManagementPage: React.FC = () => {
             <div className="mb-3 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="text-sm font-semibold text-foreground">New Registration Alerts</h2>
-                <p className="text-xs text-muted-foreground">Super admins always get alerts. Choose active admins who should also receive them.</p>
+                <p className="text-xs text-muted-foreground">Admins always get alerts. Choose active admins who should also receive them.</p>
               </div>
               {recipientsLoading && <Loader2 size={16} className="animate-spin text-muted-foreground" />}
             </div>
@@ -579,7 +579,7 @@ const UserManagementPage: React.FC = () => {
                       <p className="font-semibold text-sm text-foreground truncate max-w-[140px] sm:max-w-none">{u.full_name}</p>
                       {isFemale && <span className="text-xs text-pink-500">♀</span>}
                       <Badge className={cn('text-[9px] px-1.5 py-0 h-4 border flex-shrink-0', ROLE_BADGE[topRole] ?? ROLE_BADGE.user)}>
-                        {topRole === 'super_admin'? 'Admin': topRole === 'admin'? '👑 Admin': topRole === 'moderator'? '🛡 Moderator': 'User'}
+                        {(topRole === 'super_admin' || topRole === 'admin') ? '👑 Admin' : topRole === 'moderator' ? '🛡 Moderator' : 'User'}
                       </Badge>
                       {u.role_change_locked && topRole === 'admin' && (
                         <Badge className="text-[9px] px-1.5 py-0 h-4 border flex-shrink-0 bg-amber-100 text-amber-700 border-amber-300">

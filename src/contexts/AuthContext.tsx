@@ -510,7 +510,7 @@
 
 // export const useAuth = () => useContext(AuthContext);
 
-import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/services/supabaseService';
 import type { Database } from '@/integrations/supabase/types';
@@ -587,7 +587,7 @@ interface SignUpData {
   password: string;
   email: string;
   gender?: string;
-  villageId: string; // ✅ ADDED
+  villageId: string;
 }
 
 interface AuthContextType {
@@ -619,10 +619,34 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const cachedSnapshotRef = useRef<AuthSnapshot | null>(readAuthSnapshot());
   const initialSnapshot = cachedSnapshotRef.current;
 
-  const [user, setUser] = useState<User | null>(initialSnapshot?.user ?? null);
-  const [session, setSession] = useState<Session | null>(initialSnapshot?.session ?? null);
-  const [profile, setProfile] = useState<Profile | null>(initialSnapshot?.profile ?? null);
-  const [role, setRole] = useState<AppRole | null>(initialSnapshot?.role ?? null);
+  const [user, setUserState] = useState<User | null>(initialSnapshot?.user ?? null);
+  const userRef = useRef<User | null>(initialSnapshot?.user ?? null);
+  const setUser = useCallback((u: User | null) => {
+    userRef.current = u;
+    setUserState(u);
+  }, []);
+
+  const [session, setSessionState] = useState<Session | null>(initialSnapshot?.session ?? null);
+  const sessionRef = useRef<Session | null>(initialSnapshot?.session ?? null);
+  const setSession = useCallback((s: Session | null) => {
+    sessionRef.current = s;
+    setSessionState(s);
+  }, []);
+
+  const [profile, setProfileState] = useState<Profile | null>(initialSnapshot?.profile ?? null);
+  const profileRef = useRef<Profile | null>(initialSnapshot?.profile ?? null);
+  const setProfile = useCallback((p: Profile | null) => {
+    profileRef.current = p;
+    setProfileState(p);
+  }, []);
+
+  const [role, setRoleState] = useState<AppRole | null>(initialSnapshot?.role ?? null);
+  const roleRef = useRef<AppRole | null>(initialSnapshot?.role ?? null);
+  const setRole = useCallback((r: AppRole | null) => {
+    roleRef.current = r;
+    setRoleState(r);
+  }, []);
+
   const [loading, setLoading] = useState<boolean>(() => !(initialSnapshot?.user && isOffline()));
 
   const mountedRef = useRef(true);
@@ -643,7 +667,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [profile, role, session, user]);
 
   // ================= FETCH PROFILE =================
-  const fetchProfile = async (userId: string) => {
+  const fetchProfile = useCallback(async (userId: string) => {
     try {
       const [profileRes, rolesRes] = await Promise.all([
         supabase.from('profiles').select('*').eq('user_id', userId).maybeSingle(),
@@ -685,11 +709,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(null);
       setRole(null);
     }
-  };
+  }, [setProfile, setRole]);
 
-  const refreshProfile = async () => {
+  const refreshProfile = useCallback(async () => {
     if (user) await fetchProfile(user.id);
-  };
+  }, [user, fetchProfile]);
 
   // ================= AUTH INIT =================
   useEffect(() => {
@@ -751,14 +775,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         if (event === 'INITIAL_SESSION') return;
 
-        if (event === 'TOKEN_REFRESHED') {
+        const currentSession = sessionRef.current;
+        const currentUser = userRef.current;
+
+        const sessionChanged = session?.access_token !== currentSession?.access_token;
+        const userChanged = session?.user?.id !== currentUser?.id;
+
+        if (sessionChanged || userChanged) {
           setSession(session);
           setUser(session?.user ?? null);
-          return;
         }
-
-        setSession(session);
-        setUser(session?.user ?? null);
 
         if (event === 'SIGNED_OUT') {
           if (isOffline() && cachedSnapshotRef.current?.user) {
@@ -777,9 +803,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
 
         if (session?.user) {
-          setTimeout(() => {
-            fetchProfile(session.user.id);
-          }, 1200);
+          if (userChanged || !profileRef.current) {
+            setTimeout(() => {
+              if (mountedRef.current && userRef.current?.id === session.user.id) {
+                fetchProfile(session.user.id);
+              }
+            }, 1200);
+          }
           setLoading(false);
           return;
         }
@@ -795,10 +825,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearTimeout(timeout);
       subscription.unsubscribe();
     };
-  }, []);
+  }, [fetchProfile, setSession, setUser, setProfile, setRole]);
 
   // ================= SIGN UP =================
-  const signUp = async ({
+  const signUp = useCallback(async ({
     fullName,
     mobileNumber,
     password,
@@ -908,10 +938,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       return { error: err as Error };
     }
-  };
+  }, []);
 
   // ================= SIGN IN =================
-  const signIn = async (mobile: string, password: string) => {
+  const signIn = useCallback(async (mobile: string, password: string) => {
     try {
       const fakeEmail = `${mobile}@villageconnect.app`;
 
@@ -950,10 +980,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (err) {
       return { error: err as Error };
     }
-  };
+  }, []);
 
   // ================= SIGN OUT =================
-  const signOut = async () => {
+  const signOut = useCallback(async () => {
     try {
       await supabase.auth.signOut();
     } finally {
@@ -964,22 +994,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(null);
       setRole(null);
     }
-  };
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      user,
+      session,
+      profile,
+      role,
+      loading,
+      signUp,
+      signIn,
+      signOut,
+      refreshProfile,
+    }),
+    [user, session, profile, role, loading, signUp, signIn, signOut, refreshProfile]
+  );
 
   return (
-    <AuthContext.Provider
-      value={{
-        user,
-        session,
-        profile,
-        role,
-        loading,
-        signUp,
-        signIn,
-        signOut,
-        refreshProfile,
-      }}
-    >
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

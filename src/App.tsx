@@ -8,6 +8,7 @@ import { Capacitor } from "@capacitor/core";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { VillageProvider } from "@/contexts/VillageContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
+import { LanguageProvider } from "@/contexts/LanguageContext";
 import { AppLayout } from "@/components/layout/AppLayout";
 import { Fingerprint, Loader2, LockKeyhole } from "lucide-react";
 import { toast } from "sonner";
@@ -65,6 +66,7 @@ const VillagePaymentSettingsPage = React.lazy(() => import("@/pages/admin/Villag
 const SharePostRedirectPage = React.lazy(() => import("@/pages/SharePostRedirectPage"));
 const GamesPage = React.lazy(() => import("@/pages/GamesPage"));
 const DocumentsPage = React.lazy(() => import("@/pages/DocumentsPage"));
+const AiAssistantPage = React.lazy(() => import("@/pages/AiAssistantPage"));
 
 const QUERY_CACHE_STORAGE_KEY = "vc-query-cache:v1";
 const QUERY_CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7;
@@ -165,17 +167,19 @@ restorePersistedQueryCache(queryClient);
 
 const LoadingScreen = () => (
   <div className="flex items-center justify-center min-h-screen" style={{ background: "hsl(120 20% 97%)" }}>
-    <div className="flex flex-col items-center gap-4">
-      <Loader2 size={36} className="animate-spin" style={{ color: "hsl(142 70% 30%)" }} />
-      <p style={{ color: "hsl(140 15% 45%)", fontSize: "0.875rem" }}>Loading Village Connect...</p>
+    <div className="flex flex-col items-center gap-4 animate-pop-3d">
+      <div className="animate-float-3d">
+        <Loader2 size={44} className="animate-spin-slow" style={{ color: "hsl(142 70% 30%)" }} />
+      </div>
+      <p style={{ color: "hsl(140 15% 45%)", fontSize: "0.875rem", fontWeight: 600 }}>Loading Village Connect...</p>
     </div>
   </div>
 );
 
 const LegacyAppLockScreen = ({ onUnlock, unlocking }: { onUnlock: () => void; unlocking: boolean }) => (
   <div className="fixed inset-0 z-[9999] flex min-h-screen items-center justify-center bg-background px-5">
-    <div className="w-full max-w-sm rounded-lg border bg-card p-6 text-center shadow-sm">
-      <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-2xl">🔒</div>
+    <div className="w-full max-w-sm rounded-lg border bg-card p-6 text-center shadow-sm animate-pop-3d">
+      <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10 text-3xl animate-float-3d">🔒</div>
       <h2 className="text-xl font-bold text-foreground">Village Connect Locked</h2>
       <p className="mt-2 text-sm text-muted-foreground">
         Use your fingerprint or phone screen lock to continue.
@@ -212,9 +216,9 @@ const AppLockScreen = ({
 
   return (
     <div className="fixed inset-0 z-[9999] flex min-h-screen items-center justify-center bg-background px-5">
-      <div className="w-full max-w-sm rounded-lg border bg-card p-6 text-center shadow-sm">
-        <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-primary/10 text-primary">
-          <LockKeyhole size={26} />
+      <div className="w-full max-w-sm rounded-lg border bg-card p-6 text-center shadow-sm animate-pop-3d">
+        <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10 text-primary animate-float-3d">
+          <LockKeyhole size={30} />
         </div>
         <h2 className="text-xl font-bold text-foreground">Village Connect Locked</h2>
         <p className="mt-2 text-sm text-muted-foreground">
@@ -657,6 +661,7 @@ function AppRoutes() {
         <Route path="/polls" element={<PollsPage />} />
         <Route path="/games" element={<GamesPage />} />
         <Route path="/documents" element={<DocumentsPage />} />
+        <Route path="/ai-assistant" element={<AiAssistantPage />} />
       </Route>
 
       {/* Admin — also wrapped in AppLayout via AuthGuard, then AdminGuard */}
@@ -684,14 +689,16 @@ const App = () => (
       <Sonner richColors position="top-right" />
       <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
         <ThemeProvider>
-          <AuthProvider>
-            <VillageProvider>
-              <AppBehaviorManager />
-              <React.Suspense fallback={<LoadingScreen />}>
-                <AppRoutes />
-              </React.Suspense>
-            </VillageProvider>
-          </AuthProvider>
+          <LanguageProvider>
+            <AuthProvider>
+              <VillageProvider>
+                <AppBehaviorManager />
+                <React.Suspense fallback={<LoadingScreen />}>
+                  <AppRoutes />
+                </React.Suspense>
+              </VillageProvider>
+            </AuthProvider>
+          </LanguageProvider>
         </ThemeProvider>
       </BrowserRouter>
     </TooltipProvider>
