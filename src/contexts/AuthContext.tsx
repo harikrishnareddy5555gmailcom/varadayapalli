@@ -985,7 +985,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // ================= SIGN OUT =================
   const signOut = useCallback(async () => {
     try {
+      if (user?.id) {
+        await supabase
+          .from('profiles')
+          .update({ last_seen_at: '1970-01-01T00:00:00Z' })
+          .eq('user_id', user.id);
+      }
       await supabase.auth.signOut();
+    } catch (e) {
+      console.error('Error resetting active status on logout:', e);
     } finally {
       cachedSnapshotRef.current = null;
       writeAuthSnapshot(null);
@@ -994,7 +1002,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setProfile(null);
       setRole(null);
     }
-  }, []);
+  }, [user?.id]);
 
   const value = useMemo(
     () => ({

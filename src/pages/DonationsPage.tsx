@@ -1102,6 +1102,7 @@ import { format, parseISO, startOfMonth, endOfMonth, isWithinInterval } from 'da
 import { cn } from '@/lib/utils';
 import { compressImage } from '@/lib/imageCompression';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
+import { uploadFile } from '@/services/storageService';
 import { formatIndiaDate, formatIndiaDateTime, getIndiaTodayDateInputValue } from '@/lib/dateTime';
 import MediaLightbox, { MediaItem } from '@/components/MediaLightbox';
 
@@ -1422,11 +1423,11 @@ const svc = {
 
 // ─── Micro Components ─────────────────────────────────────────────────────────
 const esc = (value: unknown) => String(value ?? '')
-  .replaceAll('&', '&amp;')
-  .replaceAll('<', '&lt;')
-  .replaceAll('>', '&gt;')
-  .replaceAll('"', '&quot;')
-  .replaceAll("'", '&#39;');
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#39;');
 
 const reportLabel = (mode: PdfLangMode, key: keyof typeof LABELS.en) => {
   if (mode === 'te') return LABELS.te[key];

@@ -23,7 +23,7 @@ import { Badge } from '@/components/ui/badge';
 import { toast } from 'sonner';
 import { downloadBlob } from '@/lib/download';
 import { format, formatDistanceToNow, isPast, isToday } from 'date-fns';
-import { cn } from '@/lib/utils';
+import { cn, optimizeCloudinaryUrl } from '@/lib/utils';
 import TeamChatPanel from '@/components/teams/TeamChatPanel';
 import { uploadFile } from '@/services/storageService';
 
@@ -1597,7 +1597,7 @@ const TeamsPage: React.FC = () => {
 
   const activeTeams = teams.filter((t: any) => t.is_active);
   const inactiveTeams = teams.filter((t: any) => !t.is_active);
-  const usedCategories = Array.from(new Set(teams.map((t: any) => t.category as string)));
+  const usedCategories = Array.from(new Set(teams.map((t: any) => t.category as string))) as string[];
 
   const filteredTeams = teams.filter((team: any) => {
     const haystack = `${team.name} ${team.description ?? ''} ${team.category}`.toLowerCase();

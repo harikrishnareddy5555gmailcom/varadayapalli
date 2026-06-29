@@ -22,7 +22,7 @@ export function matchRoutineQuery(
 
   // 1. HELP / GREETINGS
   if (containsAny([
-    "help", "features", "who are you", "hello", "hi", "hey", "namaste", "namaskar", 
+    "help", "features", "who are you", "hello", "hi", "hey", "namaste", "namaskar",
     "సహాయం", "నువ్వు ఎవరు", "నమస్తే", "హలో", "హాయ్"
   ])) {
     return {
@@ -49,14 +49,14 @@ Please type your question or select one of the suggestion chips!`,
 
   // 2. COMPLAINTS / ISSUES
   if (containsAny([
-    "complaint", "report issue", "problem", "leak", "street light", "garbage", "drainage", "road", 
+    "complaint", "report issue", "problem", "leak", "street light", "garbage", "drainage", "road",
     "firyadu", "samasya", "leakage", "pebbles", "lightlu", "water leak", "fariyaad", "firyadulu",
-    "samasyalu", "light lu", "water supply", "current cut", "power cut", "current poyindi", "power poyindi", 
+    "samasyalu", "light lu", "water supply", "current cut", "power cut", "current poyindi", "power poyindi",
     "electricity", "current", "power", "lights", "bulbs", "pipes", "taps",
-    "ఫిర్యాదు", "సమస్య", "లైట్లు", "నీటి", "చెత్త", "కాలువ", "లైట్", "కుళాయి", "రిపేరు", "రోడ్డు", 
-    "కరెంట్", "కరెంటు", "విద్యుత్", "దీపాలు", "వీధి దీపాలు", "నీళ్లు", "నీళ్ళు", "పైపు", 
+    "ఫిర్యాదు", "సమస్య", "లైట్లు", "నీటి", "చెత్త", "కాలువ", "లైట్", "కుళాయి", "రిపేరు", "రోడ్డు",
+    "కరెంట్", "కరెంటు", "విద్యుత్", "దీపాలు", "వీధి దీపాలు", "నీళ్లు", "నీళ్ళు", "పైపు",
     "రావట్లేదు", "రావడం లేదు", "రావటం లేదు", "వస్తలేదు", "గుంతలు", "డ్రైనేజీ", "మురుగునీరు",
-    "కంప్లైంట్", "కంప్లైంట్స్", "కంప్లైంట్లు", "ప్రాబ్లం", "ప్రాబ్లమ్", "లీక్", "లీకేజీ", "లీకేజ్", 
+    "కంప్లైంట్", "కంప్లైంట్స్", "కంప్లైంట్లు", "ప్రాబ్లం", "ప్రాబ్లమ్", "లీక్", "లీకేజీ", "లీకేజ్",
     "గార్బేజ్", "డ్రైనేజ్", "రోడ్", "రోడ్లు", "పవర్", "ఫిర్యాదులు"
   ])) {
     let category = "Other";
@@ -126,10 +126,10 @@ Please type your question or select one of the suggestion chips!`,
 
   // 3. BUSINESS / SERVICES / DIRECTORY / CONTACTS
   if (containsAny([
-    "electrician", "plumber", "carpenter", "mason", "mechanic", "doctor", "shop", "business", 
-    "services", "contact", "phone", "number", "coordinator", "admin", "electricianlu", "plumberlu", 
+    "electrician", "plumber", "carpenter", "mason", "mechanic", "doctor", "shop", "business",
+    "services", "contact", "phone", "number", "coordinator", "admin", "electricianlu", "plumberlu",
     "doctorlu", "clinics", "contacts", "coordinators", "kavali", "numbers", "shoplu",
-    "ఎలక్ట్రీషియన్", "ప్లంబర్", "కార్పెంటర్", "డాక్టర్", "వ్యాపార", "షాప్", "ఫోన్", "నంబర్", "కాంటాక్ట్", 
+    "ఎలక్ట్రీషియన్", "ప్లంబర్", "కార్పెంటర్", "డాక్టర్", "వ్యాపార", "షాప్", "ఫోన్", "నంబర్", "కాంటాక్ట్",
     "నంబర్లు", "నెంబర్", "నెంబరు", "నెంబర్లు", "కావాలి", "ఆసుపత్రి", "ఆస్పత్రి", "వైద్యుడు",
     "ప్లంబరు", "కోఆర్డినేటర్", "కోఆర్డినేటర్లు", "కాంటాక్ట్స్", "షాపు", "షాపులు", "దుకాణాలు"
   ])) {
@@ -382,9 +382,65 @@ Routing you to the Discussions screen now...
       text: language === "te"
         ? `ఈరోజు ${villageName}లో వాతావరణం ఎండగా ఉంది, ఉష్ణోగ్రత దాదాపు 31°C గా నమోదు చేయబడింది. ఈరోజు వర్షం పడే సూచనలు ఏవీ లేవు. మీ రోజు ప్రశాంతంగా సాగాలని కోరుకుంటున్నాము!`
         : `The weather in ${villageName} is currently warm and sunny at 31°C, with a light breeze. There is no rain forecast for today. Have a wonderful day!`,
-      actionData: null
+      actionData: {
+        action: "WEATHER",
+        data: {}
+      }
+    };
+  }
+
+  // 10. NEWS / FEED / ANNOUNCEMENTS / UPDATES
+  if (containsAny([
+    "news", "latest", "today", "update", "updates", "special", "announcement", "announcements",
+    "what happened", "happening", "current", "recent", "new posts", "feed", "notice",
+    "samacharam", "notify", "notification",
+    "సమాచారం", "నేడు", "కొత్త", "అప్డేట్", "నోటీసు", "ప్రకటన", "వార్త",
+    "వార్తలు", "సమాచారాలు", "అప్డేట్స్", "అనౌన్స్మెంట్", "నోటీసులు"
+  ])) {
+    return {
+      text: language === "te"
+        ? `గ్రామంలో తాజా వార్తలు, ప్రకటనలు మరియు అప్డేట్లను మీరు **గ్రామ ఫీడ్ (Village Feed)** లో చూడవచ్చు. అక్కడ మేంబర్లు పంచుకున్న అనౌన్స్మెంట్లు మరియు పోస్టులు చూడవచ్చు.\n\nమిమ్మల్ని ఫీడ్ పేజీకి తీసుకెళుతున్నాను...\n\`\`\`json\n{\n  "action": "NAVIGATE",\n  "data": {\n    "page": "feed"\n  }\n}\n\`\`\``
+        : `The latest village news, posts, and announcements are available in the **Village Feed**. Members share updates, notices, and events there.\n\nTaking you to the Feed now...\n\`\`\`json\n{\n  "action": "NAVIGATE",\n  "data": {\n    "page": "feed"\n  }\n}\n\`\`\``,
+      actionData: {
+        action: "NAVIGATE",
+        data: { page: "feed" }
+      }
+    };
+  }
+
+  // 11. EVENTS / MEETINGS / PROGRAMS
+  if (containsAny([
+    "event", "events", "program", "programs", "festival", "function", "upcoming", "schedule", "calendar",
+    "samavesam", "panduga",
+    "కార్యక్రమం", "కార్యక్రమాలు", "పండుగలు", "కార్యక్రమ", "త్వరలో", "షెడ్యూల్"
+  ])) {
+    return {
+      text: language === "te"
+        ? `గ్రామంలో జరుగుతున్న కార్యక్రమాలు, సమావేశాలు మరియు పండుగల వివరాలను మీరు **కార్యక్రమాలు (Events)** పేజీలో చూడవచ్చు.\n\nఈవెంట్స్ స్క్రీన్ తెరుస్తున్నాను...\n\`\`\`json\n{\n  "action": "NAVIGATE",\n  "data": {\n    "page": "events"\n  }\n}\n\`\`\``
+        : `You can view upcoming village events, programs, and festivals under the **Events** page.\n\nNavigating to Events...\n\`\`\`json\n{\n  "action": "NAVIGATE",\n  "data": {\n    "page": "events"\n  }\n}\n\`\`\``,
+      actionData: {
+        action: "NAVIGATE",
+        data: { page: "events" }
+      }
+    };
+  }
+
+  // 12. DONATIONS / FUNDS
+  if (containsAny([
+    "donat", "donation", "fund", "funds", "contribute", "charity", "help money", "collection",
+    "విరాళం", "విరాళాలు", "నిధులు", "సహాయం"
+  ])) {
+    return {
+      text: language === "te"
+        ? `గ్రామమును అభివృద్ధి చేసాసాకి విరాళాలు, నిధుల సంగ్రహణలు మరియు కాంపెయిన్ల వివరాలను **విరాళాలు (Donations)** పేజీలో చూడండి.\n\nవిరాళాల స్క్రీన్‌కి వెళుతున్నాను...\n\`\`\`json\n{\n  "action": "NAVIGATE",\n  "data": {\n    "page": "donations"\n  }\n}\n\`\`\``
+        : `You can view and contribute to village donation campaigns and community fund collections under the **Donations** page.\n\nTaking you to Donations...\n\`\`\`json\n{\n  "action": "NAVIGATE",\n  "data": {\n    "page": "donations"\n  }\n}\n\`\`\``,
+      actionData: {
+        action: "NAVIGATE",
+        data: { page: "donations" }
+      }
     };
   }
 
   return null;
 }
+

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
@@ -18,6 +18,11 @@ import {
   AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import {
+  Dialog, DialogContent, DialogDescription, DialogFooter,
+  DialogHeader, DialogTitle,
+} from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import { formatDistance, formatDistanceToNow } from 'date-fns';
 import { cn } from '@/lib/utils';
@@ -88,11 +93,36 @@ const UserManagementPage: React.FC = () => {
   const [suspendUserId, setSuspendUserId] = useState<string | null>(null);
   const [banUserId,     setBanUserId]     = useState<string | null>(null);
   const [showMobiles, setShowMobiles] = useState(false);
+  const [editTargetUser, setEditTargetUser] = useState<any | null>(null);
+  const [editMobile, setEditMobile]         = useState('');
+  const [editEmail, setEditEmail]           = useState('');
+  const [editDialogOpen, setEditDialogOpen] = useState(false);
+  const [viewTargetUser, setViewTargetUser] = useState<any | null>(null);
+
+  // Query to check if the caller is a selected admin
+  const { data: adminStatus } = useQuery({
+    queryKey: ['admin-alert-status', currentUser?.id, currentVillage?.id],
+    enabled: !!currentUser?.id && !!currentVillage?.id,
+    queryFn: async () => {
+      const { data, error } = await supabase.functions.invoke('admin-update-user-details', {
+        body: { action: 'check-admin-status', villageId: currentVillage?.id },
+      });
+      if (error) {
+        console.error('Error invoking check-admin-status Edge Function:', error);
+        return { isSuperAdmin, isAdmin, isSelectedAdmin: false };
+      }
+      console.log('check-admin-status response:', JSON.stringify(data));
+      return data as { isSuperAdmin: boolean; isAdmin: boolean; isSelectedAdmin: boolean };
+    },
+  });
+
+  const isSelectedAdmin = !!adminStatus?.isSelectedAdmin;
+  const showActiveStatus = isSuperAdmin || isSelectedAdmin;
 
   const { data: serverNow } = useQuery({
     queryKey: ['server-time', 'admin-users-activity'],
-    enabled: isSuperAdmin,
-    refetchInterval: 20_000,
+    enabled: showActiveStatus,
+    refetchInterval: showActiveStatus ? 5000 : false,
     queryFn: async () => {
       const { data, error } = await (supabase as any).rpc('get_server_time');
       if (error) throw error;
@@ -101,11 +131,25 @@ const UserManagementPage: React.FC = () => {
     },
   });
 
-  const activityNowMs = serverNow ?? Date.now();
+  const [localTimeOffset, setLocalTimeOffset] = useState(0);
+
+  useEffect(() => {
+    if (!showActiveStatus) return;
+    const interval = setInterval(() => {
+      setLocalTimeOffset((prev) => prev + 1000);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [showActiveStatus]);
+
+  useEffect(() => {
+    setLocalTimeOffset(0);
+  }, [serverNow]);
+
+  const activityNowMs = (serverNow ?? Date.now()) + localTimeOffset;
 
   const { data: users = [], isLoading } = useQuery({
-    queryKey: ['all-users', filterStatus, currentVillage?.id, isSuperAdmin],
-    refetchInterval: isSuperAdmin ? 20_000 : false,
+    queryKey: ['all-users', filterStatus, currentVillage?.id, showActiveStatus],
+    refetchInterval: showActiveStatus ? 5000 : false,
     queryFn: async () => {
       let q = supabase
         .from('profiles')
@@ -360,6 +404,44 @@ const UserManagementPage: React.FC = () => {
     onError: (e: Error) => toast.error(`Reset failed: ${e.message}`),
   });
 
+  const updateUserDetails = useMutation({
+    mutationFn: async ({ userId, mobile, email, userName }: { userId: string; mobile: string; email: string; userName?: string }) => {
+      if (!isSuperAdmin) throw new Error('Only super admins can change user credentials');
+
+      const { data, error } = await supabase.functions.invoke('admin-update-user-details', {
+        body: {
+          userId,
+          newMobile: mobile.trim(),
+          newEmail: email.trim().toLowerCase(),
+        },
+      });
+
+      if (error) throw error;
+      if (data?.error) throw new Error(data.error);
+
+      // Write audit log
+      await writeAuditLog({
+        action_type: 'update_user_credentials',
+        entity_type: 'user',
+        entity_id: userId,
+        entity_name: userName,
+        performed_by: currentUser!.id,
+        performed_by_name: currentProfile?.full_name,
+        village_id: currentVillage?.id,
+        metadata: { new_mobile: mobile, new_email: email },
+      });
+    },
+    onSuccess: () => {
+      setEditDialogOpen(false);
+      setEditTargetUser(null);
+      queryClient.invalidateQueries({ queryKey: ['all-users'] });
+      toast.success('User credentials updated successfully');
+    },
+    onError: (e: Error) => {
+      toast.error(e.message || 'Failed to update user credentials');
+    },
+  });
+
   const filtered = (users as any[]).filter((u: any) => {
     if (!search) return true;
     return u.full_name?.toLowerCase().includes(search.toLowerCase()) ||
@@ -445,7 +527,7 @@ const UserManagementPage: React.FC = () => {
         </div>
       )}
 
-      {isSuperAdmin && (
+      {showActiveStatus && (
         <div className="mb-4 grid gap-3">
           <div className="grid grid-cols-3 gap-2">
             <div className="rounded-lg border bg-card p-3">
@@ -471,49 +553,51 @@ const UserManagementPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="rounded-lg border bg-card p-3">
-            <div className="mb-3 flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-foreground">New Registration Alerts</h2>
-                <p className="text-xs text-muted-foreground">Admins always get alerts. Choose active admins who should also receive them.</p>
+          {isSuperAdmin && (
+            <div className="rounded-lg border bg-card p-3">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-foreground">New Registration Alerts & Activity Access</h2>
+                  <p className="text-xs text-muted-foreground">Choose which admins can receive signup alerts and view live user active status.</p>
+                </div>
+                {recipientsLoading && <Loader2 size={16} className="animate-spin text-muted-foreground" />}
               </div>
-              {recipientsLoading && <Loader2 size={16} className="animate-spin text-muted-foreground" />}
+
+              {alertEligibleAdmins.length === 0 ? (
+                <p className="py-2 text-xs text-muted-foreground">No active admins available for alert access.</p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {alertEligibleAdmins.map((admin: any) => {
+                    const enabled = registrationRecipientIds.has(admin.user_id);
+                    const updating = toggleRegistrationRecipient.isPending && toggleRegistrationRecipient.variables?.userId === admin.user_id;
+
+                    return (
+                      <button
+                        type="button"
+                        key={admin.user_id}
+                        disabled={updating}
+                        onClick={() => toggleRegistrationRecipient.mutate({ userId: admin.user_id, userName: admin.full_name, enabled: !enabled })}
+                        className={cn(
+                          'flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors disabled:opacity-60',
+                          enabled ? 'border-primary/40 bg-primary/10' : 'border-border hover:bg-muted/40'
+                        )}
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-medium text-foreground">{admin.full_name}</span>
+                          <span className="block text-[11px] text-muted-foreground">{enabled ? 'Alerts + Active Status On' : 'Alerts + Active Status Off'}</span>
+                        </span>
+                        {updating ? (
+                          <Loader2 size={15} className="animate-spin text-primary" />
+                        ) : (
+                          <BellRing size={15} className={enabled ? 'text-primary' : 'text-muted-foreground'} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-
-            {alertEligibleAdmins.length === 0 ? (
-              <p className="py-2 text-xs text-muted-foreground">No active admins available for alert access.</p>
-            ) : (
-              <div className="grid gap-2 sm:grid-cols-2">
-                {alertEligibleAdmins.map((admin: any) => {
-                  const enabled = registrationRecipientIds.has(admin.user_id);
-                  const updating = toggleRegistrationRecipient.isPending && toggleRegistrationRecipient.variables?.userId === admin.user_id;
-
-                  return (
-                    <button
-                      type="button"
-                      key={admin.user_id}
-                      disabled={updating}
-                      onClick={() => toggleRegistrationRecipient.mutate({ userId: admin.user_id, userName: admin.full_name, enabled: !enabled })}
-                      className={cn(
-                        'flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors disabled:opacity-60',
-                        enabled ? 'border-primary/40 bg-primary/10' : 'border-border hover:bg-muted/40'
-                      )}
-                    >
-                      <span className="min-w-0">
-                        <span className="block truncate text-sm font-medium text-foreground">{admin.full_name}</span>
-                        <span className="block text-[11px] text-muted-foreground">{enabled ? 'Will receive signup alerts' : 'Alerts off'}</span>
-                      </span>
-                      {updating ? (
-                        <Loader2 size={15} className="animate-spin text-primary" />
-                      ) : (
-                        <BellRing size={15} className={enabled ? 'text-primary' : 'text-muted-foreground'} />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          )}
         </div>
       )}
 
@@ -558,7 +642,17 @@ const UserManagementPage: React.FC = () => {
               const online = isUserOnline(u.last_seen_at, activityNowMs);
 
               return (
-                <div key={u.id} className="flex items-center gap-3 p-3 sm:p-4 hover:bg-muted/30 transition-colors">
+                <div
+                  key={u.id}
+                  className="flex items-center gap-3 p-3 sm:p-4 hover:bg-muted/30 transition-colors cursor-pointer"
+                  onClick={(e) => {
+                    const target = e.target as HTMLElement;
+                    if (target.closest('button') || target.closest('[role="combobox"]') || target.closest('[data-radix-collection-item]')) {
+                      return;
+                    }
+                    setViewTargetUser(u);
+                  }}
+                >
                   {/* Avatar */}
                   <Avatar className="w-9 h-9 flex-shrink-0">
                     {u.avatar_url ? (
@@ -597,7 +691,7 @@ const UserManagementPage: React.FC = () => {
                       <span className="text-[10px] text-muted-foreground">
                         {formatDistanceToNow(new Date(u.created_at), { addSuffix: true })}
                       </span>
-                      {isSuperAdmin && (
+                      {showActiveStatus && (
                         <>
                           <span className={cn('text-[10px] font-medium', online ? 'text-green-600' : 'text-muted-foreground')}>
                             {online ? 'Active now' : (u.last_seen_at ? `Last active ${formatLastSeen(u.last_seen_at, activityNowMs)}` : 'Not active yet')}
@@ -643,7 +737,7 @@ const UserManagementPage: React.FC = () => {
                     )}
 
                     {/* Overflow menu for more actions */}
-                    {(actionable || roleChangeAllowed || (isSuperAdmin && !isSelf)) && (
+                    {(actionable || roleChangeAllowed || isSuperAdmin) && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <Button variant="ghost" size="sm" className="h-7 w-7 p-0 text-muted-foreground hover:text-foreground">
@@ -682,31 +776,47 @@ const UserManagementPage: React.FC = () => {
                           )}
 
                           {/* Super admin only */}
-                          {isSuperAdmin && !isSelf && (
+                          {isSuperAdmin && (
                             <>
-                              {topRole === 'admin' && (
-                                <DropdownMenuItem
-                                  className="text-amber-700 focus:text-amber-700"
-                                  onClick={() => toggleRoleProtection.mutate({ userId: u.user_id, locked: !u.role_change_locked, userName: u.full_name })}
-                                  disabled={isProtectionUpdating}
-                                >
-                                  {isProtectionUpdating ? <Loader2 size={13} className="mr-2 animate-spin" /> : <ShieldAlert size={13} className="mr-2" />}
-                                  {u.role_change_locked ? 'Remove Role Protection' : 'Protect Admin Role'}
-                                </DropdownMenuItem>
-                              )}
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
-                                className="text-info focus:text-info"
-                                onClick={() => setResetUserId(u.user_id)}
+                                className="text-primary focus:text-primary"
+                                onClick={() => {
+                                  setEditTargetUser(u);
+                                  setEditMobile(u.mobile_number || '');
+                                  setEditEmail(u.email || '');
+                                  setEditDialogOpen(true);
+                                }}
                               >
-                                <Key size={13} className="mr-2" /> Reset Password
+                                <Users size={13} className="mr-2" /> Edit Mobile/Email
                               </DropdownMenuItem>
-                              <DropdownMenuItem
-                                className="text-destructive focus:text-destructive"
-                                onClick={() => setDeleteUserId(u.user_id)}
-                              >
-                                <Trash2 size={13} className="mr-2" /> Delete User
-                              </DropdownMenuItem>
+
+                              {!isSelf && (
+                                <>
+                                  {topRole === 'admin' && (
+                                    <DropdownMenuItem
+                                      className="text-amber-700 focus:text-amber-700"
+                                      onClick={() => toggleRoleProtection.mutate({ userId: u.user_id, locked: !u.role_change_locked, userName: u.full_name })}
+                                      disabled={isProtectionUpdating}
+                                    >
+                                      {isProtectionUpdating ? <Loader2 size={13} className="mr-2 animate-spin" /> : <ShieldAlert size={13} className="mr-2" />}
+                                      {u.role_change_locked ? 'Remove Role Protection' : 'Protect Admin Role'}
+                                    </DropdownMenuItem>
+                                  )}
+                                  <DropdownMenuItem
+                                    className="text-info focus:text-info"
+                                    onClick={() => setResetUserId(u.user_id)}
+                                  >
+                                    <Key size={13} className="mr-2" /> Reset Password
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    className="text-destructive focus:text-destructive"
+                                    onClick={() => setDeleteUserId(u.user_id)}
+                                  >
+                                    <Trash2 size={13} className="mr-2" /> Delete User
+                                  </DropdownMenuItem>
+                                </>
+                              )}
                             </>
                           )}
                         </DropdownMenuContent>
@@ -811,6 +921,199 @@ const UserManagementPage: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* ── Edit Credentials Dialog (Super Admin Only) ── */}
+      <Dialog open={editDialogOpen} onOpenChange={(open) => {
+        setEditDialogOpen(open);
+        if (!open) setEditTargetUser(null);
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit User Credentials</DialogTitle>
+            <DialogDescription>
+              Update the mobile number and email for <strong>{editTargetUser?.full_name}</strong>.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="edit-mobile">Mobile Number</Label>
+              <Input
+                id="edit-mobile"
+                value={editMobile}
+                onChange={(e) => setEditMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                placeholder="10-digit mobile number"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-email">Email Address</Label>
+              <Input
+                id="edit-email"
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                placeholder="user@example.com"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditDialogOpen(false)}>Cancel</Button>
+            <Button
+              className="btn-primary-gradient"
+              onClick={() => {
+                if (!editMobile) {
+                  toast.error('Mobile number is required');
+                  return;
+                }
+                if (editMobile.length !== 10) {
+                  toast.error('Mobile number must be exactly 10 digits');
+                  return;
+                }
+                if (!editEmail) {
+                  toast.error('Email is required');
+                  return;
+                }
+                if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(editEmail.trim())) {
+                  toast.error('Please enter a valid email address');
+                  return;
+                }
+                updateUserDetails.mutate({
+                  userId: editTargetUser.user_id,
+                  mobile: editMobile,
+                  email: editEmail,
+                  userName: editTargetUser.full_name,
+                });
+              }}
+              disabled={updateUserDetails.isPending}
+            >
+              {updateUserDetails.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
+              Save Changes
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── View User Details Dialog ── */}
+      <Dialog open={!!viewTargetUser} onOpenChange={(open) => {
+        if (!open) setViewTargetUser(null);
+      }}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Avatar className="w-8 h-8">
+                {viewTargetUser?.avatar_url ? (
+                  <img src={viewTargetUser.avatar_url} alt="" className="w-full h-full rounded-full object-cover" />
+                ) : (
+                  <AvatarFallback className="font-bold text-xs bg-primary/10 text-primary">
+                    {viewTargetUser?.full_name?.charAt(0)?.toUpperCase() ?? 'U'}
+                  </AvatarFallback>
+                )}
+              </Avatar>
+              <span>User Details</span>
+            </DialogTitle>
+            <DialogDescription>
+              Profile and administrative details for this member.
+            </DialogDescription>
+          </DialogHeader>
+
+          {viewTargetUser && (
+            <div className="space-y-4 py-3 text-sm">
+              <div className="grid grid-cols-3 gap-2 border-b pb-2">
+                <span className="font-medium text-muted-foreground">Full Name</span>
+                <span className="col-span-2 text-foreground font-semibold">{viewTargetUser.full_name}</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 border-b pb-2">
+                <span className="font-medium text-muted-foreground">Gender</span>
+                <span className="col-span-2 text-foreground capitalize">{viewTargetUser.gender || '—'}</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 border-b pb-2">
+                <span className="font-medium text-muted-foreground">Mobile Number</span>
+                <span className="col-span-2 text-foreground font-mono">
+                  {isSuperAdmin
+                    ? (viewTargetUser.mobile_number || '—')
+                    : (viewTargetUser.gender === 'Female' && !viewTargetUser.show_mobile
+                        ? '🔒 Private (Restricted to Super Admin)'
+                        : (viewTargetUser.mobile_number || '—')
+                      )
+                  }
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 border-b pb-2">
+                <span className="font-medium text-muted-foreground">Email Address</span>
+                <span className="col-span-2 text-foreground">{viewTargetUser.email || '—'}</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 border-b pb-2">
+                <span className="font-medium text-muted-foreground">Role</span>
+                <span className="col-span-2 text-foreground capitalize">{viewTargetUser._topRole || 'user'}</span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 border-b pb-2">
+                <span className="font-medium text-muted-foreground">Status</span>
+                <span className="col-span-2">
+                  <span className={cn('border rounded-full px-2 py-0.5 text-xs font-medium', STATUS_COLOR[viewTargetUser.status] ?? STATUS_COLOR.pending)}>
+                    {viewTargetUser.status}
+                  </span>
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2 border-b pb-2">
+                <span className="font-medium text-muted-foreground">Registered</span>
+                <span className="col-span-2 text-foreground text-xs">
+                  {new Date(viewTargetUser.created_at).toLocaleString()}
+                </span>
+              </div>
+
+              {showActiveStatus && (
+                <>
+                  <div className="grid grid-cols-3 gap-2 border-b pb-2">
+                    <span className="font-medium text-muted-foreground">Last Seen</span>
+                    <span className="col-span-2 text-foreground text-xs">
+                      {isUserOnline(viewTargetUser.last_seen_at, activityNowMs)
+                        ? <span className="text-green-600 font-medium">Active now</span>
+                        : (viewTargetUser.last_seen_at
+                            ? formatLastSeen(viewTargetUser.last_seen_at, activityNowMs)
+                            : 'Not active yet'
+                          )
+                      }
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 border-b pb-2">
+                    <span className="font-medium text-muted-foreground">Total Active Time</span>
+                    <span className="col-span-2 text-foreground font-mono text-xs">
+                      {formatActiveHours(viewTargetUser.active_seconds_total)}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            {viewTargetUser && viewTargetUser.status === 'pending' && (
+              <Button
+                className="bg-success text-white hover:bg-success/90"
+                onClick={() => {
+                  updateStatus.mutate({
+                    userId: viewTargetUser.user_id,
+                    status: 'active',
+                    userName: viewTargetUser.full_name
+                  });
+                  setViewTargetUser(null);
+                }}
+                disabled={updateStatus.isPending}
+              >
+                {updateStatus.isPending && <Loader2 size={14} className="mr-2 animate-spin" />}
+                Approve & Activate User
+              </Button>
+            )}
+            <Button variant="outline" onClick={() => setViewTargetUser(null)}>Close</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 };

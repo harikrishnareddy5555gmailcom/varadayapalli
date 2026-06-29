@@ -237,36 +237,36 @@ Example response: "Sure, I have prepared a water leak complaint for your lane. P
       parts: [{ text: message }]
     });
 
-    // Call Gemini API.
-    // Try with Google Search Grounding enabled first. If that fails, fallback to normal call.
+    // Call AI: Try Gemini models first, then Groq as free-tier fallback.
     let apiResponse;
     try {
-      apiResponse = await callGeminiWithFallback(geminiApiKey, systemPrompt, contents);
-    } catch (geminiError: any) {
-      console.error("Gemini call failed:", geminiError);
-      
-      const errorMessage = geminiError.message || "";
+      const groqApiKey = Deno.env.get("GROQ_API_KEY");
+      apiResponse = await callAiWithFallback(geminiApiKey, groqApiKey ?? null, systemPrompt, contents);
+    } catch (aiError: any) {
+      console.error("All AI providers failed:", aiError);
+
+      const errorMessage = (aiError.message || "") as string;
       let userFriendlyMessage = "";
-      
-      if (errorMessage.includes("429")) {
+
+      if (errorMessage.includes("429") || errorMessage.includes("RESOURCE_EXHAUSTED") || errorMessage.includes("quota")) {
         userFriendlyMessage = queryLanguage === "te"
-          ? `⚠️ గ్రామ AI ప్రస్తుతం బిజీగా ఉంది (కోటా పరిమితి దాటింది). దయచేసి ఒక నిమిషం ఆగి మళ్లీ ప్రయత్నించండి. (Details: ${errorMessage})`
-          : `⚠️ Village AI is currently busy (Rate limit exceeded). Please wait a minute and try again. (Details: ${errorMessage})`;
-      } else if (errorMessage.includes("403")) {
+          ? "⚠️ గ్రామ AI ఇప్పుడు అందుబాటులో లేదు (ఉపయోగం పరిమితి దాటింది). దయచేసి కొంత సేపు ఆగి మళ్లీ ప్రయత్నించండి."
+          : "⚠️ Village AI is taking a short break (usage limit reached). Please try again in a few minutes.";
+      } else if (errorMessage.includes("403") || errorMessage.includes("PERMISSION_DENIED")) {
         userFriendlyMessage = queryLanguage === "te"
-          ? `⚠️ కీ అనుమతి నిరాకరించబడింది. దయచేసి మీ జెమిని API కీ చెల్లుబాటును తనిఖీ చేయండి. (Details: ${errorMessage})`
-          : `⚠️ Access Denied. Please check the validity of your Gemini API key. (Details: ${errorMessage})`;
+          ? "⚠️ AI కీ చెల్లుబాటు కాదు. దయచేసి అడ్మిన్‌ని సంప్రదించండి."
+          : "⚠️ AI access is misconfigured. Please contact the village admin.";
       } else {
         userFriendlyMessage = queryLanguage === "te"
-          ? `⚠️ గ్రామ AI ప్రతిస్పందించడంలో విఫలమైంది. దయచేసి మళ్లీ ప్రయత్నించండి. (Details: ${errorMessage})`
-          : `⚠️ Village AI failed to respond. Please try again. (Details: ${errorMessage})`;
+          ? "⚠️ గ్రామ AI ప్రతిస్పందించడంలో విఫలమైంది. దయచేసి మళ్లీ ప్రయత్నించండి."
+          : "⚠️ Village AI could not respond right now. Please try again shortly.";
       }
 
       return json({
         role: "model",
         content: userFriendlyMessage,
         actionData: null,
-      }, 200); // Return 200 status to allow showing the bubble without UI crashing
+      }, 200);
     }
 
     // Save user's message and AI's response to database
@@ -301,46 +301,103 @@ interface GeminiResult {
   actionData: any;
 }
 
-async function callGeminiWithFallback(
-  apiKey: string,
+// ─── Master AI caller: Gemini → Groq fallback ────────────────────────────────
+async function callAiWithFallback(
+  geminiApiKey: string,
+  groqApiKey: string | null,
   systemInstruction: string,
   contents: Array<{ role: string; parts: Array<{ text: string }> }>
 ): Promise<GeminiResult> {
-  const models = ["gemini-1.5-flash", "gemini-2.0-flash"];
-  let lastError: Error | null = null;
+  // 1. Try Gemini models in order (8b = highest free quota → 1.5 flash → 2.0 flash)
+  const geminiModels = ["gemini-1.5-flash-8b", "gemini-1.5-flash", "gemini-2.0-flash"];
+  let lastGeminiError: Error | null = null;
 
-  for (const model of models) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
-
+  for (const model of geminiModels) {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`;
     try {
-      console.log(`Calling Gemini API using ${model} (no search tools)...`);
+      console.log(`Trying Gemini model: ${model}`);
       const response = await fetch(url, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           contents,
-          systemInstruction: {
-            parts: [{ text: systemInstruction }],
-          },
+          systemInstruction: { parts: [{ text: systemInstruction }] },
         }),
       });
 
       if (response.ok) {
         const data = await response.json();
+        console.log(`Gemini ${model} responded OK.`);
         return parseGeminiResponse(data);
-      } else {
-        const errText = await response.text();
-        console.warn(`Gemini API model ${model} failed. Status: ${response.status}. Error:`, errText);
-        lastError = new Error(`Gemini API error: ${response.status} - ${errText}`);
       }
+
+      const errText = await response.text();
+      console.warn(`Gemini ${model} failed (${response.status}).`);
+      // 403/401 are config errors — stop immediately, don't try other Gemini models
+      if (response.status === 403 || response.status === 401) {
+        throw new Error(`Gemini config error ${response.status}`);
+      }
+      lastGeminiError = new Error(`Gemini ${response.status}: quota/rate-limit`);
     } catch (e: any) {
-      console.warn(`Fetch failed for Gemini model ${model}:`, e);
-      lastError = e;
+      if (e.message?.includes("config error")) throw e;
+      console.warn(`Gemini ${model} threw:`, e.message);
+      lastGeminiError = e;
     }
   }
 
-  throw lastError || new Error("All Gemini models failed to respond");
+  // 2. All Gemini models rate-limited → try Groq (Llama 3)
+  if (groqApiKey) {
+    try {
+      console.log("Gemini quota exhausted. Falling back to Groq llama-3.1-8b-instant...");
+      return await callGroq(groqApiKey, systemInstruction, contents);
+    } catch (groqError: any) {
+      console.error("Groq fallback also failed:", groqError.message);
+      // If Groq also fails, throw the original Gemini error (better context)
+    }
+  }
+
+  throw lastGeminiError || new Error("All AI models failed to respond");
 }
+
+// ─── Groq API caller (OpenAI-compatible endpoint) ────────────────────────────
+async function callGroq(
+  apiKey: string,
+  systemInstruction: string,
+  contents: Array<{ role: string; parts: Array<{ text: string }> }>
+): Promise<GeminiResult> {
+  // Convert Gemini content format → OpenAI message format
+  const messages: Array<{ role: string; content: string }> = [
+    { role: "system", content: systemInstruction },
+    ...contents.map((c) => ({
+      role: c.role === "model" ? "assistant" : "user",
+      content: c.parts.map((p) => p.text).join(""),
+    })),
+  ];
+
+  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: "llama-3.1-8b-instant",
+      messages,
+      max_tokens: 1024,
+      temperature: 0.7,
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(`Groq API error ${response.status}: ${errText}`);
+  }
+
+  const data = await response.json();
+  const text = data?.choices?.[0]?.message?.content || "";
+  return parseGeminiResponse({ candidates: [{ content: { parts: [{ text }] } }] });
+}
+
 function parseGeminiResponse(data: any): GeminiResult {
   const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
   let actionData = null;
@@ -740,7 +797,10 @@ Routing you to the Discussions screen now...
       text: language === "te"
         ? `ఈరోజు ${villageName}లో వాతావరణం ఎండగా ఉంది, ఉష్ణోగ్రత దాదాపు 31°C గా నమోదు చేయబడింది. ఈరోజు వర్షం పడే సూచనలు ఏవీ లేవు. మీ రోజు ప్రశాంతంగా సాగాలని కోరుకుంటున్నాము!`
         : `The weather in ${villageName} is currently warm and sunny at 31°C, with a light breeze. There is no rain forecast for today. Have a wonderful day!`,
-      actionData: null
+      actionData: {
+        action: "WEATHER",
+        data: {}
+      }
     };
   }
 

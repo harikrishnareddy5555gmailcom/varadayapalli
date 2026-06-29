@@ -32,6 +32,7 @@ interface UploadContextType {
       excludedUserIds: string[];
       durationHours: number;
       quality?: "standard" | "hd";
+      audioFile?: File | null;
     }
   ) => Promise<string>;
   pauseJob: (id: string) => Promise<void>;
@@ -77,6 +78,7 @@ export const UploadProvider = ({ children }: { children: React.ReactNode }) => {
         excludedUserIds: string[];
         durationHours: number;
         quality?: "standard" | "hd";
+        audioFile?: File | null;
       }
     ) => {
       return addToUploadQueue(userId, villageId, content, mediaFile, options);
@@ -85,14 +87,20 @@ export const UploadProvider = ({ children }: { children: React.ReactNode }) => {
   );
 
   const pauseJob = useCallback(async (id: string) => {
+    // Optimistic instant UI update — feels like WhatsApp
+    setUploadJobs(prev => prev.map(j => j.id === id ? { ...j, status: "paused" as const } : j));
     await pauseQueueItem(id);
   }, []);
 
   const resumeJob = useCallback(async (id: string) => {
+    // Optimistic instant UI update
+    setUploadJobs(prev => prev.map(j => j.id === id ? { ...j, status: "queued" as const, progress: 0 } : j));
     await resumeQueueItem(id);
   }, []);
 
   const cancelJob = useCallback(async (id: string) => {
+    // Optimistic instant UI update — remove immediately from list
+    setUploadJobs(prev => prev.filter(j => j.id !== id));
     await cancelQueueItem(id);
   }, []);
 

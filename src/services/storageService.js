@@ -14,7 +14,7 @@ import { uploadToCloudinary } from "./cloudinaryService";
  * If an account is full it falls over to the next one automatically.
  *
  * @param {File} file
- * @param {function} onProgress  - callback(percent 0-100)
+ * @param {function} onProgress  - callback(percent 0-100, speedInfo?)
  * @param {AbortSignal} signal   - for cancellation
  * @returns {Promise<string>}    - public URL
  */

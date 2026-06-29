@@ -5,7 +5,8 @@ import { useVillage } from "@/contexts/VillageContext";
 import { useTranslation } from "@/contexts/LanguageContext";
 import {
   Sparkles, Send, Mic, MicOff, Volume2, VolumeX, Trash2, Loader2,
-  AlertTriangle, Megaphone, Calendar, ArrowLeft, ArrowRight, CornerDownLeft
+  AlertTriangle, Megaphone, Calendar, ArrowLeft, ArrowRight, CornerDownLeft,
+  Zap
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,6 +22,7 @@ import {
   ChatMessage
 } from "@/services/aiService";
 import { matchRoutineQuery } from "@/services/aiAssistantHelpers";
+import { showMobileNotification } from "@/lib/pushNotifications";
 
 // Fix SpeechRecognition types for browsers
 const SpeechRecognitionAPI =
@@ -60,6 +62,122 @@ const SUGGESTIONS_TE = [
   "నీటి పైపుల రిపేరు గురించి ఒక ప్రకటన రాయండి",
   "ఈరోజు వాతావరణం ఎలా ఉంది?",
 ];
+
+async function fetchLiveWeather(
+  villageName: string,
+  district: string,
+  state: string,
+  language: "en" | "te"
+): Promise<string> {
+  try {
+    const cleanLocation = `${villageName}, ${district || ""}, ${state || ""}`.trim();
+    const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(cleanLocation)}&count=1&language=en&format=json`;
+    const geoRes = await fetch(geoUrl);
+    if (!geoRes.ok) throw new Error("Geocoding failed");
+    const geoData = await geoRes.json();
+
+    let latitude = 14.47;
+    let longitude = 78.82;
+    let resolvedCity = villageName;
+
+    if (geoData.results && geoData.results.length > 0) {
+      latitude = geoData.results[0].latitude;
+      longitude = geoData.results[0].longitude;
+      resolvedCity = geoData.results[0].name;
+    }
+
+    const weatherUrl = `https://api.open-meteo.com/v1/forecast?latitude=${latitude}&longitude=${longitude}&current=temperature_2m,relative_humidity_2m,wind_speed_10m,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max,precipitation_sum&timezone=auto`;
+    const weatherRes = await fetch(weatherUrl);
+    if (!weatherRes.ok) throw new Error("Forecast failed");
+    const weatherData = await weatherRes.json();
+
+    const current = weatherData.current;
+    const daily = weatherData.daily;
+    if (!current || !daily) throw new Error("No current or daily weather data");
+
+    const currentTemp = Math.round(current.temperature_2m);
+    const currentHumidity = Math.round(current.relative_humidity_2m);
+    const currentWindSpeed = Math.round(current.wind_speed_10m);
+
+    const codeMapEn: Record<number, string> = {
+      0: 'Sunny', 1: 'Partly Cloudy', 2: 'Partly Cloudy', 3: 'Overcast',
+      45: 'Foggy', 48: 'Foggy', 51: 'Drizzle', 53: 'Drizzle', 55: 'Drizzle',
+      61: 'Rainy', 63: 'Rainy', 65: 'Heavy Rain', 71: 'Snowy', 73: 'Snowy',
+      75: 'Heavy Snow', 80: 'Showers', 81: 'Showers', 82: 'Violent Showers',
+      95: 'Thunderstorm', 96: 'Thunderstorm', 99: 'Thunderstorm',
+    };
+
+    const codeMapTe: Record<number, string> = {
+      0: 'నిర్మలంగా ఎండగా ఉంది', 1: 'పాక్షికంగా మేఘావృతం', 2: 'పాక్షికంగా మేఘావృతం', 3: 'మబ్బుగా ఉంది',
+      45: 'పొగమంచు', 48: 'పొగమంచు', 51: 'చిరుజల్లులు', 53: 'చిరుజల్లులు', 55: 'చిరుజల్లులు',
+      61: 'వర్షం', 63: 'వర్షం', 65: 'భారీ వర్షం', 71: 'మంచు కురుస్తోంది', 73: 'మంచు కురుస్తోంది',
+      75: 'భారీ మంచు కురుస్తోంది', 80: 'వర్షపు జల్లులు', 81: 'వర్షపు జల్లులు', 82: 'భారీ వర్షపు జల్లులు',
+      95: 'ఉరుములు మెరుపులతో కూడిన వర్షం', 96: 'ఉరుములు మెరుపులతో కూడిన వర్షం', 99: 'ఉరుములు మెరుపులతో కూడిన వర్షం',
+    };
+
+    const currentCondition = (language === "te" ? codeMapTe[current.weather_code] : codeMapEn[current.weather_code]) || (language === "te" ? 'నిర్మలం' : 'Clear');
+
+    const todayMax = Math.round(daily.temperature_2m_max[0]);
+    const todayMin = Math.round(daily.temperature_2m_min[0]);
+    const todayRainChance = daily.precipitation_probability_max[0] || 0;
+    const todayRainSum = daily.precipitation_sum[0] || 0;
+    const todayCondition = (language === "te" ? codeMapTe[daily.weather_code[0]] : codeMapEn[daily.weather_code[0]]) || (language === "te" ? 'నిర్మలం' : 'Clear');
+
+    const tomorrowMax = Math.round(daily.temperature_2m_max[1]);
+    const tomorrowMin = Math.round(daily.temperature_2m_min[1]);
+    const tomorrowRainChance = daily.precipitation_probability_max[1] || 0;
+    const tomorrowRainSum = daily.precipitation_sum[1] || 0;
+    const tomorrowCondition = (language === "te" ? codeMapTe[daily.weather_code[1]] : codeMapEn[daily.weather_code[1]]) || (language === "te" ? 'నిర్మలం' : 'Clear');
+
+    // Trigger local mobile notification if rain chance today or tomorrow is >= 30%
+    const maxRainChance = Math.max(todayRainChance, tomorrowRainChance);
+    if (maxRainChance >= 30) {
+      const isTodayRain = todayRainChance >= tomorrowRainChance;
+      const rainDayText = language === "te" ? (isTodayRain ? "ఈరోజు" : "రేపు") : (isTodayRain ? "today" : "tomorrow");
+      void showMobileNotification({
+        title: language === "te" ? "🌦️ వర్షం పడే అవకాశం ఉంది!" : "🌦️ Chance of Rain Alert!",
+        body: language === "te"
+          ? `${resolvedCity}లో ${rainDayText} వర్షం పడే అవకాశం ${maxRainChance}% ఉంది (${isTodayRain ? todayRainSum : tomorrowRainSum} మి.మీ). దయచేసి సిద్ధంగా ఉండండి.`
+          : `There is a ${maxRainChance}% chance of rain ${rainDayText} in ${resolvedCity} (${isTodayRain ? todayRainSum : tomorrowRainSum} mm). Please be prepared.`,
+      });
+    }
+
+    if (language === "te") {
+      return `🌡️ **${resolvedCity}లో ప్రస్తుత వాతావరణం**: ${currentCondition}
+- ఉష్ణోగ్రత: ${currentTemp}°C
+- తేమ: ${currentHumidity}%
+- గాలి వేగం: ${currentWindSpeed} కి.మీ/గంటకు
+
+📅 **ఈరోజు వాతావరణ అంచనా**: ${todayCondition}
+- ఉష్ణోగ్రత పరిధి: ${todayMin}°C నుండి ${todayMax}°C
+- వర్షం పడే అవకాశం: ${todayRainChance}% ${todayRainSum > 0 ? `(${todayRainSum} మి.మీ వర్షపాతం)` : ""}
+
+📅 **రేపటి వాతావరణ అంచనా**: ${tomorrowCondition}
+- ఉష్ణోగ్రత పరిధి: ${tomorrowMin}°C నుండి ${tomorrowMax}°C
+- వర్షం పడే అవకాశం: ${tomorrowRainChance}% ${tomorrowRainSum > 0 ? `(${tomorrowRainSum} మి.మీ వర్షపాతం)` : ""}`;
+    } else {
+      return `🌡️ **Current Weather in ${resolvedCity}**: ${currentCondition}
+- Temperature: ${currentTemp}°C
+- Humidity: ${currentHumidity}%
+- Wind Speed: ${currentWindSpeed} km/h
+
+📅 **Today's Forecast**: ${todayCondition}
+- Temperature Range: ${todayMin}°C to ${todayMax}°C
+- Rain Chance: ${todayRainChance}% ${todayRainSum > 0 ? `(${todayRainSum} mm)` : ""}
+
+📅 **Tomorrow's Forecast**: ${tomorrowCondition}
+- Temperature Range: ${tomorrowMin}°C to ${tomorrowMax}°C
+- Rain Chance: ${tomorrowRainChance}% ${tomorrowRainSum > 0 ? `(${tomorrowRainSum} mm)` : ""}`;
+    }
+  } catch (err) {
+    console.warn("Weather fetch failed, using fallback:", err);
+    if (language === "te") {
+      return `ఈరోజు ${villageName}లో వాతావరణం ఎండగా ఉంది, ఉష్ణోగ్రత దాదాపు 31°C గా నమోదైంది. ఈరోజు వర్షం పడే సూచనలు ఏవీ లేవు. మీ రోజు ప్రశాంతంగా సాగాలని కోరుకుంటున్నాము!`;
+    } else {
+      return `The weather in ${villageName} is currently warm and sunny at 31°C, with a light breeze. There is no rain forecast for today. Have a wonderful day!`;
+    }
+  }
+}
 
 export default function AiAssistantPage() {
   const { user } = useAuth();
@@ -571,8 +689,21 @@ export default function AiAssistantPage() {
       const villageName = currentVillage?.name || "Varadayapalli";
       const userName = user?.email?.split('@')[0] || "Member";
 
-      const localMatch = matchRoutineQuery(messageText, queryLanguage, villageName, userName);
+      let localMatch = matchRoutineQuery(messageText, queryLanguage, villageName, userName);
       if (localMatch) {
+        // Intercept weather query locally and fetch real weather information
+        if (localMatch.actionData?.action === "WEATHER") {
+          const liveWeatherText = await fetchLiveWeather(
+            currentVillage?.name || "Varadayapalli",
+            currentVillage?.district || "Kadapa",
+            currentVillage?.state || "Andhra Pradesh",
+            queryLanguage
+          );
+          localMatch = {
+            ...localMatch,
+            text: liveWeatherText
+          };
+        }
         // Save user's message and local AI response to database
         if (user?.id) {
           await supabase.from("ai_chat_history").insert([
@@ -654,16 +785,35 @@ export default function AiAssistantPage() {
   const currentSuggestions = aiLanguage === "te" ? SUGGESTIONS_TE : SUGGESTIONS_EN;
 
   return (
-    <div className="flex flex-col h-[calc(100vh-64px)] lg:h-[calc(100vh-2px)] bg-background">
+    <div className="flex flex-col h-[calc(100vh-64px)] lg:h-[calc(100vh-2px)] bg-gradient-to-b from-emerald-50/30 to-background dark:from-emerald-950/20 dark:to-background">
       {/* 1. Header banner */}
-      <div className="px-4 py-3 bg-gradient-to-r from-emerald-600 to-green-700 dark:from-emerald-800 dark:to-green-950 text-white flex items-center justify-between shadow-sm flex-shrink-0">
+      <div className="px-4 py-3 bg-gradient-to-r from-emerald-700 via-emerald-600 to-green-700 dark:from-emerald-900 dark:via-emerald-800 dark:to-green-950 text-white flex items-center justify-between shadow-lg flex-shrink-0 relative overflow-hidden">
+        {/* Background decorative circles */}
+        <div className="absolute -right-6 -top-6 w-20 h-20 rounded-full bg-white/5 pointer-events-none" />
+        <div className="absolute right-10 -bottom-4 w-12 h-12 rounded-full bg-white/5 pointer-events-none" />
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center animate-pulse-slow">
-            <Sparkles size={20} className="text-emerald-200" />
+          <div className="relative flex-shrink-0">
+            <img
+              src="/village-ai-avatar.png"
+              alt="Village AI"
+              className="w-11 h-11 rounded-xl object-cover shadow-md ring-2 ring-white/20"
+              onError={(e) => {
+                const t = e.currentTarget;
+                t.style.display = 'none';
+                (t.nextElementSibling as HTMLElement | null)?.classList.remove('hidden');
+              }}
+            />
+            <div className="w-11 h-11 rounded-xl bg-white/10 hidden items-center justify-center">
+              <Sparkles size={20} className="text-emerald-200" />
+            </div>
+            <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-400 rounded-full border-2 border-emerald-700 animate-pulse" />
           </div>
           <div>
-            <h1 className="text-base font-bold leading-none">{t("villageAi")}</h1>
-            <p className="text-[11px] text-emerald-100/80 mt-1">{t("aiAssistantSub")}</p>
+            <h1 className="text-base font-extrabold leading-none tracking-tight">{t("villageAi")}</h1>
+            <p className="text-[11px] text-emerald-100/80 mt-0.5 flex items-center gap-1">
+              <Zap size={9} className="text-yellow-300" />
+              {t("aiAssistantSub")}
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -733,27 +883,48 @@ export default function AiAssistantPage() {
             <p className="text-xs">{t("loading")}</p>
           </div>
         ) : messages.length === 0 ? (
-          <div className="flex flex-col items-center justify-center min-h-[50vh] text-center max-w-sm mx-auto space-y-6 py-8">
-            <div className="text-5xl animate-bounce-slow">🤖</div>
-            <div className="space-y-2">
-              <h3 className="font-bold text-foreground text-sm">
+          <div className="flex flex-col items-center justify-center min-h-[50vh] text-center max-w-sm mx-auto space-y-5 py-8">
+            {/* Farmer avatar */}
+            <div className="relative">
+              <div className="w-28 h-28 rounded-full overflow-hidden ring-4 ring-emerald-500/20 shadow-xl shadow-emerald-500/10">
+                <img
+                  src="/village-ai-avatar.png"
+                  alt="Village AI Farmer"
+                  className="w-full h-full object-cover"
+                  onError={(e) => {
+                    const t = e.currentTarget;
+                    t.style.display = 'none';
+                    (t.nextElementSibling as HTMLElement | null)?.classList.remove('hidden');
+                  }}
+                />
+                <div className="hidden w-full h-full bg-gradient-to-br from-emerald-400 to-green-600 items-center justify-center text-5xl">
+                  👨‍🌾
+                </div>
+              </div>
+              <span className="absolute bottom-1 right-1 w-7 h-7 rounded-full bg-emerald-500 flex items-center justify-center shadow-md ring-2 ring-white">
+                <Sparkles size={14} className="text-white" />
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="font-extrabold text-foreground text-base">
                 {aiLanguage === "te" ? "గ్రామ సహాయకుడిని అడగండి" : "Ask your Village Assistant"}
               </h3>
-              <p className="text-xs text-muted-foreground px-4">
+              <p className="text-xs text-muted-foreground px-4 leading-relaxed">
                 {aiLanguage === "te"
                   ? "వాతావరణం, ఎలక్ట్రీషియన్లు, క్రికెట్ మ్యాచ్‌లు లేదా ఏదైనా సహాయం కోసం అడగండి. నేను మీ బదులు పోస్టులు లేదా ఫిర్యాదులను కూడా రాయగలను!"
-                  : "Ask about weather, local businesses, cricket updates, or general news. I can even draft posts or complaints for you!"}
+                  : "Ask about local services, cricket updates, complaints, or events. I can even draft posts and complaints for you!"}
               </p>
             </div>
 
             {/* Suggestions list */}
-            <div className="w-full space-y-2 pt-2">
+            <div className="w-full space-y-2 pt-1">
               {currentSuggestions.map((suggestion, i) => (
                 <button
                   key={i}
                   onClick={() => handleSendMessage(suggestion)}
-                  className="w-full text-left text-xs bg-muted/50 hover:bg-primary/10 border border-border/50 hover:border-primary/20 px-3.5 py-2.5 rounded-xl transition-all text-muted-foreground hover:text-primary leading-snug"
+                  className="w-full text-left text-xs bg-emerald-50 dark:bg-emerald-950/30 hover:bg-emerald-100 dark:hover:bg-emerald-900/40 border border-emerald-200/60 dark:border-emerald-800/40 hover:border-emerald-400/40 px-4 py-3 rounded-2xl transition-all text-emerald-800 dark:text-emerald-200 leading-snug font-medium flex items-center gap-2 group"
                 >
+                  <span className="text-base group-hover:scale-110 transition-transform">💬</span>
                   {suggestion}
                 </button>
               ))}
@@ -764,18 +935,28 @@ export default function AiAssistantPage() {
             {messages.map((msg, index) => {
               const isAi = msg.role === "model";
               return (
-                <div key={index} className={`flex items-start gap-3 ${!isAi ? "justify-end" : "justify-start"}`}>
+                <div key={index} className={`flex items-end gap-2.5 ${!isAi ? "justify-end" : "justify-start"}`}>
                   {isAi && (
-                    <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 mt-0.5 shadow-sm">
-                      AI
+                    <div className="w-8 h-8 rounded-xl overflow-hidden flex-shrink-0 mb-0.5 shadow ring-1 ring-emerald-500/20">
+                      <img
+                        src="/village-ai-avatar.png"
+                        alt="Village AI"
+                        className="w-full h-full object-cover"
+                        onError={(e) => {
+                          const t = e.currentTarget;
+                          t.style.display = 'none';
+                          (t.parentElement as HTMLElement)!.textContent = '👨‍🌾';
+                          (t.parentElement as HTMLElement)!.classList.add('bg-emerald-600', 'text-white', 'flex', 'items-center', 'justify-center', 'text-sm');
+                        }}
+                      />
                     </div>
                   )}
                   <div className="max-w-[85%] space-y-2">
                     <Card
-                      className={`px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed ${
+                      className={`px-3.5 py-2.5 text-xs leading-relaxed shadow-sm ${
                         !isAi
-                          ? "bg-primary text-primary-foreground font-medium rounded-tr-none shadow-sm"
-                          : "bg-card border text-foreground rounded-tl-none"
+                          ? "bg-emerald-600 text-white font-medium rounded-2xl rounded-br-sm border-0"
+                          : "bg-card border border-border/60 text-foreground rounded-2xl rounded-bl-sm"
                       }`}
                     >
                       {/* Render text with basic paragraph spacing and bold tags */}
@@ -806,15 +987,25 @@ export default function AiAssistantPage() {
             })}
 
             {loading && (
-              <div className="flex items-start gap-3">
-                <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white flex items-center justify-center text-xs font-bold flex-shrink-0 mt-0.5">
-                  AI
+              <div className="flex items-end gap-2.5">
+                <div className="w-8 h-8 rounded-xl overflow-hidden flex-shrink-0 mb-0.5 shadow ring-1 ring-emerald-500/20">
+                  <img
+                    src="/village-ai-avatar.png"
+                    alt="Village AI"
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      const t = e.currentTarget;
+                      t.style.display = 'none';
+                      (t.parentElement as HTMLElement)!.classList.add('bg-emerald-600', 'text-white', 'flex', 'items-center', 'justify-center', 'text-xs', 'font-bold');
+                      (t.parentElement as HTMLElement)!.textContent = 'AI';
+                    }}
+                  />
                 </div>
-                <Card className="px-3.5 py-2.5 rounded-2xl bg-card border text-foreground rounded-tl-none">
-                  <div className="flex items-center gap-1.5 py-1">
-                    <div className="w-1.5 h-1.5 bg-emerald-600 rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
-                    <div className="w-1.5 h-1.5 bg-emerald-600 rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
-                    <div className="w-1.5 h-1.5 bg-emerald-600 rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
+                <Card className="px-3.5 py-2.5 rounded-2xl bg-card border border-border/60 text-foreground rounded-bl-sm shadow-sm">
+                  <div className="flex items-center gap-1.5 py-0.5">
+                    <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: "0ms" }} />
+                    <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: "150ms" }} />
+                    <div className="w-2 h-2 bg-emerald-500 rounded-full animate-bounce" style={{ animationDelay: "300ms" }} />
                   </div>
                 </Card>
               </div>

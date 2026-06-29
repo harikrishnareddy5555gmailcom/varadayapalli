@@ -10,7 +10,7 @@ export interface CompressOptions {
  * Compresses an image file before uploading.
  * Targets ~300KB for regular images, ~100KB for avatars.
  */
-export async function compressImage(file: File, preset: 'avatar' | 'post' | 'memory' | 'proof' = 'post'): Promise<File> {
+export async function compressImage(file: File, preset: 'avatar' | 'post' | 'memory' | 'proof' | 'status' = 'post'): Promise<File> {
   // Only compress image files
   if (!file.type.startsWith('image/')) return file;
 
@@ -19,6 +19,7 @@ export async function compressImage(file: File, preset: 'avatar' | 'post' | 'mem
     post:   { maxSizeMB: 0.5,  maxWidthOrHeight: 1200 },
     memory: { maxSizeMB: 0.6,  maxWidthOrHeight: 1600 },
     proof:  { maxSizeMB: 0.8,  maxWidthOrHeight: 1800 },
+    status: { maxSizeMB: 3.0,  maxWidthOrHeight: 4096 }, // WhatsApp-quality: near-original
   };
 
   const opts = presetOptions[preset];
@@ -29,7 +30,7 @@ export async function compressImage(file: File, preset: 'avatar' | 'post' | 'mem
       maxWidthOrHeight: opts.maxWidthOrHeight,
       useWebWorker: true,
       fileType: 'image/webp',
-      initialQuality: 0.82,
+      initialQuality: preset === 'status' ? 0.92 : 0.82,
     });
     return compressed;
   } catch {

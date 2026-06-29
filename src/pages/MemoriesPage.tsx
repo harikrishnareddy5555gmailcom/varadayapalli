@@ -1413,9 +1413,14 @@ interface UploadJob {
   retryCount: number;
   startedAt?: number;
   lastProgressAt?: number;
+  trimStart?: number;
   trimEnd?: number;
   quality?: "standard" | "hd";
   postId?: string;
+  speedInfo?: {
+    speedMBs: number;
+    etaSec: number | null;
+  };
 }
 
 interface LightboxItem { url: string; type: "image" | "video"; }
@@ -2453,12 +2458,20 @@ function FloatingUploadPanel({ jobs, onRemove, onCancelJob, onRetryJob }: {
     ? Math.round(activeUploads.reduce((acc, job) => acc + uploadPercent(job), 0) / activeUploads.length)
     : 0;
 
+  const activeUploadingJobs = jobs.filter((j) => j.status === "uploading" && j.speedInfo);
+  const totalSpeedMBs = activeUploadingJobs.reduce((acc, j) => acc + (j.speedInfo?.speedMBs ?? 0), 0);
+  const activeEtas = activeUploadingJobs.map((j) => j.speedInfo?.etaSec).filter((eta): eta is number => eta !== null && eta !== undefined);
+  const maxEta = activeEtas.length > 0 ? Math.max(...activeEtas) : null;
+  const speedLabel = totalSpeedMBs > 0
+    ? ` · ${totalSpeedMBs.toFixed(1)} MB/s${maxEta !== null ? ` · ${maxEta < 60 ? maxEta + 's' : Math.ceil(maxEta / 60) + 'm'} left` : ''}`
+    : '';
+
   return (
     <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[150] w-full max-w-sm px-3 pointer-events-none">
       <style>{`
         @keyframes panelSlideUp {
-          from { opacity:0; transform:translateX(-50%) translateY(16px); }
-          to   { opacity:1; transform:translateX(-50%) translateY(0); }
+          from { opacity:0; transform: translateY(16px); }
+          to   { opacity:1; transform: translateY(0); }
         }
       `}</style>
       <div
@@ -2484,7 +2497,7 @@ function FloatingUploadPanel({ jobs, onRemove, onCancelJob, onRetryJob }: {
                 : `${doneCount} uploaded${errorCount > 0 ? ` · ${errorCount} failed` : ""}`}
             </p>
             {uploadingCount > 0 && (
-              <p className="text-[10px] text-gray-400">{avgProgress}% avg · tap to {collapsed ? "expand" : "collapse"}</p>
+              <p className="text-[10px] text-gray-400">{avgProgress}% avg{speedLabel} · tap to {collapsed ? "expand" : "collapse"}</p>
             )}
           </div>
 
@@ -3912,9 +3925,13 @@ export default function MemoriesPage() {
 
       let publicUrl: string;
       try {
-        publicUrl = await uploadFile(fileToUpload, (progress) => {
+        publicUrl = await uploadFile(fileToUpload, (progress, speedInfo) => {
           if (!isCancelled() && !controller.signal.aborted) {
-            updateJob(job.id, { progress: Math.max(1, Math.min(99, progress)), lastProgressAt: Date.now() });
+            updateJob(job.id, {
+              progress: Math.max(1, Math.min(99, progress)),
+              lastProgressAt: Date.now(),
+              speedInfo: speedInfo ? { speedMBs: speedInfo.speedMBs, etaSec: speedInfo.etaSec } : undefined
+            });
           }
         }, controller.signal);
       } catch (err: any) {

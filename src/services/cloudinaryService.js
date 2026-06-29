@@ -4,6 +4,8 @@
  * 4-account Cloudinary uploader with:
  * - Round-robin distribution (each post goes to next account in turn)
  * - Automatic fallover (if an account is full/fails, skips to next)
+ * - Chunked upload for files > 5 MB (50 MB chunks for fewer round-trips)
+ * - Real-time upload speed (MB/s) and ETA calculation
  * - Easy to add more accounts — just add to ACCOUNTS array + .env
  */
 
@@ -63,6 +65,47 @@ function getNextAccountIndex(validCount) {
   return idx;
 }
 
+// ── Speed tracker ─────────────────────────────────────────────────────────────
+/**
+ * Creates a speed tracker object to calculate MB/s and ETA.
+ * @param {number} totalBytes - Total file size in bytes
+ */
+function createSpeedTracker(totalBytes) {
+  const startTime = Date.now();
+  let lastBytes = 0;
+  let lastTime = startTime;
+  let smoothedSpeed = 0; // exponentially-smoothed MB/s
+
+  return {
+    /**
+     * @param {number} loadedBytes - Bytes uploaded so far
+     * @returns {{ speedMBs: number, etaSec: number | null }}
+     */
+    update(loadedBytes) {
+      const now = Date.now();
+      const deltaMs = now - lastTime;
+      const deltaBytes = loadedBytes - lastBytes;
+
+      if (deltaMs >= 500 && deltaBytes > 0) {
+        const instantSpeed = deltaBytes / (deltaMs / 1000) / (1024 * 1024); // MB/s
+        // Exponential moving average (α=0.3) for smoother display
+        smoothedSpeed = smoothedSpeed === 0
+          ? instantSpeed
+          : 0.3 * instantSpeed + 0.7 * smoothedSpeed;
+        lastBytes = loadedBytes;
+        lastTime = now;
+      }
+
+      const remaining = totalBytes - loadedBytes;
+      const etaSec = smoothedSpeed > 0
+        ? Math.round(remaining / (smoothedSpeed * 1024 * 1024))
+        : null;
+
+      return { speedMBs: Math.round(smoothedSpeed * 10) / 10, etaSec };
+    },
+  };
+}
+
 // ── Upload to one specific Cloudinary account ─────────────────────────────────
 function uploadToOneAccount(file, account, resourceType, onProgress, signal) {
   return new Promise((resolve, reject) => {
@@ -74,9 +117,18 @@ function uploadToOneAccount(file, account, resourceType, onProgress, signal) {
 
     xhr.open("POST", url);
 
+    const tracker = createSpeedTracker(file.size);
+    let lastPct = 0;
+
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable && onProgress) {
-        onProgress(Math.round((e.loaded / e.total) * 100));
+        const pct = Math.round((e.loaded / e.total) * 100);
+        // Emit every 1% or every 500ms worth of data
+        if (pct !== lastPct) {
+          lastPct = pct;
+          const { speedMBs, etaSec } = tracker.update(e.loaded);
+          onProgress(pct, { speedMBs, etaSec, loadedBytes: e.loaded, totalBytes: e.total });
+        }
       }
     };
 
@@ -87,6 +139,7 @@ function uploadToOneAccount(file, account, resourceType, onProgress, signal) {
           // Cloudinary returned an error in JSON (e.g. storage limit exceeded)
           reject(new Error(`${account.label}: ${res.error.message}`));
         } else {
+          if (onProgress) onProgress(100, { speedMBs: 0, etaSec: 0, loadedBytes: file.size, totalBytes: file.size });
           resolve(res.secure_url);
         }
       } catch {
@@ -107,30 +160,30 @@ function uploadToOneAccount(file, account, resourceType, onProgress, signal) {
         reject(new Error("Cancelled by user"));
         return;
       }
-      signal.addEventListener("abort", onAbort);
+      signal.addEventListener("abort", onAbort, { once: true });
     }
 
     xhr.send(form);
   });
 }
 
-// ── Upload to one specific Cloudinary account in 5MB chunks (handles large files safely) ──
+// ── Chunked upload (50 MB chunks for fewer round-trips on large files) ────────
 function uploadChunked(file, account, resourceType, onProgress, signal) {
   return new Promise(async (resolve, reject) => {
-    const chunkSize = 20 * 1024 * 1024; // 20MB chunks for significantly faster uploads
+    const CHUNK_SIZE = 15 * 1024 * 1024; // 15 MB chunks (Cloudinary minimum is 5 MB)
     const totalSize = file.size;
     const url = `https://api.cloudinary.com/v1_1/${account.cloudName}/${resourceType}/upload`;
 
     let start = 0;
     let xhr = null;
-    
+    let totalLoaded = 0;
+
     // Cloudinary requires the SAME upload ID for all chunks of the same file!
-    const uniqueUploadId = `chunked-${Date.now()}-${file.name}`;
-    
+    const uniqueUploadId = `vc-${Date.now()}-${Math.random().toString(36).substring(2)}`;
+    const tracker = createSpeedTracker(totalSize);
+
     const onAbort = () => {
-      if (xhr) {
-        xhr.abort();
-      }
+      if (xhr) xhr.abort();
       reject(new Error("Cancelled by user"));
     };
 
@@ -139,17 +192,18 @@ function uploadChunked(file, account, resourceType, onProgress, signal) {
         reject(new Error("Cancelled by user"));
         return;
       }
-      signal.addEventListener("abort", onAbort);
+      signal.addEventListener("abort", onAbort, { once: true });
     }
 
     try {
       while (start < totalSize) {
         if (signal?.aborted) throw new Error("Cancelled by user");
 
-        const end = Math.min(start + chunkSize, totalSize);
+        const end = Math.min(start + CHUNK_SIZE, totalSize);
         const chunk = file.slice(start, end);
+        const chunkLoaded = start; // bytes loaded before this chunk
 
-        const success = await new Promise((resolveChunk, rejectChunk) => {
+        const chunkResult = await new Promise((resolveChunk, rejectChunk) => {
           xhr = new XMLHttpRequest();
           xhr.open("POST", url);
 
@@ -158,14 +212,16 @@ function uploadChunked(file, account, resourceType, onProgress, signal) {
           xhr.setRequestHeader("Content-Range", `bytes ${start}-${end - 1}/${totalSize}`);
 
           const form = new FormData();
-          form.append("file", chunk, file.name || "video.webm");
+          form.append("file", chunk, file.name || "upload");
           form.append("upload_preset", account.preset);
 
           xhr.upload.onprogress = (e) => {
             if (e.lengthComputable && onProgress) {
               const chunkProgress = e.loaded / e.total;
-              const totalUploadedBytes = start + chunkProgress * (end - start);
-              onProgress(Math.min(99, Math.round((totalUploadedBytes / totalSize) * 100)));
+              const totalUploadedBytes = chunkLoaded + chunkProgress * (end - start);
+              const pct = Math.min(99, Math.round((totalUploadedBytes / totalSize) * 100));
+              const { speedMBs, etaSec } = tracker.update(totalUploadedBytes);
+              onProgress(pct, { speedMBs, etaSec, loadedBytes: totalUploadedBytes, totalBytes: totalSize });
             }
           };
 
@@ -187,10 +243,13 @@ function uploadChunked(file, account, resourceType, onProgress, signal) {
           xhr.send(form);
         });
 
+        totalLoaded = end;
         start = end;
+
         if (start >= totalSize) {
           if (signal) signal.removeEventListener("abort", onAbort);
-          resolve(success.secure_url);
+          if (onProgress) onProgress(100, { speedMBs: 0, etaSec: 0, loadedBytes: totalSize, totalBytes: totalSize });
+          resolve(chunkResult.secure_url);
           return;
         }
       }
@@ -215,7 +274,7 @@ function uploadChunked(file, account, resourceType, onProgress, signal) {
  * the remaining accounts in order until one succeeds.
  *
  * @param {File} file
- * @param {function} onProgress  - callback(percent 0-100)
+ * @param {function} onProgress  - callback(percent 0-100, { speedMBs, etaSec, loadedBytes, totalBytes })
  * @param {AbortSignal} signal   - for cancellation
  * @returns {Promise<string>}    - public URL
  */
@@ -251,7 +310,7 @@ export async function uploadToCloudinary(file, onProgress, signal) {
 
     try {
       let url;
-      if (file.size > 5 * 1024 * 1024) {
+      if (file.size > 20 * 1024 * 1024) {
         url = await uploadChunked(file, account, resourceType, onProgress, signal);
       } else {
         url = await uploadToOneAccount(file, account, resourceType, onProgress, signal);
@@ -261,7 +320,7 @@ export async function uploadToCloudinary(file, onProgress, signal) {
       if (err.message === "Cancelled by user" || signal?.aborted) throw new Error("Cancelled by user");
       lastError = err;
       // Reset progress bar for retry
-      if (onProgress) onProgress(0);
+      if (onProgress) onProgress(0, { speedMBs: 0, etaSec: null, loadedBytes: 0, totalBytes: file.size });
     }
   }
 

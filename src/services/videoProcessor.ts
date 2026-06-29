@@ -291,15 +291,17 @@ export async function compressVideoSilent(
         
         // Check if an actual trim was requested
         const isTrimRequested = startSec > 0 || endSec < video.duration - 0.5;
+        const mustCompress = file.size >= 95 * 1024 * 1024; // Cloudinary free limit is 100MB
         
-        // Fast upload bypass: if no trim, just upload the original file instantly!
-        if (!isTrimRequested) {
+        // Fast upload bypass: if no trim AND no mandatory compression needed, just upload original!
+        if (!isTrimRequested && !mustCompress) {
           if (signal) signal.removeEventListener("abort", onAbort);
           resolve({ file, wasCompressed: false });
           return;
         }
 
         video.currentTime = startSec;
+        video.playbackRate = 1.0; // Keep normal rate to preserve high-quality audio pitch!
 
         try {
           await video.play();
@@ -311,8 +313,10 @@ export async function compressVideoSilent(
 
         if (finished) return;
 
-        // Use lower bitrate for standard quality, higher for hd trim-only
-        const videoBps = quality === "hd" ? 6_000_000 : 2_500_000;
+        // Use lower bitrate for standard quality, higher for hd trim-only, dynamically cap to fit under Cloudinary limit
+        const maxAllowedSize = 80 * 1024 * 1024; // Target 80MB to be safe under 100MB limit
+        const dynamicBitrate = Math.floor((maxAllowedSize * 8) / duration);
+        const videoBps = Math.min(quality === "hd" ? 4_000_000 : 1_000_000, dynamicBitrate);
         recorder = new MediaRecorder(fStream, { mimeType: mime, videoBitsPerSecond: videoBps, audioBitsPerSecond: 96_000 });
         const chunks: Blob[] = [];
         const stopRecording = () => {
@@ -335,7 +339,7 @@ export async function compressVideoSilent(
             onProgress(p);
             ctx.drawImage(video!, 0, 0, W, H);
           }
-          if (video!.currentTime >= endSec || video!.ended) {
+          if (video!.currentTime >= endSec - 0.3 || video!.ended) {
             stopRecording();
           } else {
             rafId = requestAnimationFrame(updateProgress);
@@ -360,5 +364,160 @@ export async function compressVideoSilent(
       cleanup();
       resolve({ file, wasCompressed: false });
     };
+  });
+}
+
+/**
+ * Client-side helper to merge a static image and a background audio track into a single webm video.
+ * Standard portrait resolution (720x1280). Limit to max 30s.
+ */
+export function mergeImageAndAudioToVideo(
+  imageFile: File,
+  audioFile: File,
+  onProgress: (p: number) => void,
+  signal?: AbortSignal
+): Promise<File> {
+  return new Promise((resolve, reject) => {
+    const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
+    if (!AudioContextClass) {
+      reject(new Error("Web Audio API not supported"));
+      return;
+    }
+    const audioCtx = new AudioContextClass();
+    const reader = new FileReader();
+
+    let finished = false;
+    let audioBuffer: AudioBuffer | null = null;
+    let sourceNode: AudioBufferSourceNode | null = null;
+    let mediaDest: MediaStreamAudioDestinationNode | null = null;
+    let recorder: MediaRecorder | null = null;
+    let img: HTMLImageElement | null = null;
+    let rafId = 0;
+    let objUrl = "";
+
+    const cleanup = () => {
+      finished = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      if (sourceNode) {
+        try { sourceNode.stop(); } catch {}
+      }
+      try { audioCtx.close(); } catch {}
+      if (objUrl) {
+        URL.revokeObjectURL(objUrl);
+        objUrl = "";
+      }
+    };
+
+    const onAbort = () => {
+      if (finished) return;
+      if (recorder && recorder.state !== "inactive") {
+        try { recorder.stop(); } catch {}
+      }
+      cleanup();
+      reject(new Error("Cancelled by user"));
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        reject(new Error("Cancelled by user"));
+        return;
+      }
+      signal.addEventListener("abort", onAbort);
+    }
+
+    reader.onload = async (e) => {
+      try {
+        const arrayBuffer = e.target?.result as ArrayBuffer;
+        audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
+
+        img = new Image();
+        objUrl = URL.createObjectURL(imageFile);
+        img.src = objUrl;
+        img.onload = () => {
+          if (finished) return;
+
+          const canvas = document.createElement("canvas");
+          canvas.width = 720;
+          canvas.height = 1280;
+          const ctx = canvas.getContext("2d", { alpha: false })!;
+
+          sourceNode = audioCtx.createBufferSource();
+          sourceNode.buffer = audioBuffer;
+          mediaDest = audioCtx.createMediaStreamDestination();
+          sourceNode.connect(mediaDest);
+
+          const videoStream = canvas.captureStream(24);
+          const audioStream = mediaDest.stream;
+          const combinedStream = new MediaStream([
+            ...videoStream.getVideoTracks(),
+            ...audioStream.getAudioTracks()
+          ]);
+
+          const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ? "video/webm;codecs=vp9,opus"
+            : MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ? "video/webm;codecs=vp8,opus" : "video/webm";
+
+          recorder = new MediaRecorder(combinedStream, {
+            mimeType: mime,
+            videoBitsPerSecond: 2_500_000,
+            audioBitsPerSecond: 96_000
+          });
+
+          const chunks: Blob[] = [];
+          recorder.ondataavailable = (ev) => { if (ev.data.size > 0) chunks.push(ev.data); };
+          recorder.onstop = () => {
+            cleanup();
+            if (signal) signal.removeEventListener("abort", onAbort);
+            const videoBlob = new Blob(chunks, { type: "video/webm" });
+            resolve(new File([videoBlob], `music-status-${Date.now()}.webm`, { type: "video/webm" }));
+          };
+
+          const duration = Math.min(15, audioBuffer!.duration);
+          sourceNode.start(0);
+          recorder.start(1000);
+
+          const startTime = audioCtx.currentTime;
+
+          const drawFrame = () => {
+            if (finished) return;
+            const elapsed = audioCtx.currentTime - startTime;
+
+            ctx.fillStyle = "#000000";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            if (img) {
+              const iw = img.width;
+              const ih = img.height;
+              const scale = Math.min(canvas.width / iw, canvas.height / ih);
+              const x = (canvas.width - iw * scale) / 2;
+              const y = (canvas.height - ih * scale) / 2;
+              ctx.drawImage(img, x, y, iw * scale, ih * scale);
+            }
+
+            const progress = Math.min(100, Math.round((elapsed / duration) * 100));
+            onProgress(progress);
+
+            if (elapsed >= duration) {
+              recorder?.stop();
+            } else {
+              rafId = requestAnimationFrame(drawFrame);
+            }
+          };
+
+          rafId = requestAnimationFrame(drawFrame);
+        };
+        img.onerror = () => {
+          cleanup();
+          reject(new Error("Failed to load image"));
+        };
+      } catch (err) {
+        cleanup();
+        reject(err);
+      }
+    };
+    reader.onerror = () => {
+      cleanup();
+      reject(new Error("Failed to read audio file"));
+    };
+    reader.readAsArrayBuffer(audioFile);
   });
 }

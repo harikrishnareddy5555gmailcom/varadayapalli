@@ -4,12 +4,25 @@
  * Persistent status upload queue using IndexedDB.
  * Manages uploads through states: queued, preparing, compressing, uploading, processing, publishing, completed, failed, paused.
  * Automatically recovers on app restart, network reconnection, or login/logout.
+ *
+ * Features:
+ * - Auto-retry on transient failures (up to 3 attempts, exponential backoff)
+ * - Real-time upload speed (MB/s) and ETA
+ * - Instant React query invalidation on job completion
+ * - Stuck job recovery after page reload
  */
 
 import { supabase } from "./supabaseService";
 import { uploadFile } from "./storageService";
-import { compressVideoSilent } from "./videoProcessor";
+import { compressVideoSilent, mergeImageAndAudioToVideo } from "./videoProcessor";
 import { toast } from "sonner";
+
+export interface UploadSpeedInfo {
+  speedMBs: number;
+  etaSec: number | null;
+  loadedBytes: number;
+  totalBytes: number;
+}
 
 export interface QueueItem {
   id: string;
@@ -37,14 +50,20 @@ export interface QueueItem {
   progress: number;
   compressProgress: number;
   error?: string;
+  retryCount: number;
   createdAt: string;
   durationHours: number;
   quality?: "standard" | "hd";
+  audioFile?: File | null;
+  // Speed info (runtime only, not persisted)
+  speedInfo?: UploadSpeedInfo;
 }
 
 const DB_NAME = "village_status_upload_queue";
-const DB_VERSION = 1;
+const DB_VERSION = 2; // bumped for retryCount field
 const STORE_NAME = "upload_jobs";
+const MAX_RETRIES = 3;
+const RETRY_BASE_DELAY_MS = 2000;
 
 let dbInstance: IDBDatabase | null = null;
 
@@ -55,10 +74,14 @@ function getDB(): Promise<IDBDatabase> {
       return;
     }
     const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = (event) => {
       const db = request.result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: "id" });
+      }
+      // Migration: add retryCount column to existing items
+      if (event.oldVersion < 2) {
+        // No structural change needed — retryCount defaults to 0 when read
       }
     };
     request.onsuccess = () => {
@@ -74,24 +97,26 @@ export async function saveQueueItem(item: QueueItem): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
     const store = tx.objectStore(STORE_NAME);
-    
+
     const getReq = store.get(item.id);
     getReq.onsuccess = () => {
       const existing = getReq.result;
-      
+
       // If the item was deleted (cancelled), don't resurrect it
       if (!existing && !["queued", "preparing"].includes(item.status)) {
         resolve();
         return;
       }
-      
+
       // If the item was explicitly paused, don't overwrite it with active statuses
       if (existing && existing.status === "paused" && ["compressing", "uploading"].includes(item.status)) {
         resolve();
         return;
       }
 
-      const putReq = store.put(item);
+      // Don't persist runtime-only speedInfo to IndexedDB
+      const { speedInfo: _drop, ...persistItem } = item as any;
+      const putReq = store.put(persistItem);
       putReq.onsuccess = () => {
         resolve();
         notifyListeners();
@@ -108,7 +133,11 @@ export async function getQueueItem(id: string): Promise<QueueItem | null> {
     const tx = db.transaction(STORE_NAME, "readonly");
     const store = tx.objectStore(STORE_NAME);
     const req = store.get(id);
-    req.onsuccess = () => resolve(req.result ?? null);
+    req.onsuccess = () => {
+      const item = req.result ?? null;
+      if (item && item.retryCount === undefined) item.retryCount = 0;
+      resolve(item);
+    };
     req.onerror = () => reject(req.error);
   });
 }
@@ -122,6 +151,9 @@ export async function getAllQueueItems(): Promise<QueueItem[]> {
       const req = store.getAll();
       req.onsuccess = () => {
         const sorted = (req.result ?? []) as QueueItem[];
+        sorted.forEach((item) => {
+          if (item.retryCount === undefined) item.retryCount = 0;
+        });
         sorted.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
         resolve(sorted);
       };
@@ -147,13 +179,27 @@ export async function deleteQueueItem(id: string): Promise<void> {
   });
 }
 
+// ── In-memory speed info map (runtime-only, not in IndexedDB) ─────────────────
+const speedInfoMap = new Map<string, UploadSpeedInfo>();
+
+export function getSpeedInfo(id: string): UploadSpeedInfo | undefined {
+  return speedInfoMap.get(id);
+}
+
 // Event System to notify react state changes
 type Listener = (items: QueueItem[]) => void;
 const listeners = new Set<Listener>();
 
 export function subscribeToQueue(listener: Listener): () => void {
   listeners.add(listener);
-  getAllQueueItems().then(listener);
+  getAllQueueItems().then((items) => {
+    // Attach runtime speed info before notifying
+    items.forEach((item) => {
+      const si = speedInfoMap.get(item.id);
+      if (si) (item as any).speedInfo = si;
+    });
+    listener(items);
+  });
   return () => {
     listeners.delete(listener);
   };
@@ -161,6 +207,11 @@ export function subscribeToQueue(listener: Listener): () => void {
 
 async function notifyListeners() {
   const items = await getAllQueueItems();
+  // Attach runtime speed info
+  items.forEach((item) => {
+    const si = speedInfoMap.get(item.id);
+    if (si) (item as any).speedInfo = si;
+  });
   listeners.forEach((listener) => {
     try {
       listener(items);
@@ -193,6 +244,7 @@ export async function addToUploadQueue(
     excludedUserIds: string[];
     durationHours: number;
     quality?: "standard" | "hd";
+    audioFile?: File | null;
   }
 ): Promise<string> {
   const mediaType = mediaFile
@@ -225,9 +277,11 @@ export async function addToUploadQueue(
     status: "queued",
     progress: 0,
     compressProgress: 0,
+    retryCount: 0,
     createdAt: new Date().toISOString(),
     durationHours: options.durationHours,
     quality: options.quality,
+    audioFile: options.audioFile,
   };
 
   await saveQueueItem(item);
@@ -238,38 +292,57 @@ export async function addToUploadQueue(
 export async function pauseQueueItem(id: string): Promise<void> {
   const item = await getQueueItem(id);
   if (!item) return;
-  
-  item.status = "paused";
-  await saveQueueItem(item);
 
-  if (["queued", "preparing", "compressing", "uploading"].includes(item.status)) {
-    const ctrl = abortControllers.get(id);
-    if (ctrl) {
-      ctrl.abort();
-      abortControllers.delete(id);
-    }
+  // Abort active upload first
+  const ctrl = abortControllers.get(id);
+  if (ctrl) {
+    ctrl.abort();
+    abortControllers.delete(id);
   }
 
+  item.status = "paused";
+  await saveQueueItem(item);
   triggerQueueProcessing();
 }
 
 export async function resumeQueueItem(id: string): Promise<void> {
   const item = await getQueueItem(id);
   if (!item) return;
-  
+
   item.status = "queued";
   item.error = undefined;
+  item.retryCount = 0;
   await saveQueueItem(item);
   triggerQueueProcessing();
 }
 
 export async function cancelQueueItem(id: string): Promise<void> {
   await deleteQueueItem(id);
+  speedInfoMap.delete(id);
   const ctrl = abortControllers.get(id);
   if (ctrl) {
     ctrl.abort();
     abortControllers.delete(id);
   }
+  triggerQueueProcessing();
+}
+
+export async function retryQueueItem(id: string): Promise<void> {
+  const item = await getQueueItem(id);
+  if (!item || item.status !== "failed") return;
+
+  // If the media file blob is gone (page was refreshed), we can't retry media uploads
+  if (item.mediaType && (!item.mediaFile || item.mediaFile.size === 0)) {
+    toast.error("Cannot retry — original file is no longer available. Please re-upload.");
+    return;
+  }
+
+  item.status = "queued";
+  item.progress = 0;
+  item.compressProgress = 0;
+  item.error = undefined;
+  item.retryCount = 0;
+  await saveQueueItem(item);
   triggerQueueProcessing();
 }
 
@@ -285,8 +358,8 @@ export async function recoverStuckJobs(): Promise<void> {
     if (["preparing", "compressing", "uploading", "processing", "publishing"].includes(item.status)) {
       // File blobs cannot survive a page reload — if file is gone, fail the job
       if (item.mediaFile === null || item.mediaFile === undefined || item.mediaFile.size === 0) {
-        // Text-only status — can re-queue safely
         if (!item.mediaType) {
+          // Text-only status — can re-queue safely
           item.status = "queued";
           item.progress = 0;
           item.compressProgress = 0;
@@ -308,6 +381,35 @@ export async function recoverStuckJobs(): Promise<void> {
   if (recovered) triggerQueueProcessing();
 }
 
+// ── Client-side cleanup trigger: called on app startup ───────────────────────
+// Triggers the edge function to delete expired statuses from Cloudinary+DB.
+// This is a best-effort fallback for when pg_cron is not available.
+let lastClientCleanupMs = 0;
+const CLIENT_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
+
+export async function triggerClientSideCleanup(): Promise<void> {
+  const now = Date.now();
+  if (now - lastClientCleanupMs < CLIENT_CLEANUP_INTERVAL_MS) return;
+  lastClientCleanupMs = now;
+
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) return;
+
+    // Only admins can call this; ignore errors silently
+    await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/village-status-cleanup`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: "{}",
+    });
+  } catch {
+    // Best-effort, ignore failures
+  }
+}
+
 // Automatically subscribe to network and visibility changes
 if (typeof window !== "undefined") {
   window.addEventListener("online", () => {
@@ -320,8 +422,58 @@ if (typeof window !== "undefined") {
   });
 }
 
-const MAX_CONCURRENT = 3;
+// ─── Smart Parallel Upload Engine ────────────────────────────────────────────
+// Each file gets its OWN independent compress+upload pipeline running in parallel.
+// Concurrency limits per type to avoid CPU/network congestion:
+//   Images (Web Worker compress + upload): up to 4 parallel
+//   Videos that need re-encode (trim / >95MB): max 1 at a time (CPU-bound canvas)
+//   Videos direct upload (no trim, <95MB):  up to 3 parallel (pure network)
+const MAX_CONCURRENT_IMAGES = 4;
+const MAX_CONCURRENT_VIDEO_DIRECT = 3;
+const MAX_CONCURRENT_VIDEO_ENCODE = 1;
+
 const activeUploads = new Set<string>();
+// Track which jobs currently running need re-encoding
+const activeEncodingJobs = new Set<string>();
+
+function getAvailableSlots(queuedItems: QueueItem[]): QueueItem[] {
+  const toStart: QueueItem[] = [];
+  const currentImageUploads = [...activeUploads].filter(id => {
+    // We track type via a side map
+    return activeJobTypes.get(id) === "image";
+  }).length;
+  const currentVideoDirectUploads = [...activeUploads].filter(id => {
+    return activeJobTypes.get(id) === "video_direct";
+  }).length;
+  const currentVideoEncodeUploads = activeEncodingJobs.size;
+
+  for (const item of queuedItems) {
+    if (activeUploads.has(item.id)) continue;
+
+    const needsEncode = item.mediaType === "video" &&
+      ((item.trimStart != null && item.trimStart > 0) || (item.trimEnd != null && item.trimEnd > 0) || (item.mediaFile?.size ?? 0) >= 95 * 1024 * 1024);
+
+    if (item.mediaType === "image" || (item.mediaType === "image" && item.audioFile)) {
+      if (currentImageUploads + toStart.filter(j => j.mediaType === "image").length < MAX_CONCURRENT_IMAGES) {
+        toStart.push(item);
+      }
+    } else if (needsEncode) {
+      if (currentVideoEncodeUploads + toStart.filter(j => (j as any)._needsEncode).length < MAX_CONCURRENT_VIDEO_ENCODE) {
+        (item as any)._needsEncode = true;
+        toStart.push(item);
+      }
+    } else {
+      // Direct video or audio upload
+      if (currentVideoDirectUploads + toStart.filter(j => j.mediaType === "video" && !(j as any)._needsEncode).length < MAX_CONCURRENT_VIDEO_DIRECT) {
+        toStart.push(item);
+      }
+    }
+  }
+  return toStart;
+}
+
+// Side map to track the type of each active job for slot calculation
+const activeJobTypes = new Map<string, "image" | "video_direct" | "video_encode">();
 
 async function processQueue() {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -332,21 +484,30 @@ async function processQueue() {
     const items = await getAllQueueItems();
     const queuedItems = items.filter((item) => item.status === "queued" && !activeUploads.has(item.id));
 
-    const availableSlots = MAX_CONCURRENT - activeUploads.size;
-    if (availableSlots <= 0 || queuedItems.length === 0) {
-      return;
-    }
+    if (queuedItems.length === 0) return;
 
-    const itemsToStart = queuedItems.slice(0, availableSlots);
+    const itemsToStart = getAvailableSlots(queuedItems);
 
     itemsToStart.forEach((item) => {
       activeUploads.add(item.id);
+      // Register job type for slot tracking
+      const needsEncode = (item as any)._needsEncode;
+      if (item.mediaType === "image") {
+        activeJobTypes.set(item.id, "image");
+      } else if (needsEncode) {
+        activeJobTypes.set(item.id, "video_encode");
+        activeEncodingJobs.add(item.id);
+      } else {
+        activeJobTypes.set(item.id, "video_direct");
+      }
       runUploadJob(item)
         .catch((err) => {
           console.error("Queue job error", err);
         })
         .finally(() => {
           activeUploads.delete(item.id);
+          activeJobTypes.delete(item.id);
+          activeEncodingJobs.delete(item.id);
           triggerQueueProcessing();
         });
     });
@@ -373,38 +534,80 @@ async function runUploadJob(item: QueueItem) {
     if (item.mediaFile) {
       if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
-      // Dynamic Slicing and Compression
+      // 2. Dynamic Slicing and Compression
       item.status = "compressing";
       item.compressProgress = 0;
       await saveQueueItem(item);
 
       if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
-      if (item.mediaType === "video") {
+      if (item.mediaType === "image" && item.audioFile) {
+        // Image + background music → merge into video (unavoidable encode)
         try {
-          let lastCompressUpdate = 0;
-          const { file: compressedFile } = await compressVideoSilent(
+          let lastMergeUpdate = 0;
+          const mergedFile = await mergeImageAndAudioToVideo(
             item.mediaFile,
+            item.audioFile,
             async (progress) => {
               const now = Date.now();
-              if (now - lastCompressUpdate >= 300 || progress === 100) {
-                lastCompressUpdate = now;
+              if (now - lastMergeUpdate >= 100 || progress === 100) {
+                lastMergeUpdate = now;
                 item.compressProgress = progress;
                 await saveQueueItem(item);
               }
             },
-            abortCtrl.signal,
-            item.trimStart,
-            item.trimEnd,
-            item.quality
+            abortCtrl.signal
           );
-          finalFile = compressedFile;
+          finalFile = mergedFile;
+          item.mediaFile = mergedFile;
+          item.mediaType = "video";
         } catch (e: any) {
           if (e.message === "Cancelled by user" || abortCtrl.signal.aborted) {
             throw new Error("Cancelled by user");
           }
-          console.warn("Video compression failed, falling back to original file", e);
+          console.warn("Background music merging failed", e);
         }
+      } else if (item.mediaType === "image") {
+        // WhatsApp-quality image: use high-quality 'status' preset (3MB, 4096px, 0.92 quality)
+        try {
+          const { compressImage } = await import("../lib/imageCompression");
+          const compressedFile = await compressImage(item.mediaFile!, "status");
+          finalFile = compressedFile;
+        } catch (e: any) {
+          console.warn("Image compression failed, using original", e);
+        }
+      } else if (item.mediaType === "video") {
+        // WhatsApp-speed: ONLY re-encode if trim was requested OR file exceeds Cloudinary limit
+        const hasTrim = (item.trimStart != null && item.trimStart > 0) || (item.trimEnd != null && item.trimEnd > 0);
+        const mustCompress = item.mediaFile.size >= 95 * 1024 * 1024;
+
+        if (hasTrim || mustCompress) {
+          try {
+            let lastCompressUpdate = 0;
+            const { file: compressedFile } = await compressVideoSilent(
+              item.mediaFile,
+              async (progress) => {
+                const now = Date.now();
+                if (now - lastCompressUpdate >= 100 || progress === 100) {
+                  lastCompressUpdate = now;
+                  item.compressProgress = progress;
+                  await saveQueueItem(item);
+                }
+              },
+              abortCtrl.signal,
+              item.trimStart,
+              item.trimEnd,
+              item.quality
+            );
+            finalFile = compressedFile;
+          } catch (e: any) {
+            if (e.message === "Cancelled by user" || abortCtrl.signal.aborted) {
+              throw new Error("Cancelled by user");
+            }
+            console.warn("Video compression failed, falling back to original file", e);
+          }
+        }
+        // else: upload original MP4/MOV directly — WhatsApp-speed!
       }
 
       item.compressProgress = 100;
@@ -412,7 +615,7 @@ async function runUploadJob(item: QueueItem) {
 
       if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
-      // 2. Uploading
+      // 3. Uploading (with speed tracking)
       item.status = "uploading";
       item.progress = 0;
       await saveQueueItem(item);
@@ -421,11 +624,15 @@ async function runUploadJob(item: QueueItem) {
         let lastUploadUpdate = 0;
         finalPreviewUrl = await uploadFile(
           finalFile!,
-          async (progress) => {
+          async (progress, speedInfo) => {
             const now = Date.now();
-            if (now - lastUploadUpdate >= 300 || progress === 100) {
+            if (now - lastUploadUpdate >= 100 || progress === 100) {
               lastUploadUpdate = now;
               item.progress = progress;
+              // Store speed info in runtime map (not persisted)
+              if (speedInfo) {
+                speedInfoMap.set(item.id, speedInfo);
+              }
               await saveQueueItem(item);
             }
           },
@@ -437,11 +644,14 @@ async function runUploadJob(item: QueueItem) {
         }
         throw e;
       }
+
+      // Clear speed info after upload
+      speedInfoMap.delete(item.id);
     }
 
     if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
-    // 3. Processing / Publishing
+    // 4. Processing / Publishing
     item.status = "processing";
     await saveQueueItem(item);
 
@@ -450,7 +660,7 @@ async function runUploadJob(item: QueueItem) {
     item.status = "publishing";
     await saveQueueItem(item);
 
-    // Attach trim parameters to preview URL as query parameters so optimizeCloudinaryUrl can transcode/trim server-side
+    // Attach trim parameters to preview URL as query parameters
     if (finalPreviewUrl && item.mediaType === "video" && (item.trimStart !== undefined || item.trimEnd !== undefined)) {
       try {
         const urlObj = new URL(finalPreviewUrl);
@@ -516,12 +726,11 @@ async function runUploadJob(item: QueueItem) {
     // Insert mentions
     const mentions = extractMentions(item.content);
     if (mentions.length > 0) {
-      // Find user ids of mentioned full_names
       const { data: profiles } = await (supabase as any)
         .from("profiles")
         .select("user_id, full_name")
         .eq("village_id", item.villageId);
-      
+
       const mentionedIds = (profiles ?? [])
         .filter((p: any) => mentions.includes(p.full_name?.replace(/\s+/g, "")))
         .map((p: any) => p.user_id);
@@ -537,25 +746,76 @@ async function runUploadJob(item: QueueItem) {
 
     if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
-    // 4. Completed
+    // 5. Completed — fire a DOM event so VillageStatusBar can instantly refresh
     item.status = "completed";
     item.progress = 100;
     await saveQueueItem(item);
 
-    // Delete from queue since it succeeded
-    await deleteQueueItem(item.id);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("village-status-uploaded", {
+        detail: { villageId: item.villageId, statusId: statusPost.id },
+      }));
+    }
+
+    // Remove from queue after a short delay so UI can show "Done ✓"
+    setTimeout(() => deleteQueueItem(item.id).catch(() => {}), 5000);
+
   } catch (error: any) {
     console.error("Upload job failed", error);
+    speedInfoMap.delete(item.id);
+
     if (error?.message === "Cancelled by user" || abortCtrl.signal.aborted) {
       return;
     }
-    item.status = "failed";
-    item.error = error.message || "Unknown error occurred";
-    await saveQueueItem(item);
-    toast.error(`Status upload failed: ${item.error}`);
+
+    // Auto-retry logic
+    const retryCount = (item.retryCount ?? 0) + 1;
+    const isRetryable = retryCount <= MAX_RETRIES && isRetryableError(error);
+
+    if (isRetryable) {
+      const delayMs = RETRY_BASE_DELAY_MS * Math.pow(2, retryCount - 1);
+      console.warn(`Upload job will retry (attempt ${retryCount}/${MAX_RETRIES}) in ${delayMs}ms`);
+
+      item.status = "queued";
+      item.retryCount = retryCount;
+      item.progress = 0;
+      item.compressProgress = 0;
+      item.error = `Retrying... (attempt ${retryCount}/${MAX_RETRIES})`;
+      await saveQueueItem(item);
+
+      setTimeout(() => {
+        activeUploads.delete(item.id);
+        triggerQueueProcessing();
+      }, delayMs);
+    } else {
+      item.status = "failed";
+      item.error = error.message || "Unknown error occurred";
+      await saveQueueItem(item);
+      toast.error(`Status upload failed: ${item.error}`);
+    }
   } finally {
     abortControllers.delete(item.id);
   }
+}
+
+/**
+ * Returns true if the error is likely transient (network blip, timeout, etc.)
+ * and the job should be retried automatically.
+ */
+function isRetryableError(error: any): boolean {
+  const msg = (error?.message ?? "").toLowerCase();
+  return (
+    msg.includes("network") ||
+    msg.includes("timeout") ||
+    msg.includes("fetch") ||
+    msg.includes("failed to fetch") ||
+    msg.includes("load failed") ||
+    msg.includes("net::err") ||
+    msg.includes("econnreset") ||
+    msg.includes("socket hang") ||
+    msg.includes("503") ||
+    msg.includes("429")
+  );
 }
 
 function extractMentions(text: string): string[] {

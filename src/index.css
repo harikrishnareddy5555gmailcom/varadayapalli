@@ -173,38 +173,33 @@
   .vcp-card {
     @apply bg-card rounded-xl border border-border shadow-sm;
     box-shadow: var(--shadow-card);
-    transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.4s ease;
-    transform-style: preserve-3d;
-    perspective: 1000px;
+    transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.3s ease;
   }
   .vcp-card:hover {
-    transform: perspective(1000px) rotateX(2deg) rotateY(-2deg) translateY(-2px);
+    transform: translateY(-2px);
     box-shadow: 0 12px 24px -10px rgba(0,0,0,0.15);
   }
 
   /* Feed Post Card */
   .feed-card {
-    @apply bg-card rounded-xl border border-border transition-all duration-200;
+    @apply bg-card rounded-xl border border-border;
     box-shadow: var(--shadow-sm);
-    transition: transform 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.4s ease;
-    transform-style: preserve-3d;
-    perspective: 1000px;
+    transition: transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 0.3s ease;
   }
   .feed-card:hover {
-    transform: perspective(1000px) rotateX(2deg) rotateY(-2deg) translateY(-4px);
+    transform: translateY(-4px);
     box-shadow: var(--shadow-md), 0 15px 30px -15px rgba(0,0,0,0.2);
   }
 
   /* Primary gradient button */
   .btn-primary-gradient {
     background: var(--gradient-primary);
-    @apply text-white font-semibold rounded-lg px-6 py-2.5 transition-all duration-200;
+    @apply text-white font-semibold rounded-lg px-6 py-2.5;
     box-shadow: 0 2px 8px hsl(142 70% 30% / 0.3);
-    transform-style: preserve-3d;
-    perspective: 1000px;
+    transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.2s ease;
   }
   .btn-primary-gradient:hover {
-    transform: translateY(-2px) rotateX(5deg);
+    transform: translateY(-2px);
     box-shadow: 0 8px 16px hsl(142 70% 30% / 0.4);
   }
 
