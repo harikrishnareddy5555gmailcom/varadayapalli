@@ -886,7 +886,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { error: new Error('Mobile number is already registered') };
       }
 
-      const authEmail = `${normalizedMobile}@villageconnect.app`;
+      const authEmail = normalizedEmail || `${normalizedMobile}@villageconnect.app`;
 
       // 1️⃣ CREATE AUTH USER
       const { data, error } = await supabase.auth.signUp({
