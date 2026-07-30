@@ -420,6 +420,7 @@ import { Label } from '@/components/ui/label';
 import varadayapalliLogo from '@/assets/varadayapalli-logo.png';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
+import { sendPasswordResetEmail } from '@/services/passwordResetService';
 
 type Tab = 'email' | 'otp';
 type OtpStep = 'enter_mobile' | 'enter_otp';
@@ -483,25 +484,13 @@ const ForgotPasswordPage: React.FC = () => {
     }
     setEmailLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke('send-reset-email', {
-        body: {
-          email: trimmed,
-          redirectTo: `${window.location.origin}/reset-password`,
-        },
+      const result = await sendPasswordResetEmail({
+        email: trimmed,
+        redirectTo: `${window.location.origin}/reset-password`,
       });
 
-      if (error) {
-        let msg = error.message || 'Could not send reset link.';
-        if (msg.includes('API Key is not enabled') || msg.includes('401')) {
-          msg = 'Server Auth Error: Please disable "Enforce JWT Verification" for the send-reset-email function in Supabase Dashboard -> Edge Functions.';
-        } else if (msg.includes('BREVO') || msg.includes('RESEND') || msg.includes('configured')) {
-          msg = 'Email service missing API key. Please add BREVO_API_KEY or RESEND_API_KEY to Supabase Secrets.';
-        }
-        throw new Error(msg);
-      }
-
       setEmailSent(true);
-      toast.success(`Password reset link sent to ${trimmed}`);
+      toast.success(result.message);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not send reset link. Please try again.');
     } finally {

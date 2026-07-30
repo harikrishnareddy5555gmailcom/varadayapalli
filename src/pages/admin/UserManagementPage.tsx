@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
+import { sendPasswordResetEmail } from '@/services/passwordResetService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
 import { Users, Search, Ban, CheckCircle, Loader2, Trash2, Key, PauseCircle, Eye, EyeOff, MoreVertical, ShieldAlert, BellRing, Activity, Clock } from 'lucide-react';
@@ -387,16 +388,10 @@ const UserManagementPage: React.FC = () => {
         throw new Error('This user does not have a registered email address.');
       }
 
-      const { data, error } = await supabase.functions.invoke('send-reset-email', {
-        body: {
-          email: userEmail.trim().toLowerCase(),
-          redirectTo: `${window.location.origin}/reset-password`,
-        },
+      await sendPasswordResetEmail({
+        email: userEmail.trim().toLowerCase(),
+        redirectTo: `${window.location.origin}/reset-password`,
       });
-
-      if (error) {
-        throw new Error(error.message || 'Failed to send password reset email.');
-      }
       await writeAuditLog({
         action_type: 'password_reset', entity_type: 'user', entity_id: userId, entity_name: userName,
         performed_by: currentUser!.id, performed_by_name: currentProfile?.full_name, village_id: currentVillage?.id,
