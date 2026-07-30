@@ -504,17 +504,11 @@ const ForgotPasswordPage: React.FC = () => {
 
         if (response.ok && resData.success) {
           emailSentSuccessfully = true;
-        } else if (!response.ok) {
-          console.warn('send-reset-email Edge Function returned error:', response.status, resData);
-          if (resData.error) {
-            throw new Error(resData.error);
-          }
+        } else {
+          console.warn('send-reset-email Edge Function response:', response.status, resData);
         }
       } catch (edgeErr: any) {
         console.warn('send-reset-email Edge Function fetch failed:', edgeErr);
-        if (edgeErr.message && !edgeErr.message.includes('Failed to fetch')) {
-          throw edgeErr;
-        }
       }
 
       // 2. Fallback to native Supabase Auth password reset if Edge Function is unreachable
