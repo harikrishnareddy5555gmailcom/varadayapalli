@@ -106,20 +106,20 @@ export function CricketScoreboard({
         style={{
           padding: '12px 16px',
           borderRadius: 16,
-          background: 'var(--card)',
-          border: '1.5px solid var(--border)',
+          background: 'hsl(var(--card))',
+          border: '1.5px solid hsl(var(--border))',
           display: 'flex',
           flexWrap: 'wrap',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 12,
-          boxShadow: 'var(--shadow-sm)'
+          boxShadow: 'hsl(var(--shadow-sm))'
         }}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: 'var(--muted-foreground)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, fontWeight: 700, color: 'hsl(var(--muted-foreground))' }}>
           <MapPin size={16} className="text-primary animate-bounce" />
           <div>
-            <span style={{ color: 'var(--foreground)' }}>{venueName}</span>
+            <span style={{ color: 'hsl(var(--foreground))' }}>{venueName}</span>
             {locationCity && <span style={{ opacity: 0.8 }}> · {locationCity}</span>}
           </div>
         </div>
@@ -127,24 +127,24 @@ export function CricketScoreboard({
         <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
           {/* Weather Widget */}
           {cleanLocationCity(locationCity) && (
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'var(--muted)', padding: '6px 12px', borderRadius: 20, border: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'hsl(var(--muted))', padding: '6px 12px', borderRadius: 20, border: '1px solid hsl(var(--border))' }}>
               {weatherLoading ? (
                 <RefreshCw size={14} className="animate-spin text-muted-foreground" />
               ) : weather ? (
                 <>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 800, color: 'var(--foreground)' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 800, color: 'hsl(var(--foreground))' }}>
                     {getWeatherIcon(weather.condition)}
                     {weather.temp}°C
                   </span>
-                  <span style={{ fontSize: 11, color: 'var(--muted-foreground)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                     <Wind size={12} /> {weather.windSpeed} km/h
                   </span>
-                  <span style={{ fontSize: 11, color: 'var(--muted-foreground)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <span style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                     <Droplets size={12} /> {weather.humidity}%
                   </span>
                 </>
               ) : (
-                <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>Offline</span>
+                <span style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>Offline</span>
               )}
               <button 
                 onClick={refreshWeather}
@@ -159,7 +159,7 @@ export function CricketScoreboard({
 
           {/* Pitch Override */}
           <div style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4 }}>
-            <span style={{ color: 'var(--muted-foreground)' }}>Pitch:</span>
+            <span style={{ color: 'hsl(var(--muted-foreground))' }}>Pitch:</span>
             {isEditingPitch ? (
               <input
                 defaultValue={customPitch}
@@ -169,9 +169,9 @@ export function CricketScoreboard({
                 style={{
                   padding: '2px 6px',
                   borderRadius: 4,
-                  border: '1.5px solid var(--primary)',
-                  background: 'var(--background)',
-                  color: 'var(--foreground)',
+                  border: '1.5px solid hsl(var(--primary))',
+                  background: 'hsl(var(--background))',
+                  color: 'hsl(var(--foreground))',
                   fontSize: 12,
                   width: 120
                 }}
@@ -182,9 +182,9 @@ export function CricketScoreboard({
                 title="Click to edit Pitch condition"
                 style={{ 
                   fontWeight: 800, 
-                  color: 'var(--foreground)', 
+                  color: 'hsl(var(--foreground))', 
                   cursor: 'pointer', 
-                  borderBottom: '1px dashed var(--muted-foreground)',
+                  borderBottom: '1px dashed hsl(var(--muted-foreground))',
                   paddingBottom: 1
                 }}
               >

@@ -18,8 +18,8 @@ import { uploadToCloudinary } from "./cloudinaryService";
  * @param {AbortSignal} signal   - for cancellation
  * @returns {Promise<string>}    - public URL
  */
-export async function uploadFile(file, onProgress, signal) {
-  return uploadToCloudinary(file, onProgress, signal);
+export async function uploadFile(file, onProgress, signal, startBytes, uploadId) {
+  return uploadToCloudinary(file, onProgress, signal, startBytes, uploadId);
 
   // ── Future: route large videos to R2 ────────────────────────────────────────
   // Uncomment when you want to add R2 buckets:

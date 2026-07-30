@@ -66,7 +66,7 @@ export async function registerPushNotifications({
     try {
       const permission = await requestNotificationPermissions({ force: true });
       if (!permission.granted) {
-        toast.error('Notifications are disabled. You can allow them later to receive village updates.');
+        toast.error('Notifications are disabled. You can allow them later to receive village updates.', { id: 'push-disabled' });
         return;
       }
 
@@ -78,7 +78,7 @@ export async function registerPushNotifications({
         await savePushTokenWithRetry(activeToken, userId, villageId);
       }
     } catch (error) {
-      toast.error('Could not enable mobile notifications.');
+      toast.error('Could not enable mobile notifications.', { id: 'push-enable-error' });
       await clearPushListeners();
     } finally {
       registrationInFlight = null;
@@ -113,14 +113,14 @@ export async function sendPushNotification(args: SendPushArgs) {
     });
 
     if (error) {
-      console.error('Push notification request failed', error, args);
-      throw error;
+      console.warn('Push notification request returned error:', error, args);
+      return { sent: 0, failed: 0, error };
     }
 
     return data;
   } catch (error) {
-    console.error('Failed to invoke send-push-notification', error, args);
-    throw error;
+    console.warn('Failed to invoke send-push-notification:', error, args);
+    return { sent: 0, failed: 0, error };
   }
 }
 
@@ -141,7 +141,7 @@ async function ensurePushListeners({
 
   const registrationErrorHandle = await PushNotifications.addListener('registrationError', (error) => {
     console.error('Push registration failed', error);
-    toast.error('Could not register this device for notifications.');
+    toast.error('Could not register this device for notifications.', { id: 'push-reg-error' });
   });
 
   const receivedHandle = await PushNotifications.addListener('pushNotificationReceived', async (notification) => {
@@ -246,24 +246,20 @@ async function savePushTokenWithRetry(token: string, userId: string, villageId?:
     if (success) return;
   }
 
-  toast.error('Could not save this device for notifications. Please try again later.');
+  toast.error('Could not save this device for notifications. Please try again later.', { id: 'push-token-error' });
 }
 
 async function savePushToken(token: string, userId: string, villageId?: string | null) {
-  const payload = {
-    token,
-    user_id: userId,
-    village_id: villageId ?? null,
-    platform: Capacitor.getPlatform(),
-    enabled: true,
-    last_seen_at: new Date().toISOString(),
-  };
-
   const { error } = await (supabase as any)
-    .from('user_push_tokens')
-    .upsert(payload, { onConflict: 'token' });
+    .rpc('register_device_push_token', {
+      p_token: token,
+      p_user_id: userId,
+      p_village_id: villageId ?? null,
+      p_platform: Capacitor.getPlatform(),
+    });
 
   if (error) {
+    console.error('Failed to register push token', error);
     return false;
   }
 

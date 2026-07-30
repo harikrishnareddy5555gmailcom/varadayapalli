@@ -724,8 +724,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (mountedRef.current) setLoading(false);
     }, 8000);
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
+    supabase.auth.getSession().then(({ data: { session }, error }) => {
       if (!mountedRef.current) return;
+
+      if (error) {
+        if (error.message?.includes('Refresh Token') || error.message?.includes('refresh_token')) {
+          cachedSnapshotRef.current = null;
+          writeAuthSnapshot(null);
+          void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        }
+      }
 
       if (session?.user) {
         setSession(session);
@@ -743,6 +751,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         clearTimeout(timeout);
         setLoading(false);
       } else {
+        cachedSnapshotRef.current = null;
+        writeAuthSnapshot(null);
+        void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
         setSession(null);
         setUser(null);
         setProfile(null);
@@ -759,6 +770,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setProfile(cachedSnapshot.profile ?? null);
         setRole(cachedSnapshot.role ?? null);
       } else {
+        cachedSnapshotRef.current = null;
+        writeAuthSnapshot(null);
+        void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
         setSession(null);
         setUser(null);
         setProfile(null);

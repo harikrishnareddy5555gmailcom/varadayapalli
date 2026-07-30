@@ -47,14 +47,17 @@ const AnimatedBar: React.FC<{ pct: number; isMyChoice: boolean; isWinner: boolea
   return (
     <div
       className={cn(
-        "absolute inset-y-0 left-0 rounded-2xl transition-all duration-700 ease-out",
+        "absolute inset-y-0 left-0 rounded-2xl transition-all duration-1000 ease-out border-r border-black/5 shadow-[inset_0_2px_4px_rgba(255,255,255,0.45)]",
         isMyChoice
-          ? "bg-primary/20"
+          ? "bg-gradient-to-r from-primary/70 to-primary/35 dark:from-primary/45 dark:to-primary/20"
           : isWinner
-          ? "bg-emerald-500/12"
-          : "bg-muted/70"
+          ? "bg-gradient-to-r from-emerald-500/70 to-emerald-500/35 dark:from-emerald-500/45 dark:to-emerald-500/20"
+          : "bg-gradient-to-r from-slate-400/75 to-slate-300/40 dark:from-slate-700/80 dark:to-slate-800/40"
       )}
-      style={{ width: `${width}%` }}
+      style={{
+        width: `${width}%`,
+        backgroundImage: `linear-gradient(to bottom, rgba(255,255,255,0.2) 0%, rgba(255,255,255,0) 50%, rgba(0,0,0,0.1) 100%), repeating-linear-gradient(45deg, rgba(255,255,255,0.12) 0px, rgba(255,255,255,0.12) 8px, transparent 8px, transparent 16px)`
+      }}
     />
   );
 };
@@ -72,6 +75,20 @@ const PollsPage: React.FC = () => {
   const [options, setOptions] = useState(['', '']);
   const [endsAt, setEndsAt] = useState('');
   const [searchParams, setSearchParams] = useSearchParams();
+  const [reactions, setReactions] = useState<{
+    id: string;
+    pollId: string;
+    optionIndex: number;
+    x: number;
+    y: number;
+    emoji: string;
+    xOffset: number;
+    xOffsetFar: number;
+    rotMid: number;
+    rotEnd: number;
+    scale: number;
+    duration: number;
+  }[]>([]);
 
   useOverlayBackNavigation(showCreate, () => setShowCreate(false), 'poll-create');
 
@@ -248,7 +265,31 @@ const PollsPage: React.FC = () => {
   }, [polls, searchParams, setSearchParams]);
 
   return (
-    <div className="p-4 lg:p-6 max-w-2xl mx-auto space-y-4">
+    <div className="p-4 lg:p-6 max-w-2xl mx-auto space-y-4 relative">
+      <style>{`
+        @keyframes floatUp3D {
+          0% {
+            transform: translate3d(0, 0, 0) scale(0.3) rotate(0deg);
+            opacity: 0;
+          }
+          15% {
+            opacity: 1;
+            transform: translate3d(var(--x-offset), -30px, 30px) scale(var(--scale)) rotate(var(--rot-mid));
+          }
+          100% {
+            transform: translate3d(var(--x-offset-far), -180px, 100px) scale(0.4) rotate(var(--rot-end));
+            opacity: 0;
+          }
+        }
+        .animate-float-3d {
+          position: absolute;
+          pointer-events: none;
+          font-size: 1.75rem;
+          animation: floatUp3D var(--duration) cubic-bezier(0.1, 0.8, 0.3, 1) forwards;
+          will-change: transform, opacity;
+          z-index: 50;
+        }
+      `}</style>
       {/* Header */}
       <div className="overflow-hidden rounded-[28px] border border-primary/15 bg-[linear-gradient(135deg,rgba(19,78,45,0.96),rgba(22,101,52,0.88)_52%,rgba(180,123,26,0.80))] p-5 text-white shadow-[0_18px_50px_rgba(20,63,41,0.18)]">
         <div className="flex items-start justify-between gap-3">
@@ -360,14 +401,14 @@ const PollsPage: React.FC = () => {
               key={poll.id}
               id={`poll-${poll.id}`}
               className={cn(
-                "overflow-hidden rounded-[28px] border border-border/70 bg-card/95 shadow-[0_16px_40px_rgba(20,63,41,0.08)] scroll-mt-24 transition-all",
+                "rounded-[28px] border border-border/70 bg-card/95 shadow-[0_16px_40px_rgba(20,63,41,0.08)] scroll-mt-24 transition-all relative",
                 isClosed && "opacity-80",
                 searchParams.get('poll') === poll.id && "ring-2 ring-primary/40 shadow-lg"
               )}
             >
               {/* Poll Header */}
               <div className={cn(
-                "px-5 py-4 border-b border-border/60",
+                "px-5 py-4 border-b border-border/60 rounded-t-[27px]",
                 isClosed
                   ? "bg-muted/30"
                   : "bg-[radial-gradient(circle_at_top_right,_rgba(34,197,94,0.06),_transparent_50%)]"
@@ -376,7 +417,7 @@ const PollsPage: React.FC = () => {
                   <div className="flex items-center gap-2.5 flex-1 min-w-0">
                     <Avatar className="w-9 h-9 ring-2 ring-white/70 shadow-sm flex-shrink-0">
                       <AvatarImage src={poll.profiles?.avatar_url ?? ''} />
-                      <AvatarFallback className="bg-primary/15 text-primary font-bold text-xs">
+                      <AvatarFallback className="text-primary font-bold text-xs" style={{ backgroundColor: 'hsla(var(--primary), 0.15)' }}>
                         {poll.profiles?.full_name?.charAt(0) ?? 'A'}
                       </AvatarFallback>
                     </Avatar>
@@ -416,21 +457,68 @@ const PollsPage: React.FC = () => {
                   return (
                     <button
                       key={i}
-                      onClick={() => !isClosed && voteMutation.mutate({ pollId: poll.id, optionIndex: i })}
+                      onClick={(e) => {
+                        if (isClosed || voteMutation.isPending) return;
+                        
+                        // Mutate
+                        voteMutation.mutate({ pollId: poll.id, optionIndex: i });
+
+                        // Spawn 3D floating reactions
+                        const rect = e.currentTarget.getBoundingClientRect();
+                        const clickX = e.clientX - rect.left;
+                        const clickY = e.clientY - rect.top;
+
+                        const newReactions = Array.from({ length: 6 }).map(() => {
+                          const id = Math.random().toString(36).substring(2) + Date.now();
+                          const emojiList = ['👍', '🎉', '🔥', '❤️', '🗳️', '🚀', '🌟', '👏', '🥳'];
+                          const emoji = emojiList[Math.floor(Math.random() * emojiList.length)];
+                          
+                          return {
+                            id,
+                            pollId: poll.id,
+                            optionIndex: i,
+                            x: clickX + (Math.random() * 40 - 20),
+                            y: clickY + (Math.random() * 20 - 10),
+                            emoji,
+                            xOffset: Math.random() * 100 - 50,
+                            xOffsetFar: Math.random() * 200 - 100,
+                            rotMid: Math.random() * 60 - 30,
+                            rotEnd: Math.random() * 180 - 90,
+                            scale: 0.9 + Math.random() * 0.5,
+                            duration: 1.1 + Math.random() * 0.5,
+                          };
+                        });
+
+                        setReactions(prev => [...prev, ...newReactions]);
+                        newReactions.forEach(r => {
+                          setTimeout(() => {
+                            setReactions(prev => prev.filter(item => item.id !== r.id));
+                          }, 1700);
+                        });
+                      }}
                       disabled={isClosed || voteMutation.isPending}
                       className={cn(
-                        "w-full text-left rounded-2xl overflow-hidden relative transition-all group",
-                        !isClosed ? "hover:shadow-sm cursor-pointer" : "cursor-default",
+                        "w-full text-left rounded-2xl relative transition-all group border-b-4 border-r border-black/10 shadow-sm",
+                        !isClosed 
+                          ? "hover:-translate-y-[2px] hover:shadow-md cursor-pointer active:translate-y-[2px] active:border-b-2 active:shadow-inner" 
+                          : "cursor-default",
                         isMyChoice
-                          ? "ring-2 ring-primary shadow-[0_0_0_3px_rgba(34,197,94,0.12)]"
-                          : !isClosed ? "hover:ring-1 hover:ring-primary/40" : "",
+                          ? "ring-2 ring-primary border-primary/50 shadow-[0_4px_12px_rgba(34,197,94,0.15)]"
+                          : !isClosed ? "hover:ring-1 hover:ring-primary/30" : "",
                       )}
+                      style={{
+                        backgroundColor: isMyChoice ? 'hsla(var(--primary), 0.03)' : undefined
+                      }}
                     >
                       {/* Background + animated fill */}
-                      <div className={cn(
-                        "absolute inset-0 rounded-2xl",
-                        isMyChoice ? "bg-primary/8" : "bg-muted/40 group-hover:bg-muted/60"
-                      )} />
+                      <div 
+                        className="absolute inset-0 rounded-2xl border-b border-r border-black/5" 
+                        style={{
+                          backgroundColor: isMyChoice 
+                            ? 'hsla(var(--primary), 0.08)' 
+                            : 'hsla(var(--muted), 0.4)'
+                        }}
+                      />
                       {showResults && (
                         <AnimatedBar
                           pct={pct}
@@ -469,6 +557,28 @@ const PollsPage: React.FC = () => {
                         )}
                       </div>
 
+                      {/* Floating dynamic emoji particles */}
+                      {reactions
+                        .filter(r => r.pollId === poll.id && r.optionIndex === i)
+                        .map(r => (
+                          <span
+                            key={r.id}
+                            className="animate-float-3d"
+                            style={{
+                              left: `${r.x}px`,
+                              top: `${r.y}px`,
+                              '--x-offset': `${r.xOffset}px`,
+                              '--x-offset-far': `${r.xOffsetFar}px`,
+                              '--rot-mid': `${r.rotMid}deg`,
+                              '--rot-end': `${r.rotEnd}deg`,
+                              '--scale': r.scale,
+                              '--duration': `${r.duration}s`,
+                            } as React.CSSProperties}
+                          >
+                            {r.emoji}
+                          </span>
+                        ))}
+
                       {/* Super admin voter list */}
                       {isSuperAdmin && showResults && votes > 0 && (
                         <div className="relative px-4 pb-3 -mt-1">
@@ -476,7 +586,7 @@ const PollsPage: React.FC = () => {
                             {voteDetails
                               .filter(v => v.poll_id === poll.id && v.option_index === i)
                               .map((voter: any) => (
-                                <span key={voter.user_id} className="text-[11px] bg-primary/10 text-primary px-2 py-0.5 rounded-full">
+                                <span key={voter.user_id} className="text-[11px] text-primary px-2 py-0.5 rounded-full" style={{ backgroundColor: 'hsla(var(--primary), 0.1)' }}>
                                   {voter.profiles?.full_name || 'Unknown'}
                                 </span>
                               ))}

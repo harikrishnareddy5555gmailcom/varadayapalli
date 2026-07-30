@@ -25,8 +25,9 @@ const selectStyle: React.CSSProperties = {
   width: '100%',
   padding: '10px 12px',
   borderRadius: 10,
-  border: '1.5px solid var(--border)',
-  background: 'var(--background)',
+  border: '1.5px solid hsl(var(--border))',
+  background: 'hsl(var(--card))',
+  color: 'hsl(var(--foreground))',
   fontSize: 14,
 };
 
@@ -51,7 +52,7 @@ export function CricketBallEditor({ open, onOpenChange, draft, onDraftChange, on
         </AlertDialogHeader>
         {draft && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+            <div style={{ fontSize: 12, fontWeight: 800, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
               Ball {draft.overMarker}
             </div>
             <Field label="Event Type">
@@ -81,7 +82,7 @@ export function CricketBallEditor({ open, onOpenChange, draft, onDraftChange, on
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>{label}</label>
+      <label style={{ fontSize: 12, fontWeight: 700, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.07em' }}>{label}</label>
       {children}
     </div>
   );

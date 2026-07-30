@@ -168,18 +168,18 @@ function uploadToOneAccount(file, account, resourceType, onProgress, signal) {
 }
 
 // ── Chunked upload (50 MB chunks for fewer round-trips on large files) ────────
-function uploadChunked(file, account, resourceType, onProgress, signal) {
+function uploadChunked(file, account, resourceType, onProgress, signal, startBytes, uploadId) {
   return new Promise(async (resolve, reject) => {
     const CHUNK_SIZE = 15 * 1024 * 1024; // 15 MB chunks (Cloudinary minimum is 5 MB)
     const totalSize = file.size;
     const url = `https://api.cloudinary.com/v1_1/${account.cloudName}/${resourceType}/upload`;
 
-    let start = 0;
+    let start = startBytes ?? 0;
     let xhr = null;
-    let totalLoaded = 0;
+    let totalLoaded = start;
 
     // Cloudinary requires the SAME upload ID for all chunks of the same file!
-    const uniqueUploadId = `vc-${Date.now()}-${Math.random().toString(36).substring(2)}`;
+    const uniqueUploadId = uploadId ?? `vc-${Date.now()}-${Math.random().toString(36).substring(2)}`;
     const tracker = createSpeedTracker(totalSize);
 
     const onAbort = () => {
@@ -221,7 +221,7 @@ function uploadChunked(file, account, resourceType, onProgress, signal) {
               const totalUploadedBytes = chunkLoaded + chunkProgress * (end - start);
               const pct = Math.min(99, Math.round((totalUploadedBytes / totalSize) * 100));
               const { speedMBs, etaSec } = tracker.update(totalUploadedBytes);
-              onProgress(pct, { speedMBs, etaSec, loadedBytes: totalUploadedBytes, totalBytes: totalSize });
+              onProgress(pct, { speedMBs, etaSec, loadedBytes: totalUploadedBytes, totalBytes: totalSize, uploadId: uniqueUploadId });
             }
           };
 
@@ -248,7 +248,7 @@ function uploadChunked(file, account, resourceType, onProgress, signal) {
 
         if (start >= totalSize) {
           if (signal) signal.removeEventListener("abort", onAbort);
-          if (onProgress) onProgress(100, { speedMBs: 0, etaSec: 0, loadedBytes: totalSize, totalBytes: totalSize });
+          if (onProgress) onProgress(100, { speedMBs: 0, etaSec: 0, loadedBytes: totalSize, totalBytes: totalSize, uploadId: uniqueUploadId });
           resolve(chunkResult.secure_url);
           return;
         }
@@ -278,7 +278,7 @@ function uploadChunked(file, account, resourceType, onProgress, signal) {
  * @param {AbortSignal} signal   - for cancellation
  * @returns {Promise<string>}    - public URL
  */
-export async function uploadToCloudinary(file, onProgress, signal) {
+export async function uploadToCloudinary(file, onProgress, signal, startBytes, uploadId) {
   // Only use accounts that have env vars set
   const validAccounts = ACCOUNTS.filter((a) => a.cloudName && a.preset);
 
@@ -311,7 +311,7 @@ export async function uploadToCloudinary(file, onProgress, signal) {
     try {
       let url;
       if (file.size > 20 * 1024 * 1024) {
-        url = await uploadChunked(file, account, resourceType, onProgress, signal);
+        url = await uploadChunked(file, account, resourceType, onProgress, signal, startBytes, uploadId);
       } else {
         url = await uploadToOneAccount(file, account, resourceType, onProgress, signal);
       }

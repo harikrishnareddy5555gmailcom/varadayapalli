@@ -69,23 +69,38 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => ({}));
 
     const { email, redirectTo } = body;
 
-    if (!email) {
-      return new Response(JSON.stringify({ error: 'Email is required' }), {
+    if (!email || typeof email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      return new Response(JSON.stringify({ error: 'Valid email address is required' }), {
         status: 400,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
-    const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
     const brevoApiKey = Deno.env.get('BREVO_API_KEY');
-    const resendApiKey = Deno.env.get('RESEND_API_KEY')!;
+    const resendApiKey = Deno.env.get('RESEND_API_KEY');
     const fromEmail = Deno.env.get('FROM_EMAIL') ?? 'onboarding@resend.dev';
     const siteUrl = Deno.env.get('SITE_URL') ?? 'https://varadayapalli.vercel.app';
+
+    if (!supabaseUrl || !serviceRoleKey) {
+      return new Response(JSON.stringify({ error: 'Supabase server environment is missing' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
+    if (!brevoApiKey && !resendApiKey) {
+      return new Response(JSON.stringify({ error: 'Email delivery service is not configured (missing BREVO_API_KEY or RESEND_API_KEY)' }), {
+        status: 500,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      });
+    }
+
     const emailProvider = brevoApiKey ? 'brevo' : 'resend';
 
     const supabase = createClient(supabaseUrl, serviceRoleKey, {

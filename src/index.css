@@ -155,16 +155,18 @@
   .dark input[type="datetime-local"],
   .dark input[type="month"],
   .dark input[type="week"] {
-    color-scheme: dark;
+    color-scheme: dark !important;
   }
 
   .dark input[type="date"]::-webkit-calendar-picker-indicator,
   .dark input[type="time"]::-webkit-calendar-picker-indicator,
   .dark input[type="datetime-local"]::-webkit-calendar-picker-indicator,
   .dark input[type="month"]::-webkit-calendar-picker-indicator,
-  .dark input[type="week"]::-webkit-calendar-picker-indicator {
-    filter: invert(1) brightness(1.35);
-    opacity: 0.9;
+  .dark input[type="week"]::-webkit-calendar-picker-indicator,
+  .dark input::-webkit-calendar-picker-indicator,
+  .dark input::-webkit-clear-button {
+    filter: invert(1) brightness(1.7) !important;
+    opacity: 1 !important;
   }
 }
 
@@ -360,3 +362,29 @@
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid rgba(255, 255, 255, 0.05);
 }
+
+/* Global inputs dark mode overrides */
+.dark input,
+.dark select,
+.dark textarea {
+  color-scheme: dark !important;
+}
+
+.dark input::-webkit-calendar-picker-indicator,
+.dark input::-webkit-clear-button,
+.dark input::-webkit-inner-spin-button,
+.dark select::-webkit-calendar-picker-indicator,
+.dark ::-webkit-calendar-picker-indicator,
+.dark ::-webkit-clear-button {
+  filter: invert(1) brightness(1.8) contrast(1.2) !important;
+  -webkit-filter: invert(1) brightness(1.8) contrast(1.2) !important;
+  opacity: 1 !important;
+  cursor: pointer !important;
+}
+
+@keyframes loadingProgress {
+  0% { transform: translateX(-100%); }
+  50% { transform: translateX(0%); }
+  100% { transform: translateX(100%); }
+}
+

@@ -205,18 +205,18 @@ export function estimateProcessingTime(
 
 export async function compressVideoSilent(
   file: File, onProgress: (p: number) => void, signal?: AbortSignal, trimStart?: number, trimEnd?: number,
-  quality?: "standard" | "hd"
+  quality?: "standard" | "hd", jobId?: string
 ): Promise<{ file: File; wasCompressed: boolean }> {
   return new Promise((resolve, reject) => {
     let finished = false;
-    let rafId = 0;
+    let timerId = 0;
     let recorder: MediaRecorder | null = null;
     let video: HTMLVideoElement | null = null;
     let objUrl = "";
 
     const cleanup = () => {
       finished = true;
-      if (rafId) cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
       if (video) {
         try { video.pause(); } catch {}
         try { document.body.removeChild(video); } catch {}
@@ -250,11 +250,10 @@ export async function compressVideoSilent(
        MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ||
        MediaRecorder.isTypeSupported("video/webm"));
        
-    // We will check isTrimRequested inside onloadedmetadata when we have video.duration!
     const isHD = quality === "hd";
     
-    // Skip processing if: file is small, AND not forcing compression
-    if (!isHD && (file.size < 10 * 1024 * 1024 || !ok)) {
+    // WhatsApp Speed: Skip processing for small-to-medium files under 40MB
+    if (!isHD && (file.size < 40 * 1024 * 1024 || !ok)) {
       if (signal) signal.removeEventListener("abort", onAbort);
       resolve({ file, wasCompressed: false });
       return;
@@ -289,11 +288,9 @@ export async function compressVideoSilent(
         const endSec = trimEnd && trimEnd > 0 ? trimEnd : video.duration;
         const duration = endSec - startSec;
         
-        // Check if an actual trim was requested
         const isTrimRequested = startSec > 0 || endSec < video.duration - 0.5;
-        const mustCompress = file.size >= 95 * 1024 * 1024; // Cloudinary free limit is 100MB
+        const mustCompress = file.size >= 95 * 1024 * 1024; // Cloudinary limit is 100MB
         
-        // Fast upload bypass: if no trim AND no mandatory compression needed, just upload original!
         if (!isTrimRequested && !mustCompress) {
           if (signal) signal.removeEventListener("abort", onAbort);
           resolve({ file, wasCompressed: false });
@@ -301,7 +298,7 @@ export async function compressVideoSilent(
         }
 
         video.currentTime = startSec;
-        video.playbackRate = 1.0; // Keep normal rate to preserve high-quality audio pitch!
+        video.playbackRate = 1.0; 
 
         try {
           await video.play();
@@ -313,48 +310,149 @@ export async function compressVideoSilent(
 
         if (finished) return;
 
-        // Use lower bitrate for standard quality, higher for hd trim-only, dynamically cap to fit under Cloudinary limit
-        const maxAllowedSize = 80 * 1024 * 1024; // Target 80MB to be safe under 100MB limit
+        const maxAllowedSize = 80 * 1024 * 1024; 
         const dynamicBitrate = Math.floor((maxAllowedSize * 8) / duration);
-        const videoBps = Math.min(quality === "hd" ? 4_000_000 : 1_000_000, dynamicBitrate);
+        const videoBps = Math.min(quality === "hd" ? 4_000_000 : 1_200_000, dynamicBitrate); // Standard: 1.2Mbps
         recorder = new MediaRecorder(fStream, { mimeType: mime, videoBitsPerSecond: videoBps, audioBitsPerSecond: 96_000 });
         const chunks: Blob[] = [];
         const stopRecording = () => {
           if (finished) return;
           finished = true;
           if (signal) signal.removeEventListener("abort", onAbort);
-          if (rafId) cancelAnimationFrame(rafId);
+          if (timerId) clearTimeout(timerId);
           if (recorder && recorder.state !== "inactive") {
             try { recorder.stop(); } catch {}
           }
         };
 
+        const workerCode = `
+          let canvas;
+          let ctx;
+          let cachedBitmap;
+          self.onmessage = function(e) {
+            if (e.data.type === 'init') {
+              canvas = e.data.canvas;
+              ctx = canvas.getContext('2d', { alpha: false });
+            } else if (e.data.type === 'setBitmap') {
+              cachedBitmap = e.data.bitmap;
+            } else if (e.data.type === 'drawFrame') {
+              if (!ctx) return;
+              const { bitmap, w, h } = e.data;
+              ctx.fillStyle = '#000000';
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
+              if (bitmap) {
+                ctx.drawImage(bitmap, 0, 0, w, h);
+                bitmap.close();
+              }
+            } else if (e.data.type === 'drawStaticImage') {
+              if (!ctx) return;
+              const { iw, ih, canvasW, canvasH } = e.data;
+              ctx.fillStyle = '#000000';
+              ctx.fillRect(0, 0, canvasW, canvasH);
+              if (cachedBitmap) {
+                const scale = Math.min(canvasW / iw, canvasH / ih);
+                const x = (canvasW - iw * scale) / 2;
+                const y = (canvasH - ih * scale) / 2;
+                ctx.drawImage(cachedBitmap, x, y, iw * scale, ih * scale);
+              }
+            }
+          };
+        `;
+
+        let worker: Worker | null = null;
+        let isWorkerActive = false;
+
+        if (typeof canvas.transferControlToOffscreen === "function") {
+          try {
+            const blob = new Blob([workerCode], { type: "application/javascript" });
+            const url = URL.createObjectURL(blob);
+            worker = new Worker(url);
+            const offscreen = canvas.transferControlToOffscreen();
+            worker.postMessage({ type: "init", canvas: offscreen }, [offscreen]);
+            isWorkerActive = true;
+          } catch (e) {
+            console.warn("Failed to initialize video compressor worker, falling back to main-thread", e);
+          }
+        }
+
         let lastDraw = 0;
-        const updateProgress = () => {
+        const fps = 24;
+        const frameInterval = 1000 / fps;
+        let isProcessingFrame = false;
+
+        const tick = async () => {
           if (finished) return;
+
+          // Check if paused and suspend playback/recording in-place
+          if (jobId) {
+            try {
+              const { getQueueItem } = await import("./uploadQueueService");
+              const currentJob = await getQueueItem(jobId);
+              if (currentJob?.status === "paused") {
+                if (video && !video.paused) {
+                  try { video.pause(); } catch {}
+                }
+                if (recorder && recorder.state === "recording") {
+                  try { recorder.pause(); } catch {}
+                }
+                timerId = window.setTimeout(tick, 100);
+                return;
+              }
+            } catch (err) {
+              console.error("Failed to check pause status", err);
+            }
+          }
+
+          // Resume playback/recording in-place if we were paused
+          if (video && video.paused && !video.ended) {
+            try { await video.play(); } catch {}
+          }
+          if (recorder && recorder.state === "paused") {
+            try { recorder.resume(); } catch {}
+          }
+
+          if (video!.currentTime >= endSec - 0.3 || video!.ended) {
+            stopRecording();
+            return;
+          }
+
           const now = Date.now();
-          if (now - lastDraw >= 33) {
+          if (now - lastDraw >= frameInterval && !isProcessingFrame) {
             lastDraw = now;
             const p = Math.min(99, Math.round(((video!.currentTime - startSec) / duration) * 100));
             onProgress(p);
-            ctx.drawImage(video!, 0, 0, W, H);
+
+            if (isWorkerActive && worker) {
+              isProcessingFrame = true;
+              try {
+                const bitmap = await createImageBitmap(video!);
+                worker.postMessage({ type: 'drawFrame', bitmap, w: W, h: H }, [bitmap]);
+              } catch (err) {
+                ctx.drawImage(video!, 0, 0, W, H);
+              } finally {
+                isProcessingFrame = false;
+              }
+            } else {
+              ctx.drawImage(video!, 0, 0, W, H);
+            }
           }
-          if (video!.currentTime >= endSec - 0.3 || video!.ended) {
-            stopRecording();
-          } else {
-            rafId = requestAnimationFrame(updateProgress);
-          }
+
+          // Use background-safe setTimeout ticking (ignores browser background tab execution throttling)
+          timerId = window.setTimeout(tick, 10);
         };
 
         recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
         recorder.onstop = () => {
           cleanup();
+          if (worker) {
+            try { worker.terminate(); } catch {}
+          }
           const blob = new Blob(chunks, { type: "video/webm" });
           const safeName = file.name || "video.webm";
           resolve(blob.size > 0 ? { file: new File([blob], safeName.replace(/\.[^/.]+$/, "") + ".webm", { type: "video/webm" }), wasCompressed: true } : { file, wasCompressed: false });
         };
         recorder.start(1000);
-        rafId = requestAnimationFrame(updateProgress);
+        tick();
       } catch (e) {
         cleanup();
         resolve({ file, wasCompressed: false });
@@ -375,7 +473,8 @@ export function mergeImageAndAudioToVideo(
   imageFile: File,
   audioFile: File,
   onProgress: (p: number) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  jobId?: string
 ): Promise<File> {
   return new Promise((resolve, reject) => {
     const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext;
@@ -392,12 +491,13 @@ export function mergeImageAndAudioToVideo(
     let mediaDest: MediaStreamAudioDestinationNode | null = null;
     let recorder: MediaRecorder | null = null;
     let img: HTMLImageElement | null = null;
-    let rafId = 0;
+    let timerId = 0;
     let objUrl = "";
+    let worker: Worker | null = null;
 
     const cleanup = () => {
       finished = true;
-      if (rafId) cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
       if (sourceNode) {
         try { sourceNode.stop(); } catch {}
       }
@@ -405,6 +505,9 @@ export function mergeImageAndAudioToVideo(
       if (objUrl) {
         URL.revokeObjectURL(objUrl);
         objUrl = "";
+      }
+      if (worker) {
+        try { worker.terminate(); } catch {}
       }
     };
 
@@ -433,7 +536,7 @@ export function mergeImageAndAudioToVideo(
         img = new Image();
         objUrl = URL.createObjectURL(imageFile);
         img.src = objUrl;
-        img.onload = () => {
+        img.onload = async () => {
           if (finished) return;
 
           const canvas = document.createElement("canvas");
@@ -472,25 +575,117 @@ export function mergeImageAndAudioToVideo(
           };
 
           const duration = Math.min(15, audioBuffer!.duration);
+
+          const workerCode = `
+            let canvas;
+            let ctx;
+            let cachedBitmap;
+            self.onmessage = function(e) {
+              if (e.data.type === 'init') {
+                canvas = e.data.canvas;
+                ctx = canvas.getContext('2d', { alpha: false });
+              } else if (e.data.type === 'setBitmap') {
+                cachedBitmap = e.data.bitmap;
+              } else if (e.data.type === 'drawFrame') {
+                if (!ctx) return;
+                const { bitmap, w, h } = e.data;
+                ctx.fillStyle = '#000000';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                if (bitmap) {
+                  ctx.drawImage(bitmap, 0, 0, w, h);
+                  bitmap.close();
+                }
+              } else if (e.data.type === 'drawStaticImage') {
+                if (!ctx) return;
+                const { iw, ih, canvasW, canvasH } = e.data;
+                ctx.fillStyle = '#000000';
+                ctx.fillRect(0, 0, canvasW, canvasH);
+                if (cachedBitmap) {
+                  const scale = Math.min(canvasW / iw, canvasH / ih);
+                  const x = (canvasW - iw * scale) / 2;
+                  const y = (canvasH - ih * scale) / 2;
+                  ctx.drawImage(cachedBitmap, x, y, iw * scale, ih * scale);
+                }
+              }
+            };
+          `;
+
+          let isWorkerActive = false;
+
+          if (typeof canvas.transferControlToOffscreen === "function") {
+            try {
+              const blob = new Blob([workerCode], { type: "application/javascript" });
+              const url = URL.createObjectURL(blob);
+              worker = new Worker(url);
+              const offscreen = canvas.transferControlToOffscreen();
+              worker.postMessage({ type: "init", canvas: offscreen }, [offscreen]);
+              
+              const bitmap = await createImageBitmap(img!);
+              worker.postMessage({ type: "setBitmap", bitmap }, [bitmap]);
+              isWorkerActive = true;
+            } catch (e) {
+              console.warn("Failed to initialize static image merge worker, falling back to main-thread", e);
+            }
+          }
+
           sourceNode.start(0);
           recorder.start(1000);
 
           const startTime = audioCtx.currentTime;
 
-          const drawFrame = () => {
+          const drawFrame = async () => {
             if (finished) return;
+
+            // Check if paused and suspend audio/recording in-place
+            if (jobId) {
+              try {
+                const { getQueueItem } = await import("./uploadQueueService");
+                const currentJob = await getQueueItem(jobId);
+                if (currentJob?.status === "paused") {
+                  if (audioCtx.state === "running") {
+                    try { await audioCtx.suspend(); } catch {}
+                  }
+                  if (recorder && recorder.state === "recording") {
+                    try { recorder.pause(); } catch {}
+                  }
+                  timerId = window.setTimeout(drawFrame, 100);
+                  return;
+                }
+              } catch (err) {
+                console.error("Failed to check pause status", err);
+              }
+            }
+
+            // Resume audio/recording in-place if we were paused
+            if (audioCtx.state === "suspended") {
+              try { await audioCtx.resume(); } catch {}
+            }
+            if (recorder && recorder.state === "paused") {
+              try { recorder.resume(); } catch {}
+            }
+
             const elapsed = audioCtx.currentTime - startTime;
 
-            ctx.fillStyle = "#000000";
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            if (isWorkerActive && worker) {
+              worker.postMessage({
+                type: "drawStaticImage",
+                iw: img!.width,
+                ih: img!.height,
+                canvasW: canvas.width,
+                canvasH: canvas.height
+              });
+            } else {
+              ctx.fillStyle = "#000000";
+              ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-            if (img) {
-              const iw = img.width;
-              const ih = img.height;
-              const scale = Math.min(canvas.width / iw, canvas.height / ih);
-              const x = (canvas.width - iw * scale) / 2;
-              const y = (canvas.height - ih * scale) / 2;
-              ctx.drawImage(img, x, y, iw * scale, ih * scale);
+              if (img) {
+                const iw = img.width;
+                const ih = img.height;
+                const scale = Math.min(canvas.width / iw, canvas.height / ih);
+                const x = (canvas.width - iw * scale) / 2;
+                const y = (canvas.height - ih * scale) / 2;
+                ctx.drawImage(img, x, y, iw * scale, ih * scale);
+              }
             }
 
             const progress = Math.min(100, Math.round((elapsed / duration) * 100));
@@ -499,11 +694,12 @@ export function mergeImageAndAudioToVideo(
             if (elapsed >= duration) {
               recorder?.stop();
             } else {
-              rafId = requestAnimationFrame(drawFrame);
+              // Frame drawing tick at 24fps (~41.6ms interval)
+              timerId = window.setTimeout(drawFrame, 41);
             }
           };
 
-          rafId = requestAnimationFrame(drawFrame);
+          drawFrame();
         };
         img.onerror = () => {
           cleanup();

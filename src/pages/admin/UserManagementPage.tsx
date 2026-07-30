@@ -388,6 +388,9 @@ const UserManagementPage: React.FC = () => {
       }
 
       const { error } = await supabase.functions.invoke('send-reset-email', {
+        headers: {
+          Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+        },
         body: {
           email: userEmail.trim().toLowerCase(),
           redirectTo: `${window.location.origin}/reset-password`,

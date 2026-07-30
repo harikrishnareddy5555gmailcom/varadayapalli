@@ -203,14 +203,16 @@ serve(async (req: Request) => {
 
       const { data: roleRows, error: roleError } = await adminClient
         .from("user_roles")
-        .select("role")
+        .select("role, village_id")
         .eq("user_id", userData.user.id)
-        .eq("village_id", donation.village_id)
-        .in("role", ["super_admin", "admin"]);
+        .in("role", ["super_admin", "admin", "moderator"]);
 
       if (roleError) throw roleError;
-      const hasPermission = (roleRows ?? []).length > 0;
-      if (!hasPermission) {
+      const isSuperAdmin = (roleRows ?? []).some((r) => r.role === "super_admin");
+      const isAdminOrMod = (roleRows ?? []).some(
+        (r) => (r.role === "admin" || r.role === "moderator") && (!r.village_id || r.village_id === donation.village_id)
+      );
+      if (!isSuperAdmin && !isAdminOrMod) {
         return new Response(JSON.stringify({ error: "Unauthorized to delete this donation" }), {
           status: 403,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -251,14 +253,16 @@ serve(async (req: Request) => {
 
       const { data: roleRows, error: roleError } = await adminClient
         .from("user_roles")
-        .select("role")
+        .select("role, village_id")
         .eq("user_id", userData.user.id)
-        .eq("village_id", expense.village_id)
-        .in("role", ["super_admin", "admin"]);
+        .in("role", ["super_admin", "admin", "moderator"]);
 
       if (roleError) throw roleError;
-      const hasPermission = (roleRows ?? []).length > 0;
-      if (!hasPermission) {
+      const isSuperAdmin = (roleRows ?? []).some((r) => r.role === "super_admin");
+      const isAdminOrMod = (roleRows ?? []).some(
+        (r) => (r.role === "admin" || r.role === "moderator") && (!r.village_id || r.village_id === expense.village_id)
+      );
+      if (!isSuperAdmin && !isAdminOrMod) {
         return new Response(JSON.stringify({ error: "Unauthorized to delete this expense" }), {
           status: 403,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -299,15 +303,16 @@ serve(async (req: Request) => {
 
       const { data: roleRows, error: roleError } = await adminClient
         .from("user_roles")
-        .select("role")
+        .select("role, village_id")
         .eq("user_id", userData.user.id)
-        .eq("village_id", campaign.village_id)
         .in("role", ["super_admin", "admin"]);
 
       if (roleError) throw roleError;
 
       const isSuperAdmin = (roleRows ?? []).some((row) => row.role === "super_admin");
-      const isAdmin = (roleRows ?? []).some((row) => row.role === "admin");
+      const isAdmin = (roleRows ?? []).some(
+        (row) => row.role === "admin" && (!row.village_id || row.village_id === campaign.village_id)
+      );
       let canDelete = isSuperAdmin;
 
       if (!canDelete && isAdmin) {

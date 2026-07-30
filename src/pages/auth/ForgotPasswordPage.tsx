@@ -484,6 +484,9 @@ const ForgotPasswordPage: React.FC = () => {
     setEmailLoading(true);
     try {
       const { data, error } = await supabase.functions.invoke('send-reset-email', {
+        headers: {
+          Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+        },
         body: {
           email: trimmed,
           redirectTo: `${window.location.origin}/reset-password`,

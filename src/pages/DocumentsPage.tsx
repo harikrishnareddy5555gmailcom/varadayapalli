@@ -453,13 +453,9 @@ const DocumentsPage: React.FC = () => {
 
       return doc.storage_provider;
     },
-    onSuccess: (storageProvider) => {
+    onSuccess: () => {
       refreshDocuments();
-      if (storageProvider === 'cloudinary') {
-        toast.warning('Removed from the library. Cloudinary permanent cleanup needs a signed backend delete.');
-      } else {
-        toast.success('Document permanently deleted');
-      }
+      toast.success('Document permanently deleted');
     },
     onError: (error: Error) => toast.error(error.message),
   });

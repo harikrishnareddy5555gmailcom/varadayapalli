@@ -58,8 +58,9 @@ const selectStyle: React.CSSProperties = {
   width: '100%',
   padding: '10px 12px',
   borderRadius: 10,
-  border: '1.5px solid var(--border)',
-  background: 'var(--background)',
+  border: '1.5px solid hsl(var(--border))',
+  background: 'hsl(var(--card))',
+  color: 'hsl(var(--foreground))',
   fontSize: 14,
 };
 
@@ -195,11 +196,11 @@ export function CricketScoreControls(props: Props) {
 
   return (
     <>
-      <div style={{ borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>
+      <div style={{ borderRadius: 16, border: '1px solid hsl(var(--border))', background: 'hsl(var(--card))' }}>
         <div style={{ padding: '16px 18px' }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
             <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800 }}>Score Controls</h3>
-            <div style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>Tap once to update the live scoreboard instantly</div>
+            <div style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>Tap once to update the live scoreboard instantly</div>
           </div>
           {!scoreboardReady && (
             <div style={{ padding: 12, borderRadius: 12, background: '#f59e0b15', border: '1px solid #f59e0b33', marginBottom: 14, fontSize: 13 }}>
@@ -223,9 +224,9 @@ export function CricketScoreControls(props: Props) {
                 style={{
                   minHeight: 42,
                   borderRadius: 10,
-                  border: activeGroup === value ? '1.5px solid #2563eb' : '1px solid var(--border)',
-                  background: activeGroup === value ? '#dbeafe' : 'var(--background)',
-                  color: activeGroup === value ? '#1d4ed8' : 'var(--foreground)',
+                  border: activeGroup === value ? '1.5px solid #2563eb' : '1px solid hsl(var(--border))',
+                  background: activeGroup === value ? '#dbeafe' : 'hsl(var(--background))',
+                  color: activeGroup === value ? '#1d4ed8' : 'hsl(var(--foreground))',
                   fontWeight: 900,
                 }}
               >
@@ -262,11 +263,11 @@ export function CricketScoreControls(props: Props) {
             </button>
           </div>
 
-          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+          <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid hsl(var(--border))' }}>
             <button
               onClick={() => setShowManualEntry(prev => !prev)}
               className="active:scale-98 transition-transform duration-100 cursor-pointer"
-              style={{ width: '100%', minHeight: 42, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--background)', color: 'var(--foreground)', fontWeight: 900 }}
+              style={{ width: '100%', minHeight: 42, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '10px 12px', borderRadius: 10, border: '1px solid hsl(var(--border))', background: 'hsl(var(--background))', color: 'hsl(var(--foreground))', fontWeight: 900 }}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}><SlidersHorizontal size={16} /> Manual Ball Entry</span>
               <ChevronDown size={16} style={{ transform: showManualEntry ? 'rotate(180deg)' : undefined, transition: 'transform .15s' }} />
@@ -311,7 +312,7 @@ export function CricketScoreControls(props: Props) {
         </div>
       </div>
 
-      <div style={{ borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>
+      <div style={{ borderRadius: 16, border: '1px solid hsl(var(--border))', background: 'hsl(var(--card))' }}>
         <div style={{ padding: '16px 18px' }}>
           <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800 }}>Batsman And Bowler Management</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
@@ -319,8 +320,8 @@ export function CricketScoreControls(props: Props) {
               <select
                 style={{
                   ...selectStyle,
-                  borderColor: setupErrors.batting_team_id ? 'var(--destructive)' : undefined,
-                  boxShadow: setupErrors.batting_team_id ? '0 0 0 1px var(--destructive)' : undefined,
+                  borderColor: setupErrors.batting_team_id ? 'hsl(var(--destructive))' : undefined,
+                  boxShadow: setupErrors.batting_team_id ? '0 0 0 1px hsl(var(--destructive))' : undefined,
                 }}
                 value={cricketSetup.batting_team_id}
                 onChange={e => {
@@ -331,14 +332,14 @@ export function CricketScoreControls(props: Props) {
                 <option value="">Select batting team</option>
                 {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
-              {setupErrors.batting_team_id && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{setupErrors.batting_team_id}</span>}
+              {setupErrors.batting_team_id && <span style={{ fontSize: 11, color: 'hsl(var(--destructive))', fontWeight: 600 }}>{setupErrors.batting_team_id}</span>}
             </Field>
             <Field label="Bowling Team">
               <select
                 style={{
                   ...selectStyle,
-                  borderColor: setupErrors.bowling_team_id ? 'var(--destructive)' : undefined,
-                  boxShadow: setupErrors.bowling_team_id ? '0 0 0 1px var(--destructive)' : undefined,
+                  borderColor: setupErrors.bowling_team_id ? 'hsl(var(--destructive))' : undefined,
+                  boxShadow: setupErrors.bowling_team_id ? '0 0 0 1px hsl(var(--destructive))' : undefined,
                 }}
                 value={cricketSetup.bowling_team_id}
                 onChange={e => {
@@ -349,14 +350,14 @@ export function CricketScoreControls(props: Props) {
                 <option value="">Select bowling team</option>
                 {teams.filter(t => t.id !== cricketSetup.batting_team_id).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
-              {setupErrors.bowling_team_id && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{setupErrors.bowling_team_id}</span>}
+              {setupErrors.bowling_team_id && <span style={{ fontSize: 11, color: 'hsl(var(--destructive))', fontWeight: 600 }}>{setupErrors.bowling_team_id}</span>}
             </Field>
             <Field label="Striker">
               <select
                 style={{
                   ...selectStyle,
-                  borderColor: setupErrors.striker_member_id ? 'var(--destructive)' : undefined,
-                  boxShadow: setupErrors.striker_member_id ? '0 0 0 1px var(--destructive)' : undefined,
+                  borderColor: setupErrors.striker_member_id ? 'hsl(var(--destructive))' : undefined,
+                  boxShadow: setupErrors.striker_member_id ? '0 0 0 1px hsl(var(--destructive))' : undefined,
                 }}
                 value={cricketSetup.striker_member_id}
                 onChange={e => {
@@ -367,14 +368,14 @@ export function CricketScoreControls(props: Props) {
                 <option value="">Select striker</option>
                 {getPlayingMembers(cricketSetup.batting_team_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
-              {setupErrors.striker_member_id && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{setupErrors.striker_member_id}</span>}
+              {setupErrors.striker_member_id && <span style={{ fontSize: 11, color: 'hsl(var(--destructive))', fontWeight: 600 }}>{setupErrors.striker_member_id}</span>}
             </Field>
             <Field label="Non Striker">
               <select
                 style={{
                   ...selectStyle,
-                  borderColor: setupErrors.non_striker_member_id ? 'var(--destructive)' : undefined,
-                  boxShadow: setupErrors.non_striker_member_id ? '0 0 0 1px var(--destructive)' : undefined,
+                  borderColor: setupErrors.non_striker_member_id ? 'hsl(var(--destructive))' : undefined,
+                  boxShadow: setupErrors.non_striker_member_id ? '0 0 0 1px hsl(var(--destructive))' : undefined,
                 }}
                 value={cricketSetup.non_striker_member_id}
                 onChange={e => {
@@ -385,14 +386,14 @@ export function CricketScoreControls(props: Props) {
                 <option value="">Select non striker</option>
                 {getPlayingMembers(cricketSetup.batting_team_id).filter(m => m.id !== cricketSetup.striker_member_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
-              {setupErrors.non_striker_member_id && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{setupErrors.non_striker_member_id}</span>}
+              {setupErrors.non_striker_member_id && <span style={{ fontSize: 11, color: 'hsl(var(--destructive))', fontWeight: 600 }}>{setupErrors.non_striker_member_id}</span>}
             </Field>
             <Field label="Current Bowler">
               <select
                 style={{
                   ...selectStyle,
-                  borderColor: setupErrors.bowler_member_id ? 'var(--destructive)' : undefined,
-                  boxShadow: setupErrors.bowler_member_id ? '0 0 0 1px var(--destructive)' : undefined,
+                  borderColor: setupErrors.bowler_member_id ? 'hsl(var(--destructive))' : undefined,
+                  boxShadow: setupErrors.bowler_member_id ? '0 0 0 1px hsl(var(--destructive))' : undefined,
                 }}
                 value={cricketSetup.bowler_member_id}
                 onChange={e => {
@@ -403,7 +404,7 @@ export function CricketScoreControls(props: Props) {
                 <option value="">Select bowler</option>
                 {getBowlingMembers(cricketSetup.bowling_team_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
-              {setupErrors.bowler_member_id && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{setupErrors.bowler_member_id}</span>}
+              {setupErrors.bowler_member_id && <span style={{ fontSize: 11, color: 'hsl(var(--destructive))', fontWeight: 600 }}>{setupErrors.bowler_member_id}</span>}
             </Field>
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 14 }}>
@@ -419,13 +420,13 @@ export function CricketScoreControls(props: Props) {
               onClick={onSwapBatters}
               disabled={swapBatters.isPending || !cricketSetup.striker_member_id || !cricketSetup.non_striker_member_id}
               className="active:scale-95 transition-transform duration-100 cursor-pointer"
-              style={{ padding: '10px 16px', borderRadius: 10, background: 'var(--background)', color: 'var(--foreground)', border: '1px solid var(--border)', fontWeight: 800 }}
+              style={{ padding: '10px 16px', borderRadius: 10, background: 'hsl(var(--background))', color: 'hsl(var(--foreground))', border: '1px solid hsl(var(--border))', fontWeight: 800 }}
             >
               Swap Batters
             </button>
           </div>
-          <div style={{ marginTop: 14, padding: 12, borderRadius: 12, background: '#ecfeff', border: '1px solid #67e8f9' }}>
-            <div style={{ fontSize: 13, fontWeight: 800, color: '#155e75' }}>{inningsSwitchHint}</div>
+          <div className="mt-3.5 p-3 rounded-xl bg-cyan-50 border border-cyan-200 dark:bg-cyan-950/20 dark:border-cyan-800/60">
+            <div className="text-[13px] font-extrabold text-cyan-800 dark:text-cyan-400">{inningsSwitchHint}</div>
             <div style={{ display: 'grid', gridTemplateColumns: 'minmax(120px, 1fr) auto', gap: 10, marginTop: 10 }}>
               <input
                 type="number"
@@ -433,13 +434,12 @@ export function CricketScoreControls(props: Props) {
                 value={targetScoreInput}
                 onChange={e => setTargetScoreInput(e.target.value)}
                 placeholder="Target score"
-                style={{ ...selectStyle, background: '#fff' }}
+                style={selectStyle}
               />
               <button
                 onClick={onSaveTarget}
                 disabled={saveTarget.isPending}
-                className="active:scale-95 transition-transform duration-100 cursor-pointer"
-                style={{ padding: '10px 14px', borderRadius: 10, background: '#0f766e', color: '#fff', border: 'none', fontWeight: 800, opacity: saveTarget.isPending ? 0.55 : 1 }}
+                className="active:scale-95 transition-transform duration-100 cursor-pointer text-sm font-extrabold px-3.5 py-2.5 rounded-lg bg-teal-700 text-white border-none disabled:opacity-55"
               >
                 {saveTarget.isPending ? 'Saving...' : 'Save Target'}
               </button>
@@ -447,8 +447,7 @@ export function CricketScoreControls(props: Props) {
             <button
               onClick={onEndInnings}
               disabled={!canEndInnings || endInnings.isPending}
-              className="active:scale-95 transition-transform duration-100 cursor-pointer"
-              style={{ marginTop: 10, padding: '10px 16px', borderRadius: 10, background: '#0891b2', color: '#fff', border: 'none', fontWeight: 800, opacity: !canEndInnings || endInnings.isPending ? 0.55 : 1 }}
+              className="mt-2.5 w-full active:scale-95 transition-transform duration-100 cursor-pointer text-sm font-extrabold px-4 py-2.5 rounded-lg bg-cyan-600 text-white border-none disabled:opacity-55 disabled:cursor-not-allowed"
             >
               {endInnings.isPending ? 'Switching...' : inningsSwitchLabel}
             </button>
@@ -472,8 +471,8 @@ export function CricketScoreControls(props: Props) {
               <select
                 style={{
                   ...selectStyle,
-                  borderColor: wicketErrors.outPlayer ? 'var(--destructive)' : undefined,
-                  boxShadow: wicketErrors.outPlayer ? '0 0 0 1px var(--destructive)' : undefined,
+                  borderColor: wicketErrors.outPlayer ? 'hsl(var(--destructive))' : undefined,
+                  boxShadow: wicketErrors.outPlayer ? '0 0 0 1px hsl(var(--destructive))' : undefined,
                 }}
                 value={outPlayerId}
                 onChange={e => {
@@ -484,15 +483,15 @@ export function CricketScoreControls(props: Props) {
                 <option value="">Select player</option>
                 {battingCandidates.map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
-              {wicketErrors.outPlayer && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{wicketErrors.outPlayer}</span>}
+              {wicketErrors.outPlayer && <span style={{ fontSize: 11, color: 'hsl(var(--destructive))', fontWeight: 600 }}>{wicketErrors.outPlayer}</span>}
             </Field>
             {nextBatsmanCandidates.length > 0 ? (
               <Field label="Next Batsman">
                 <select
                   style={{
                     ...selectStyle,
-                    borderColor: wicketErrors.nextBatsman ? 'var(--destructive)' : undefined,
-                    boxShadow: wicketErrors.nextBatsman ? '0 0 0 1px var(--destructive)' : undefined,
+                    borderColor: wicketErrors.nextBatsman ? 'hsl(var(--destructive))' : undefined,
+                    boxShadow: wicketErrors.nextBatsman ? '0 0 0 1px hsl(var(--destructive))' : undefined,
                   }}
                   value={nextBatsmanId}
                   onChange={e => {
@@ -503,7 +502,7 @@ export function CricketScoreControls(props: Props) {
                   <option value="">Select next batsman</option>
                   {nextBatsmanCandidates.map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
                 </select>
-                {wicketErrors.nextBatsman && <span style={{ fontSize: 11, color: 'var(--destructive)', fontWeight: 600 }}>{wicketErrors.nextBatsman}</span>}
+                {wicketErrors.nextBatsman && <span style={{ fontSize: 11, color: 'hsl(var(--destructive))', fontWeight: 600 }}>{wicketErrors.nextBatsman}</span>}
               </Field>
             ) : (
               <div style={{ padding: 12, borderRadius: 12, background: '#fee2e2', border: '1px solid #fecaca', color: '#991b1b', fontSize: 13, fontWeight: 700 }}>
@@ -526,7 +525,7 @@ export function CricketScoreControls(props: Props) {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-      <label style={{ fontSize: 12, fontWeight: 700, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>{label}</label>
+      <label style={{ fontSize: 12, fontWeight: 700, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.07em' }}>{label}</label>
       {children}
     </div>
   );

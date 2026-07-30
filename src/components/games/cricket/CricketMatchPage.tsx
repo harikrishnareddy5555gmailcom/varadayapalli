@@ -375,34 +375,34 @@ function CricketMatchUtilities({
 
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
-      <div className="glass-premium" style={{ padding: 16, borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>
-        <h4 style={{ margin: '0 0 12px', fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6, color: 'var(--foreground)' }}>
+      <div className="glass-premium" style={{ padding: 16, borderRadius: 16, border: '1px solid hsl(var(--border))', background: 'hsl(var(--card))' }}>
+        <h4 style={{ margin: '0 0 12px', fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6, color: 'hsl(var(--foreground))' }}>
           <Calculator size={16} style={{ color: '#3b82f6' }} /> Run Rate & Projections
         </h4>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-            <span style={{ color: 'var(--muted-foreground)' }}>Current Run Rate (CRR)</span>
-            <span style={{ fontWeight: 700, color: 'var(--primary)' }}>{runRate}</span>
+            <span style={{ color: 'hsl(var(--muted-foreground))' }}>Current Run Rate (CRR)</span>
+            <span style={{ fontWeight: 700, color: 'hsl(var(--primary))' }}>{runRate}</span>
           </div>
           {game.overs_limit && (
             <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-              <span style={{ color: 'var(--muted-foreground)' }}>Projected Score (at CRR)</span>
+              <span style={{ color: 'hsl(var(--muted-foreground))' }}>Projected Score (at CRR)</span>
               <span style={{ fontWeight: 700 }}>{projScore}</span>
             </div>
           )}
           {hasTarget && (
             <>
-              <div style={{ height: '1px', background: 'var(--border)', margin: '4px 0' }} />
+              <div style={{ height: '1px', background: 'hsl(var(--border))', margin: '4px 0' }} />
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                <span style={{ color: 'var(--muted-foreground)' }}>Runs Needed</span>
+                <span style={{ color: 'hsl(var(--muted-foreground))' }}>Runs Needed</span>
                 <span style={{ fontWeight: 800, color: '#e11d48' }}>{runsNeeded} runs</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                <span style={{ color: 'var(--muted-foreground)' }}>Balls Remaining</span>
+                <span style={{ color: 'hsl(var(--muted-foreground))' }}>Balls Remaining</span>
                 <span style={{ fontWeight: 700 }}>{ballsRemaining} balls</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13 }}>
-                <span style={{ color: 'var(--muted-foreground)' }}>Required Run Rate (RRR)</span>
+                <span style={{ color: 'hsl(var(--muted-foreground))' }}>Required Run Rate (RRR)</span>
                 <span style={{ fontWeight: 800, color: '#ef4444' }}>{rrr}</span>
               </div>
             </>
@@ -410,7 +410,7 @@ function CricketMatchUtilities({
         </div>
       </div>
 
-      <div className="glass-premium" style={{ padding: 16, borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+      <div className="glass-premium" style={{ padding: 16, borderRadius: 16, border: '1px solid hsl(var(--border))', background: 'hsl(var(--card))', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
         <div>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
             <h4 style={{ margin: 0, fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -419,22 +419,22 @@ function CricketMatchUtilities({
             <button 
               onClick={refreshWeather}
               title="Refresh Weather"
-              style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'var(--muted-foreground)' }}
+              style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', color: 'hsl(var(--muted-foreground))' }}
             >
               <RefreshCw size={12} className={weatherLoading ? 'animate-spin' : ''} />
             </button>
           </div>
           {weatherLoading ? (
-            <div style={{ fontSize: 12, color: 'var(--muted-foreground)', padding: '10px 0' }}>Loading weather...</div>
+            <div style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))', padding: '10px 0' }}>Loading weather...</div>
           ) : weather ? (
-            <div style={{ gridTemplateColumns: '1fr 1fr', display: 'grid', gap: 10, fontSize: 12, color: 'var(--muted-foreground)' }}>
-              <div>🌡️ Temp: <strong style={{ color: 'var(--foreground)' }}>{weather.temp}°C ({weather.condition})</strong></div>
-              <div>💨 Wind: <strong style={{ color: 'var(--foreground)' }}>{weather.windSpeed} km/h</strong></div>
-              <div>🏏 Pitch: <strong style={{ color: 'var(--foreground)' }}>{pitchVal}</strong></div>
-              <div>💧 Humidity: <strong style={{ color: 'var(--foreground)' }}>{weather.humidity}%</strong></div>
+            <div style={{ gridTemplateColumns: '1fr 1fr', display: 'grid', gap: 10, fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>
+              <div>🌡️ Temp: <strong style={{ color: 'hsl(var(--foreground))' }}>{weather.temp}°C ({weather.condition})</strong></div>
+              <div>💨 Wind: <strong style={{ color: 'hsl(var(--foreground))' }}>{weather.windSpeed} km/h</strong></div>
+              <div>🏏 Pitch: <strong style={{ color: 'hsl(var(--foreground))' }}>{pitchVal}</strong></div>
+              <div>💧 Humidity: <strong style={{ color: 'hsl(var(--foreground))' }}>{weather.humidity}%</strong></div>
             </div>
           ) : (
-            <div style={{ fontSize: 12, color: 'var(--muted-foreground)', padding: '10px 0' }}>Weather data unavailable</div>
+            <div style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))', padding: '10px 0' }}>Weather data unavailable</div>
           )}
         </div>
         <button
@@ -444,8 +444,8 @@ function CricketMatchUtilities({
             marginTop: 14,
             padding: '10px',
             borderRadius: 10,
-            background: 'var(--primary)',
-            color: 'var(--primary-foreground)',
+            background: 'hsl(var(--primary))',
+            color: 'hsl(var(--primary-foreground))',
             fontWeight: 800,
             fontSize: 13,
             border: 'none',
@@ -459,12 +459,12 @@ function CricketMatchUtilities({
         </button>
       </div>
 
-      <div className="glass-premium" style={{ padding: 16, borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>
+      <div className="glass-premium" style={{ padding: 16, borderRadius: 16, border: '1px solid hsl(var(--border))', background: 'hsl(var(--card))' }}>
         <h4 style={{ margin: '0 0 12px', fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
           <Award size={16} style={{ color: '#8b5cf6' }} /> Top Performers (MVP Candidates)
         </h4>
         {mvps.length === 0 ? (
-          <div style={{ padding: 12, borderRadius: 8, background: 'var(--muted)', color: 'var(--muted-foreground)', fontSize: 12, textAlign: 'center' }}>
+          <div style={{ padding: 12, borderRadius: 8, background: 'hsl(var(--muted))', color: 'hsl(var(--muted-foreground))', fontSize: 12, textAlign: 'center' }}>
             Top performance stats will appear once scoring starts.
           </div>
         ) : (
@@ -476,11 +476,11 @@ function CricketMatchUtilities({
                     {i + 1}
                   </span>
                   <div>
-                    <strong style={{ color: 'var(--foreground)' }}>{mvp.name}</strong>
-                    <div style={{ fontSize: 10, color: 'var(--muted-foreground)' }}>{mvp.teamName}</div>
+                    <strong style={{ color: 'hsl(var(--foreground))' }}>{mvp.name}</strong>
+                    <div style={{ fontSize: 10, color: 'hsl(var(--muted-foreground))' }}>{mvp.teamName}</div>
                   </div>
                 </div>
-                <div style={{ fontWeight: 800, color: 'var(--primary)', marginLeft: 'auto' }}>
+                <div style={{ fontWeight: 800, color: 'hsl(var(--primary))', marginLeft: 'auto' }}>
                   {mvp.runs > 0 ? `${mvp.runs} runs ` : ''}
                   {mvp.wickets > 0 ? `· ${mvp.wickets} wkts` : ''}
                 </div>
@@ -517,7 +517,7 @@ function CricketFullScoreDetails({
   }, [members, playerStats]);
 
   return (
-    <div style={{ borderRadius: 16, border: '1px solid var(--border)', background: 'var(--card)' }}>
+    <div style={{ borderRadius: 16, border: '1px solid hsl(var(--border))', background: 'hsl(var(--card))' }}>
       <div style={{ padding: '16px 18px' }}>
         <h3 style={{ margin: '0 0 14px', fontSize: 15, fontWeight: 800 }}>Full Score Details</h3>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 14 }}>
@@ -567,9 +567,9 @@ function ScoreTable({
 }) {
   return (
     <div style={{ overflowX: 'auto' }}>
-      <div style={{ marginBottom: 8, fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--muted-foreground)' }}>{title}</div>
+      <div style={{ marginBottom: 8, fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: 'hsl(var(--muted-foreground))' }}>{title}</div>
       {rows.length === 0 ? (
-        <div style={{ padding: 12, borderRadius: 12, background: 'var(--muted)', color: 'var(--muted-foreground)', fontSize: 13 }}>{emptyText}</div>
+        <div style={{ padding: 12, borderRadius: 12, background: 'hsl(var(--muted))', color: 'hsl(var(--muted-foreground))', fontSize: 13 }}>{emptyText}</div>
       ) : (
         <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 330 }}>
           <thead>
@@ -583,7 +583,7 @@ function ScoreTable({
               <tr key={row.key}>
                 <td style={tdStyle}>
                   <div style={{ fontWeight: 800 }}>{row.name}</div>
-                  <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{row.team}</div>
+                  <div style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>{row.team}</div>
                 </td>
                 {row.cells.map((cell, index) => <td key={`${row.key}-${index}`} style={{ ...tdStyle, textAlign: 'right', fontVariantNumeric: 'tabular-nums', fontWeight: 700 }}>{cell}</td>)}
               </tr>
@@ -597,14 +597,14 @@ function ScoreTable({
 
 const thStyle: React.CSSProperties = {
   padding: '8px 6px',
-  borderBottom: '1px solid var(--border)',
+  borderBottom: '1px solid hsl(var(--border))',
   textAlign: 'left',
   fontSize: 11,
-  color: 'var(--muted-foreground)',
+  color: 'hsl(var(--muted-foreground))',
 };
 
 const tdStyle: React.CSSProperties = {
   padding: '9px 6px',
-  borderBottom: '1px solid var(--border)',
+  borderBottom: '1px solid hsl(var(--border))',
   fontSize: 12,
 };

@@ -3019,8 +3019,122 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// CREATE POST PANEL — collapsible, appears at top when scrolled down
+// DELETED MEDIA GRID & CARD
 // ─────────────────────────────────────────────────────────────────────────────
+
+function DeletedMediaGrid({
+  mediaItems,
+  onOpenLightbox,
+}: {
+  mediaItems: LightboxItem[];
+  onOpenLightbox: (items: LightboxItem[], index: number) => void;
+}) {
+  if (!mediaItems.length) return null;
+
+  if (mediaItems.length === 1) {
+    const item = mediaItems[0];
+    return (
+      <div className="rounded-xl overflow-hidden cursor-pointer relative group aspect-video bg-black dark:bg-gray-900" onClick={() => onOpenLightbox(mediaItems, 0)}>
+        {item.type === "video" ? (
+          <><img src={getVideoThumbnailUrl(item.url, 600)} alt="" className="w-full h-full object-cover opacity-80" loading={IS_NATIVE_APP ? "eager" : "lazy"} decoding="async" />
+          <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/35 transition-colors">
+            <div className="w-12 h-12 rounded-full bg-white/90 shadow-2xl flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={20} className="text-gray-800 ml-0.5" /></div>
+          </div></>
+        ) : (
+          <><img
+            src={getOptimizedImageUrl(item.url, 600)}
+            alt=""
+            className="block w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
+            loading={IS_NATIVE_APP ? "eager" : "lazy"}
+            decoding="async"
+            referrerPolicy="no-referrer"
+          />
+          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors flex items-end justify-end p-2">
+            <div className="bg-black/40 text-white rounded-full p-1.5 opacity-0 group-hover:opacity-100 transition-opacity"><ZoomIn size={13} /></div>
+          </div></>
+        )}
+      </div>
+    );
+  }
+
+  if (mediaItems.length === 2) {
+    return (
+      <div className="grid grid-cols-2 gap-1 rounded-xl overflow-hidden h-60">
+        {mediaItems.map((item, i) => (
+          <div key={item.url} className="relative h-full">
+            <MediaThumb item={item} className="h-full" onClick={() => onOpenLightbox(mediaItems, i)} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (mediaItems.length === 3) {
+    return (
+      <div className="grid grid-cols-12 grid-rows-2 gap-1 rounded-xl overflow-hidden h-72">
+        <div className="relative col-span-7 row-span-2 h-full">
+          <MediaThumb item={mediaItems[0]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 0)} />
+        </div>
+        {mediaItems.slice(1).map((item, i) => (
+          <div key={item.url} className="relative col-span-5 h-full">
+            <MediaThumb item={item} className="h-full" onClick={() => onOpenLightbox(mediaItems, i + 1)} />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (mediaItems.length === 4) {
+    return (
+      <div className="grid grid-cols-12 grid-rows-6 gap-1 rounded-xl overflow-hidden h-80">
+        <div className="relative col-start-1 col-span-7 row-start-1 row-span-6 h-full">
+          <MediaThumb item={mediaItems[0]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 0)} />
+        </div>
+        <div className="relative col-start-8 col-span-5 row-start-1 row-span-2 h-full">
+          <MediaThumb item={mediaItems[1]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 1)} />
+        </div>
+        <div className="relative col-start-8 col-span-2 row-start-3 row-span-4 h-full">
+          <MediaThumb item={mediaItems[2]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 2)} />
+        </div>
+        <div className="relative col-start-10 col-span-3 row-start-3 row-span-4 h-full">
+          <MediaThumb item={mediaItems[3]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 3)} />
+        </div>
+      </div>
+    );
+  }
+
+  const visibleItems = mediaItems.slice(0, 5);
+  const hiddenCount = mediaItems.length - visibleItems.length;
+
+  return (
+    <div className="grid grid-cols-12 grid-rows-6 gap-1 rounded-xl overflow-hidden h-80">
+      <div className="relative col-start-1 col-span-7 row-start-1 row-span-6 h-full">
+        <MediaThumb item={visibleItems[0]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 0)} />
+      </div>
+      <div className="relative col-start-8 col-span-5 row-start-1 row-span-2 h-full">
+        <MediaThumb item={visibleItems[1]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 1)} />
+      </div>
+      <div className="relative col-start-8 col-span-2 row-start-3 row-span-2 h-full">
+        <MediaThumb item={visibleItems[2]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 2)} />
+      </div>
+      <div className="relative col-start-10 col-span-3 row-start-3 row-span-2 h-full">
+        <MediaThumb item={visibleItems[3]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 3)} />
+      </div>
+      <div className="relative col-start-8 col-span-5 row-start-5 row-span-2 h-full">
+        <MediaThumb item={visibleItems[4]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 4)} />
+        {hiddenCount > 0 && (
+          <div
+            className="absolute inset-0 z-[5] flex cursor-pointer flex-col items-center justify-center bg-black/55 backdrop-blur-[1px]"
+            onClick={() => onOpenLightbox(mediaItems, 4)}
+          >
+            <span className="text-2xl font-extrabold text-white">+{hiddenCount}</span>
+            <span className="mt-1 text-[10px] font-semibold uppercase tracking-widest text-white/70">Open all</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function DeletedMemoryCard({
   memory,
@@ -3034,7 +3148,6 @@ function DeletedMemoryCard({
   onOpenLightbox: (items: LightboxItem[], index: number) => void;
 }) {
   const mediaItems: LightboxItem[] = (memory.image_urls ?? []).map((url) => ({ url, type: isVideo(url) ? "video" : "image" }));
-  const firstMedia = mediaItems[0];
   const deletedByName = memory.deleted_by_profile?.full_name ?? "Unknown user";
   const deletedAtLabel = memory.deleted_at
     ? formatDistanceToNow(new Date(memory.deleted_at), { addSuffix: true })
@@ -3042,18 +3155,18 @@ function DeletedMemoryCard({
 
   return (
     <div className="overflow-hidden rounded-2xl border border-red-100 bg-white shadow-sm dark:border-red-950/40 dark:bg-gray-800">
-      <div className="flex items-center justify-between gap-3 border-b border-red-100 bg-red-50/80 px-4 py-2.5 dark:border-red-950/40 dark:bg-red-950/20">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b border-red-100 bg-red-50/80 px-4 py-3 dark:border-red-950/40 dark:bg-red-950/20">
         <div>
           <p className="text-sm font-bold text-red-700 dark:text-red-300">Deleted Memory</p>
           <p className="text-[11px] text-red-500 dark:text-red-400">
             Deleted by {deletedByName} {deletedAtLabel}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 flex-wrap w-full sm:w-auto justify-start sm:justify-end">
           {mediaItems.length > 0 && (
             <button
               onClick={() => onOpenLightbox(mediaItems, 0)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-bold text-red-600 transition-colors hover:bg-red-50 dark:border-red-900/50 dark:bg-gray-900 dark:text-red-300 dark:hover:bg-red-950/30"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-2.5 py-1.5 text-xs font-bold text-red-600 transition-colors hover:bg-red-50 dark:border-red-900/50 dark:bg-gray-900 dark:text-red-300 dark:hover:bg-red-950/30"
             >
               <Maximize2 size={12} />
               View
@@ -3061,17 +3174,17 @@ function DeletedMemoryCard({
           )}
           <button
             onClick={() => onRestore(memory.id)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-emerald-600"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-2.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-emerald-600"
           >
             <RotateCcw size={12} />
             Restore
           </button>
           <button
             onClick={() => onPermanentDelete(memory.id)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-red-500 px-3 py-2 text-xs font-bold text-white transition-colors hover:bg-red-600"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-red-500 px-2.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-red-600"
           >
             <Trash2 size={12} />
-            Delete Permanently
+            <span>Delete<span className="hidden sm:inline"> Permanently</span></span>
           </button>
         </div>
       </div>
@@ -3101,21 +3214,11 @@ function DeletedMemoryCard({
           </p>
         )}
 
-        {firstMedia && (
-          <button
-            type="button"
-            onClick={() => onOpenLightbox(mediaItems, 0)}
-            className="block w-full overflow-hidden rounded-xl bg-gray-100 text-left transition-transform hover:scale-[1.01] dark:bg-gray-900"
-          >
-            {firstMedia.type === "video" ? (
-              <img src={getVideoThumbnailUrl(firstMedia.url, 400)} alt="" className="h-52 w-full object-cover opacity-80" loading={IS_NATIVE_APP ? "eager" : "lazy"} decoding="async" />
-            ) : (
-              <img src={getOptimizedImageUrl(firstMedia.url, 400)} alt="" className="h-52 w-full object-cover" loading={IS_NATIVE_APP ? "eager" : "lazy"} decoding="async" />
-            )}
-          </button>
+        {mediaItems.length > 0 && (
+          <DeletedMediaGrid mediaItems={mediaItems} onOpenLightbox={onOpenLightbox} />
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400 dark:text-gray-500">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400 dark:text-gray-500 pt-1">
           {mediaItems.length > 1 ? (
             <p>Contains {mediaItems.length} files</p>
           ) : (
@@ -4461,7 +4564,7 @@ export default function MemoriesPage() {
       <div className="max-w-2xl mx-auto px-3 sm:px-4 py-4 sm:py-6 space-y-4">
 
         {/* HEADER */}
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-orange-400 to-rose-500 flex items-center justify-center shadow-lg shadow-orange-200/60 dark:shadow-orange-900/30 flex-shrink-0">
               <BookHeart size={20} className="text-white" />
@@ -4473,8 +4576,8 @@ export default function MemoriesPage() {
               <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">{t('shareMoments')}</p>
             </div>
           </div>
-          <div className="flex flex-col items-end gap-1.5 flex-shrink-0 mt-1">
-            <div className="flex gap-1.5">
+          <div className="flex flex-col items-start sm:items-end gap-1.5 flex-shrink-0">
+            <div className="flex gap-1.5 flex-wrap">
               <div className="flex items-center gap-1 bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl px-2 py-1.5 shadow-sm">
                 <ImageIcon size={10} className="text-orange-400" />
                 <span className="text-xs font-bold text-gray-600 dark:text-gray-300">{totalPhotos}</span>

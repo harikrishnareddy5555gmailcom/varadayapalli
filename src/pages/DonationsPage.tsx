@@ -1150,10 +1150,10 @@ const LABELS = {
     canEdit:        'సవరించగలరు',
     canDelete:      'తొలగించగలరు',
     done:           'పూర్తయింది',
-    noCampaigns:    'చందాలు లేవు',
-    noCampaignsDesc:'మొదటి చందా సృష్టించండి',
+    noCampaigns:    'చందాలు ఇంకా మొదలు కాలేదు',
+    noCampaignsDesc:'మొదటి చందా మొదలు పెట్టండి',
     noAdmins:       'అడ్మిన్‌లు కనుగొనబడలేదు',
-    createFirst:    'మొదటి చందా సృష్టించు',
+    createFirst:    'మొదటి చందా మొదలు పెట్టండి',
     campaignDetails:'చందా వివరాలు',
     noDonations:    'విరాళాలు లేవు',
     noDonationsDesc:'మీ ఫిల్టర్‌లకు సరిపోయే విరాళాలు లేవు.',
@@ -1171,7 +1171,7 @@ const LABELS = {
     expenseAdded:   'ఖర్చు జోడించబడింది',
     expenseUpdated: 'ఖర్చు అప్‌డేట్ అయింది',
     expenseDeleted: 'ఖర్చు తొలగించబడింది',
-    campaignCreated:'చందా సృష్టించబడింది! 🎯',
+    campaignCreated:'చందా మొదలు పెట్టబడింది! 🎯',
     campaignUpdated:'చందా అప్‌డేట్ అయింది',
     campaignDeleted:'చందా తొలగించబడింది',
     permUpdated:    'అనుమతి అప్‌డేట్ అయింది',
@@ -1187,7 +1187,7 @@ const LABELS = {
     editDonationTitle: 'విరాళం సవరించు',
     addExpenseTitle:   'ఖర్చు జోడించు',
     editExpenseTitle:  'ఖర్చు సవరించు',
-    createCampaignTitle: 'కొత్త చందా సృష్టించు',
+    createCampaignTitle: 'కొత్త చందా మొదలు పెట్టండి',
     editCampaignTitle:   'చందా సవరించు',
     markAnon:       'అజ్ఞాతంగా మార్కు చేయి',
     overdraft:      'నిల్వ మించింది',
@@ -2175,48 +2175,50 @@ const CampaignDetailView: React.FC<{
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex items-center gap-3">
-        <button onClick={onBack} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:bg-muted transition-colors text-sm text-muted-foreground hover:text-foreground font-medium">
-          <ArrowLeft size={15} /> <span className="hidden sm:inline">{T.back}</span>
-        </button>
-        <div className="flex-1 min-w-0">
-          <h2 className="text-xl font-bold text-foreground truncate">{campaign.title}</h2>
-          <p className="text-xs text-muted-foreground">{T.campaignStats}</p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <button onClick={onBack} className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:bg-muted transition-colors text-sm text-muted-foreground hover:text-foreground font-medium shrink-0">
+            <ArrowLeft size={15} /> <span className="inline">{T.back}</span>
+          </button>
+          <div className="flex-1 min-w-0">
+            <h2 className="text-lg sm:text-xl font-bold text-foreground truncate">{campaign.title}</h2>
+            <p className="text-xs text-muted-foreground">{T.campaignStats}</p>
+          </div>
         </div>
-        <div className="flex gap-2 flex-shrink-0 flex-wrap justify-end">
+        <div className="grid grid-cols-2 sm:flex items-center gap-2 w-full sm:w-auto">
           {canAddDonation && (
-            <Button size="sm" onClick={onAddDonation} className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs">
-              <Plus size={13} className="mr-1" />{T.addDonation}
+            <Button size="sm" onClick={onAddDonation} className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white text-xs whitespace-nowrap">
+              <Plus size={13} className="mr-1 shrink-0" />{T.addDonation}
             </Button>
           )}
           {canAddExpense && (
-            <Button size="sm" variant="outline" onClick={onAddExpense} className="border-red-200 text-red-600 hover:bg-red-50 text-xs">
-              <Plus size={13} className="mr-1" />{T.addExpense}
+            <Button size="sm" variant="outline" onClick={onAddExpense} className="w-full sm:w-auto border-red-200 text-red-600 hover:bg-red-50 text-xs whitespace-nowrap">
+              <Plus size={13} className="mr-1 shrink-0" />{T.addExpense}
             </Button>
           )}
           {canDelete && (
-            <Button size="sm" variant="destructive" onClick={onDeleteCampaign} className="text-xs">
-              <Trash2 size={13} className="mr-1" />{T.deleteCampaign}
+            <Button size="sm" variant="destructive" onClick={onDeleteCampaign} className="w-full sm:w-auto text-xs whitespace-nowrap col-span-2 sm:col-span-1">
+              <Trash2 size={13} className="mr-1 shrink-0" />{T.deleteCampaign}
             </Button>
           )}
         </div>
       </div>
 
-      <div className="rounded-2xl border border-border bg-card/80 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="rounded-2xl border border-border bg-card/80 p-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <p className="text-sm font-semibold text-foreground">PDF Export</p>
             <p className="text-xs text-muted-foreground">Download the report in Telugu, English, or bilingual format.</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" size="sm" onClick={() => onExportPdf('te')}>
-              <Download size={13} className="mr-1.5" />PDF Telugu
+          <div className="grid grid-cols-3 gap-2 w-full sm:w-auto">
+            <Button variant="outline" size="sm" onClick={() => onExportPdf('te')} className="w-full text-xs px-2 whitespace-nowrap">
+              <Download size={13} className="mr-1 shrink-0" />PDF Telugu
             </Button>
-            <Button variant="outline" size="sm" onClick={() => onExportPdf('en')}>
-              <Download size={13} className="mr-1.5" />PDF English
+            <Button variant="outline" size="sm" onClick={() => onExportPdf('en')} className="w-full text-xs px-2 whitespace-nowrap">
+              <Download size={13} className="mr-1 shrink-0" />PDF English
             </Button>
-            <Button size="sm" onClick={() => onExportPdf('both')} className="btn-primary-gradient">
-              <Download size={13} className="mr-1.5" />PDF Both
+            <Button size="sm" onClick={() => onExportPdf('both')} className="w-full btn-primary-gradient text-xs px-2 whitespace-nowrap">
+              <Download size={13} className="mr-1 shrink-0" />PDF Both
             </Button>
           </div>
         </div>
@@ -2245,10 +2247,10 @@ const CampaignDetailView: React.FC<{
       </div>
 
       {/* Filters */}
-      <div className="flex flex-wrap gap-2 items-center">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 items-center">
         <SearchBar value={search} onChange={setSearch} placeholder={lang === "te" ? "లావాదేవీలు వెతకండి..." : "Search transactions..."} />
         <Select value={dateF} onValueChange={v => setDateF(v as DateFilter)}>
-          <SelectTrigger className="w-36 h-9 text-xs"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="w-full h-9 text-xs"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">{T.allDates}</SelectItem>
             <SelectItem value="this_month">{T.thisMonth}</SelectItem>
@@ -2256,7 +2258,7 @@ const CampaignDetailView: React.FC<{
           </SelectContent>
         </Select>
         <Select value={amtF} onValueChange={v => setAmtF(v as AmountFilter)}>
-          <SelectTrigger className="w-36 h-9 text-xs"><SelectValue /></SelectTrigger>
+          <SelectTrigger className="w-full h-9 text-xs"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="all">{T.allAmounts}</SelectItem>
             <SelectItem value="under_1k">₹1K {lang === "te" ? "కంటే తక్కువ" : "and below"}</SelectItem>
@@ -2862,14 +2864,8 @@ const DonationsPageInner: React.FC = () => {
   const updDon    = useMutation({ mutationFn: async ({ id, data }: { id: string; data: Record<string, unknown> }) => { const { error } = await supabase.from('donations').update(data).eq('id', id); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['dons', villageId] }); toast.success(T.donationUpdated); setDonDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });
   const delDon    = useMutation({
     mutationFn: async (id: string) => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error('Please sign in again.');
-      const { data, error } = await supabase.functions.invoke('donation-campaign-delete', {
-        body: { donationId: id },
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      });
+      const { error } = await supabase.from('donations').delete().eq('id', id);
       if (error) throw error;
-      if (data?.error) throw new Error(data.error);
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['dons', villageId] }); toast.success(T.donationDeleted); setDelTarget(null); },
     onError: (e: Error) => toast.error(e.message)
@@ -2879,14 +2875,8 @@ const DonationsPageInner: React.FC = () => {
   const updExp    = useMutation({ mutationFn: async ({ id, data }: { id: string; data: Record<string, unknown> }) => { const { error } = await supabase.from('expenses').update(data).eq('id', id); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['exps', villageId] }); toast.success(T.expenseUpdated); setExpDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });
   const delExp    = useMutation({
     mutationFn: async (id: string) => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error('Please sign in again.');
-      const { data, error } = await supabase.functions.invoke('donation-campaign-delete', {
-        body: { expenseId: id },
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      });
+      const { error } = await supabase.from('expenses').delete().eq('id', id);
       if (error) throw error;
-      if (data?.error) throw new Error(data.error);
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['exps', villageId] }); toast.success(T.expenseDeleted); setDelTarget(null); },
     onError: (e: Error) => toast.error(e.message)
@@ -2896,14 +2886,11 @@ const DonationsPageInner: React.FC = () => {
   const updCamp   = useMutation({ mutationFn: async ({ id, data }: { id: string; data: Record<string, unknown> }) => { const { error } = await supabase.from('donation_campaigns').update(data).eq('id', id); if (error) throw error; }, onSuccess: () => { qc.invalidateQueries({ queryKey: ['camps', villageId] }); toast.success(T.campaignUpdated); setCampDlg({ open: false }); }, onError: (e: Error) => toast.error(e.message) });
   const delCamp   = useMutation({
     mutationFn: async (id: string) => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error('Please sign in again and retry deleting this campaign.');
-      const { data, error } = await supabase.functions.invoke('donation-campaign-delete', {
-        body: { campaignId: id },
-        headers: { Authorization: `Bearer ${session.access_token}` },
-      });
+      // Delete child donations & expenses first, then delete campaign
+      await supabase.from('donations').delete().eq('campaign_id', id);
+      await supabase.from('expenses').delete().eq('campaign_id', id);
+      const { error } = await supabase.from('donation_campaigns').delete().eq('id', id);
       if (error) throw error;
-      if (data?.error) throw new Error(data.error);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['camps', villageId] });
@@ -3002,18 +2989,40 @@ const DonationsPageInner: React.FC = () => {
   return (
     <div className="p-4 lg:p-6 max-w-7xl mx-auto space-y-6">
       {/* Header */}
-      <div className="flex items-start justify-between flex-wrap gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-foreground">{T.pageTitle}</h1>
-          <p className="text-muted-foreground text-sm mt-0.5">{T.pageSubtitle} · {currentVillage?.name}</p>
+          <h1 className="text-xl sm:text-2xl font-bold text-foreground tracking-tight">{T.pageTitle}</h1>
+          <p className="text-muted-foreground text-xs sm:text-sm mt-0.5">{T.pageSubtitle} · {currentVillage?.name}</p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <LangToggle />
-          {isSuperAdmin && <Button variant="outline" size="sm" onClick={() => setShowPerms(true)}><Shield size={14} className="mr-1.5" />{T.permissions}</Button>}
-          {canAddExp && campaigns.length > 0 && <Button variant="outline" size="sm" onClick={() => setExpDlg({ open: true })} className="border-red-200 text-red-600 hover:bg-red-50"><TrendingDown size={14} className="mr-1.5" />{T.addExpense}</Button>}
-          {canAddDon && campaigns.length > 0 && <Button size="sm" onClick={() => setDonDlg({ open: true })} className="bg-emerald-600 hover:bg-emerald-700 text-white"><Plus size={14} className="mr-1.5" />{T.addDonation}</Button>}
-          {(isSuperAdmin || isAdmin) && <Button size="sm" onClick={() => setCampDlg({ open: true })} className="btn-primary-gradient"><Target size={14} className="mr-1.5" />{T.newCampaign}</Button>}
-          {isSuperAdmin && <Button variant="outline" size="sm" onClick={() => toggleM.mutate(false)} disabled={toggleM.isPending} className="text-destructive border-destructive/40 hover:bg-destructive/10"><Lock size={14} className="mr-1.5" />{T.disable}</Button>}
+        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="col-span-2 sm:col-span-1 sm:w-auto flex justify-end sm:justify-start">
+            <LangToggle />
+          </div>
+          {isSuperAdmin && (
+            <Button variant="outline" size="sm" onClick={() => setShowPerms(true)} className="w-full sm:w-auto text-xs whitespace-nowrap">
+              <Shield size={14} className="mr-1.5 shrink-0" />{T.permissions}
+            </Button>
+          )}
+          {canAddExp && campaigns.length > 0 && (
+            <Button variant="outline" size="sm" onClick={() => setExpDlg({ open: true })} className="w-full sm:w-auto border-red-200 text-red-600 hover:bg-red-50 text-xs whitespace-nowrap">
+              <TrendingDown size={14} className="mr-1.5 shrink-0" />{T.addExpense}
+            </Button>
+          )}
+          {canAddDon && campaigns.length > 0 && (
+            <Button size="sm" onClick={() => setDonDlg({ open: true })} className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white text-xs whitespace-nowrap">
+              <Plus size={14} className="mr-1.5 shrink-0" />{T.addDonation}
+            </Button>
+          )}
+          {(isSuperAdmin || isAdmin) && (
+            <Button size="sm" onClick={() => setCampDlg({ open: true })} className="w-full sm:w-auto btn-primary-gradient text-xs whitespace-nowrap">
+              <Target size={14} className="mr-1.5 shrink-0" />{T.newCampaign}
+            </Button>
+          )}
+          {isSuperAdmin && (
+            <Button variant="outline" size="sm" onClick={() => toggleM.mutate(false)} disabled={toggleM.isPending} className="w-full sm:w-auto text-destructive border-destructive/40 hover:bg-destructive/10 text-xs whitespace-nowrap">
+              <Lock size={14} className="mr-1.5 shrink-0" />{T.disable}
+            </Button>
+          )}
         </div>
       </div>
 

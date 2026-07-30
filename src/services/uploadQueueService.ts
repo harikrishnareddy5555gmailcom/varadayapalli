@@ -57,6 +57,9 @@ export interface QueueItem {
   audioFile?: File | null;
   // Speed info (runtime only, not persisted)
   speedInfo?: UploadSpeedInfo;
+  compressionCompleted?: boolean;
+  uploadedBytes?: number;
+  uploadId?: string;
 }
 
 const DB_NAME = "village_status_upload_queue";
@@ -64,6 +67,10 @@ const DB_VERSION = 2; // bumped for retryCount field
 const STORE_NAME = "upload_jobs";
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 2000;
+
+// ── In-memory file cache (cleared on app restart/reload) ─────────────────────
+const inMemoryFiles = new Map<string, File>();
+const inMemoryAudioFiles = new Map<string, File>();
 
 let dbInstance: IDBDatabase | null = null;
 
@@ -93,6 +100,14 @@ function getDB(): Promise<IDBDatabase> {
 }
 
 export async function saveQueueItem(item: QueueItem): Promise<void> {
+  // Store files in-memory before persisting metadata
+  if (item.mediaFile) {
+    inMemoryFiles.set(item.id, item.mediaFile);
+  }
+  if (item.audioFile) {
+    inMemoryAudioFiles.set(item.id, item.audioFile);
+  }
+
   const db = await getDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
@@ -114,8 +129,8 @@ export async function saveQueueItem(item: QueueItem): Promise<void> {
         return;
       }
 
-      // Don't persist runtime-only speedInfo to IndexedDB
-      const { speedInfo: _drop, ...persistItem } = item as any;
+      // Don't persist raw binary files and runtime speedInfo to IndexedDB
+      const { speedInfo: _drop, mediaFile: _dropFile, audioFile: _dropAudio, ...persistItem } = item as any;
       const putReq = store.put(persistItem);
       putReq.onsuccess = () => {
         resolve();
@@ -135,7 +150,12 @@ export async function getQueueItem(id: string): Promise<QueueItem | null> {
     const req = store.get(id);
     req.onsuccess = () => {
       const item = req.result ?? null;
-      if (item && item.retryCount === undefined) item.retryCount = 0;
+      if (item) {
+        if (item.retryCount === undefined) item.retryCount = 0;
+        // Restore from memory
+        item.mediaFile = inMemoryFiles.get(item.id) || null;
+        item.audioFile = inMemoryAudioFiles.get(item.id) || null;
+      }
       resolve(item);
     };
     req.onerror = () => reject(req.error);
@@ -153,6 +173,9 @@ export async function getAllQueueItems(): Promise<QueueItem[]> {
         const sorted = (req.result ?? []) as QueueItem[];
         sorted.forEach((item) => {
           if (item.retryCount === undefined) item.retryCount = 0;
+          // Restore from memory
+          item.mediaFile = inMemoryFiles.get(item.id) || null;
+          item.audioFile = inMemoryAudioFiles.get(item.id) || null;
         });
         sorted.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
         resolve(sorted);
@@ -166,6 +189,10 @@ export async function getAllQueueItems(): Promise<QueueItem[]> {
 }
 
 export async function deleteQueueItem(id: string): Promise<void> {
+  // Clear files from memory
+  inMemoryFiles.delete(id);
+  inMemoryAudioFiles.delete(id);
+
   const db = await getDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, "readwrite");
@@ -284,6 +311,9 @@ export async function addToUploadQueue(
     audioFile: options.audioFile,
   };
 
+  if (mediaFile) inMemoryFiles.set(item.id, mediaFile);
+  if (options.audioFile) inMemoryAudioFiles.set(item.id, options.audioFile);
+
   await saveQueueItem(item);
   triggerQueueProcessing();
   return item.id;
@@ -293,11 +323,14 @@ export async function pauseQueueItem(id: string): Promise<void> {
   const item = await getQueueItem(id);
   if (!item) return;
 
-  // Abort active upload first
-  const ctrl = abortControllers.get(id);
-  if (ctrl) {
-    ctrl.abort();
-    abortControllers.delete(id);
+  // ONLY abort the active network upload.
+  // For compression, we pause the elements in-place without throwing abort exceptions!
+  if (item.status === "uploading") {
+    const ctrl = abortControllers.get(id);
+    if (ctrl) {
+      ctrl.abort();
+      abortControllers.delete(id);
+    }
   }
 
   item.status = "paused";
@@ -535,79 +568,93 @@ async function runUploadJob(item: QueueItem) {
       if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
       // 2. Dynamic Slicing and Compression
-      item.status = "compressing";
-      item.compressProgress = 0;
-      await saveQueueItem(item);
+      if (!item.compressionCompleted) {
+        item.status = "compressing";
+        item.compressProgress = 0;
+        await saveQueueItem(item);
 
-      if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
+        if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
-      if (item.mediaType === "image" && item.audioFile) {
-        // Image + background music → merge into video (unavoidable encode)
-        try {
-          let lastMergeUpdate = 0;
-          const mergedFile = await mergeImageAndAudioToVideo(
-            item.mediaFile,
-            item.audioFile,
-            async (progress) => {
-              const now = Date.now();
-              if (now - lastMergeUpdate >= 100 || progress === 100) {
-                lastMergeUpdate = now;
-                item.compressProgress = progress;
-                await saveQueueItem(item);
-              }
-            },
-            abortCtrl.signal
-          );
-          finalFile = mergedFile;
-          item.mediaFile = mergedFile;
-          item.mediaType = "video";
-        } catch (e: any) {
-          if (e.message === "Cancelled by user" || abortCtrl.signal.aborted) {
-            throw new Error("Cancelled by user");
-          }
-          console.warn("Background music merging failed", e);
-        }
-      } else if (item.mediaType === "image") {
-        // WhatsApp-quality image: use high-quality 'status' preset (3MB, 4096px, 0.92 quality)
-        try {
-          const { compressImage } = await import("../lib/imageCompression");
-          const compressedFile = await compressImage(item.mediaFile!, "status");
-          finalFile = compressedFile;
-        } catch (e: any) {
-          console.warn("Image compression failed, using original", e);
-        }
-      } else if (item.mediaType === "video") {
-        // WhatsApp-speed: ONLY re-encode if trim was requested OR file exceeds Cloudinary limit
-        const hasTrim = (item.trimStart != null && item.trimStart > 0) || (item.trimEnd != null && item.trimEnd > 0);
-        const mustCompress = item.mediaFile.size >= 95 * 1024 * 1024;
-
-        if (hasTrim || mustCompress) {
+        if (item.mediaType === "image" && item.audioFile) {
+          // Image + background music → merge into video (unavoidable encode)
           try {
-            let lastCompressUpdate = 0;
-            const { file: compressedFile } = await compressVideoSilent(
+            let lastMergeUpdate = 0;
+            const mergedFile = await mergeImageAndAudioToVideo(
               item.mediaFile,
+              item.audioFile,
               async (progress) => {
                 const now = Date.now();
-                if (now - lastCompressUpdate >= 100 || progress === 100) {
-                  lastCompressUpdate = now;
+                if (now - lastMergeUpdate >= 100 || progress === 100) {
+                  lastMergeUpdate = now;
                   item.compressProgress = progress;
                   await saveQueueItem(item);
                 }
               },
               abortCtrl.signal,
-              item.trimStart,
-              item.trimEnd,
-              item.quality
+              item.id
             );
-            finalFile = compressedFile;
+            finalFile = mergedFile;
+            item.mediaFile = mergedFile;
+            item.mediaType = "video";
+            item.compressionCompleted = true;
+            await saveQueueItem(item);
           } catch (e: any) {
             if (e.message === "Cancelled by user" || abortCtrl.signal.aborted) {
               throw new Error("Cancelled by user");
             }
-            console.warn("Video compression failed, falling back to original file", e);
+            console.warn("Background music merging failed", e);
+          }
+        } else if (item.mediaType === "image") {
+          try {
+            const { compressImage } = await import("../lib/imageCompression");
+            const compressedFile = await compressImage(item.mediaFile!, "status");
+            finalFile = compressedFile;
+            item.mediaFile = compressedFile;
+            item.compressionCompleted = true;
+            await saveQueueItem(item);
+          } catch (e: any) {
+            console.warn("Image compression failed, using original", e);
+          }
+        } else if (item.mediaType === "video") {
+          // WhatsApp-speed: ONLY re-encode if trim was requested OR file exceeds Cloudinary limit
+          const hasTrim = (item.trimStart != null && item.trimStart > 0) || (item.trimEnd != null && item.trimEnd > 0);
+          const mustCompress = item.mediaFile.size >= 95 * 1024 * 1024;
+
+          if (hasTrim || mustCompress) {
+            try {
+              let lastCompressUpdate = 0;
+              const { file: compressedFile } = await compressVideoSilent(
+                item.mediaFile,
+                async (progress) => {
+                  const now = Date.now();
+                  if (now - lastCompressUpdate >= 100 || progress === 100) {
+                    lastCompressUpdate = now;
+                    item.compressProgress = progress;
+                    await saveQueueItem(item);
+                  }
+                },
+                abortCtrl.signal,
+                item.trimStart,
+                item.trimEnd,
+                item.quality,
+                item.id
+              );
+              finalFile = compressedFile;
+              item.mediaFile = compressedFile;
+              item.compressionCompleted = true;
+              await saveQueueItem(item);
+            } catch (e: any) {
+              if (e.message === "Cancelled by user" || abortCtrl.signal.aborted) {
+                throw new Error("Cancelled by user");
+              }
+              console.warn("Video compression failed, falling back to original file", e);
+            }
           }
         }
-        // else: upload original MP4/MOV directly — WhatsApp-speed!
+      } else {
+        // Skipped because compression completed previously
+        item.compressProgress = 100;
+        await saveQueueItem(item);
       }
 
       item.compressProgress = 100;
@@ -615,9 +662,9 @@ async function runUploadJob(item: QueueItem) {
 
       if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
-      // 3. Uploading (with speed tracking)
+      // 3. Uploading (with speed tracking & offset resumption)
       item.status = "uploading";
-      item.progress = 0;
+      item.progress = item.progress || 0;
       await saveQueueItem(item);
 
       try {
@@ -632,11 +679,18 @@ async function runUploadJob(item: QueueItem) {
               // Store speed info in runtime map (not persisted)
               if (speedInfo) {
                 speedInfoMap.set(item.id, speedInfo);
+                // Persist resumption details
+                item.uploadedBytes = speedInfo.loadedBytes;
+                if (speedInfo.uploadId) {
+                  item.uploadId = speedInfo.uploadId;
+                }
               }
               await saveQueueItem(item);
             }
           },
-          abortCtrl.signal
+          abortCtrl.signal,
+          item.uploadedBytes,
+          item.uploadId
         );
       } catch (e: any) {
         if (e.message === "Cancelled by user" || abortCtrl.signal.aborted) {

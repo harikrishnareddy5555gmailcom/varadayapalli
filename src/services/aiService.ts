@@ -88,13 +88,13 @@ export async function sendMessageToAi(
         body: { message, language, mode: "chat" },
       });
 
-      if (error) {
-        throw error;
+      if (error || !data) {
+        throw error || new Error("No data returned from AI service");
       }
 
       return {
         role: "model",
-        content: data.content,
+        content: data.content ?? "",
         actionData: data.actionData,
       };
     } catch (err: any) {
@@ -130,8 +130,8 @@ export async function translateContent(
       body: { message: text, language: targetLanguage, mode: "translate" },
     });
 
-    if (error) {
-      throw error;
+    if (error || !data) {
+      throw error || new Error("Translation failed");
     }
 
     return data.content || "";

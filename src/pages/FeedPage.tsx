@@ -2802,6 +2802,115 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
 });
 PostCard.displayName = 'PostCard';
 
+const DeletedFeedMediaGrid: React.FC<{
+  mediaUrls: string[];
+  onOpenLightbox: (index: number) => void;
+}> = ({ mediaUrls, onOpenLightbox }) => {
+  if (mediaUrls.length === 0) return null;
+
+  return (
+    <div className="mb-3 overflow-hidden rounded-2xl border border-border/45 dark:border-white/10">
+      {/* 1 image */}
+      {mediaUrls.length === 1 && (
+        <div
+          className="relative cursor-pointer group"
+          style={{ aspectRatio: '16/9' }}
+          onClick={() => onOpenLightbox(0)}
+        >
+          <img src={mediaUrls[0]} alt="" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+        </div>
+      )}
+
+      {/* 2 images */}
+      {mediaUrls.length === 2 && (
+        <div className="flex gap-0.5" style={{ height: 200 }}>
+          {mediaUrls.map((url, i) => (
+            <div
+              key={i}
+              className="relative flex-1 cursor-pointer group overflow-hidden"
+              onClick={() => onOpenLightbox(i)}
+            >
+              <img src={url} alt="" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors duration-300" />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* 3 images */}
+      {mediaUrls.length === 3 && (
+        <div className="flex gap-0.5" style={{ height: 220 }}>
+          <div
+            className="relative cursor-pointer group overflow-hidden"
+            style={{ flex: '0 0 60%' }}
+            onClick={() => onOpenLightbox(0)}
+          >
+            <img src={mediaUrls[0]} alt="" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+          </div>
+          <div className="flex flex-1 flex-col gap-0.5">
+            {[1, 2].map(i => (
+              <div
+                key={i}
+                className="relative flex-1 cursor-pointer group overflow-hidden"
+                onClick={() => onOpenLightbox(i)}
+              >
+                <img src={mediaUrls[i]} alt="" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.05]" />
+                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 4+ images */}
+      {mediaUrls.length >= 4 && (
+        <div className="flex flex-col gap-0.5" style={{ height: 240 }}>
+          <div className="flex flex-1 gap-0.5">
+            <div
+              className="relative cursor-pointer group overflow-hidden"
+              style={{ flex: '0 0 58%' }}
+              onClick={() => onOpenLightbox(0)}
+            >
+              <img src={mediaUrls[0]} alt="" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+            </div>
+            <div
+              className="relative flex-1 cursor-pointer group overflow-hidden"
+              onClick={() => onOpenLightbox(1)}
+            >
+              <img src={mediaUrls[1]} alt="" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+            </div>
+          </div>
+          <div className="flex flex-1 gap-0.5">
+            <div
+              className="relative flex-1 cursor-pointer group overflow-hidden"
+              onClick={() => onOpenLightbox(2)}
+            >
+              <img src={mediaUrls[2]} alt="" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.04]" />
+              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+            </div>
+            <div
+              className="relative flex-1 cursor-pointer group overflow-hidden"
+              style={{ flex: '0 0 58%' }}
+              onClick={() => onOpenLightbox(3)}
+            >
+              <img src={mediaUrls[3]} alt="" className="absolute inset-0 h-full w-full object-cover transition-transform duration-500 group-hover:scale-[1.03]" />
+              {mediaUrls.length > 4 && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/60">
+                  <span className="text-white font-bold text-lg">+{mediaUrls.length - 4}</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const DeletedPostCard: React.FC<{
   post: PostWithAuthor;
   onRestore: (postId: string) => void;
@@ -2810,64 +2919,76 @@ const DeletedPostCard: React.FC<{
   isDeleting?: boolean;
 }> = ({ post, onRestore, onPermanentDelete, isRestoring, isDeleting }) => {
   const mediaUrls = post.media_urls ?? [];
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
 
   return (
-    <div className="rounded-[24px] border border-destructive/20 bg-card p-4 shadow-sm">
-      <div className="flex items-start gap-3">
-        {mediaUrls[0] ? (
-          <img src={mediaUrls[0]} alt="" className="h-16 w-16 rounded-2xl object-cover border border-border" />
-        ) : (
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-border bg-muted text-muted-foreground">
-            <MessageCircle size={20} />
-          </div>
-        )}
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="truncate text-sm font-semibold text-foreground">{post.profiles?.full_name ?? 'Unknown'}</p>
-            <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-medium text-destructive">
-              Deleted
-            </span>
-            {mediaUrls.length > 1 && (
-              <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
-                {mediaUrls.length} media
+    <div className="rounded-[24px] border border-destructive/20 bg-card p-4 shadow-sm space-y-3">
+      {/* Header */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <Avatar className="h-10 w-10 border border-destructive/10">
+            <AvatarImage src={post.profiles?.avatar_url ?? ""} />
+            <AvatarFallback className="bg-destructive/10 text-destructive text-sm font-semibold">
+              {post.profiles?.full_name?.charAt(0)?.toUpperCase() ?? 'U'}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <p className="truncate text-sm font-bold text-foreground">{post.profiles?.full_name ?? 'Unknown'}</p>
+              <span className="rounded-full bg-destructive/10 px-2 py-0.5 text-[10px] font-bold text-destructive">
+                Deleted
               </span>
-            )}
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              Posted {formatDistanceToNow(new Date(post.created_at), { addSuffix: true })}
+            </p>
           </div>
-          <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{post.content || 'No text content'}</p>
-          <p className="mt-1 text-[11px] text-muted-foreground">
-            Posted {formatDistanceToNow(new Date(post.created_at), { addSuffix: true })}
-          </p>
+        </div>
+        <div className="flex items-center gap-1.5 flex-wrap w-full sm:w-auto justify-start sm:justify-end">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => onRestore(post.id)}
+            disabled={isRestoring || isDeleting}
+            className="flex-1 sm:flex-initial rounded-xl text-xs font-bold"
+          >
+            {isRestoring ? <Loader2 size={12} className="mr-1.5 animate-spin" /> : <RotateCcw size={12} className="mr-1.5" />}
+            Restore
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            onClick={() => onPermanentDelete(post.id)}
+            disabled={isRestoring || isDeleting}
+            className="flex-1 sm:flex-initial rounded-xl text-xs font-bold"
+          >
+            {isDeleting ? <Loader2 size={12} className="mr-1.5 animate-spin" /> : <Trash2 size={12} className="mr-1.5" />}
+            <span>Delete<span className="hidden sm:inline"> Permanently</span></span>
+          </Button>
         </div>
       </div>
-      {mediaUrls.length > 1 && (
-        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-          {mediaUrls.slice(1, 5).map((url) => (
-            <img key={url} src={url} alt="" className="h-12 w-12 flex-shrink-0 rounded-xl object-cover border border-border" />
-          ))}
+
+      {/* Content */}
+      {post.content && (
+        <p className="text-sm leading-relaxed text-foreground/90 whitespace-pre-wrap">{post.content}</p>
+      )}
+
+      {/* Media Grid */}
+      {mediaUrls.length > 0 && (
+        <DeletedFeedMediaGrid mediaUrls={mediaUrls} onOpenLightbox={(idx) => setLightboxIndex(idx)} />
+      )}
+
+      {/* Simple self-contained Lightbox */}
+      {lightboxIndex !== null && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/90 p-4" onClick={() => setLightboxIndex(null)}>
+          <button className="absolute top-4 right-4 text-white hover:text-gray-300" onClick={() => setLightboxIndex(null)}>
+            <X size={24} />
+          </button>
+          <img src={mediaUrls[lightboxIndex]} alt="" className="max-h-full max-w-full object-contain rounded-lg" />
         </div>
       )}
-      <div className="mt-4 grid grid-cols-2 gap-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => onRestore(post.id)}
-          disabled={isRestoring || isDeleting}
-        >
-          {isRestoring ? <Loader2 size={14} className="mr-2 animate-spin" /> : <RotateCcw size={14} className="mr-2" />}
-          Restore
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          size="sm"
-          onClick={() => onPermanentDelete(post.id)}
-          disabled={isRestoring || isDeleting}
-        >
-          {isDeleting ? <Loader2 size={14} className="mr-2 animate-spin" /> : <Trash2 size={14} className="mr-2" />}
-          Delete Permanently
-        </Button>
-      </div>
     </div>
   );
 };

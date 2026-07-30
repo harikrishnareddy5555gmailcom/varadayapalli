@@ -15,7 +15,25 @@ type LiveTableConfig = {
   queryPrefixes: string[];
 };
 
-const FAST_REFRESH_MS = 5_000;
+const FAST_REFRESH_MS = 15_000;
+
+const REALTIME_MANAGED_KEYS = new Set([
+  'games',
+  'game-timer',
+  'game-timers-all',
+  'game-teams',
+  'game-teams-all',
+  'game-team-members',
+  'game-scores',
+  'game-scores-all',
+  'game-commentary',
+  'game-permissions',
+  'game-kabaddi-state',
+  'game-cricket-state',
+  'game-cricket-player-stats',
+  'game-memories',
+  'team-messages'
+]);
 
 const matchesQueryPrefix = (queryKey: readonly unknown[], prefixes: string[]) =>
   prefixes.includes(String(queryKey[0] ?? ''));
@@ -395,6 +413,55 @@ export const useVillageLiveUpdates = () => {
             return;
           }
 
+          if (config.table === 'poll_votes') {
+            const newVote = newRow as any;
+            const oldVote = oldRow as any;
+            const pollId = String(newVote?.poll_id ?? oldVote?.poll_id ?? '');
+
+            if (pollId) {
+              const uId = String(newVote?.user_id ?? oldVote?.user_id ?? '');
+
+              // 1. Update 'all-votes' cache directly
+              queryClient.setQueriesData<any[]>({ queryKey: ['all-votes'] }, (old = []) => {
+                if (payload.eventType === 'DELETE') {
+                  return old.filter(v => !(v.poll_id === pollId && v.user_id === uId));
+                }
+                if (payload.eventType === 'INSERT' && newVote) {
+                  const exists = old.some(v => v.poll_id === pollId && v.user_id === uId);
+                  if (exists) {
+                    return old.map(v => (v.poll_id === pollId && v.user_id === uId) ? newVote : v);
+                  }
+                  return [...old, newVote];
+                }
+                return old;
+              });
+
+              // 2. Update 'my-votes' cache directly
+              if (uId === user?.id) {
+                queryClient.setQueriesData<any[]>({ queryKey: ['my-votes'] }, (old = []) => {
+                  if (payload.eventType === 'DELETE') {
+                    return old.filter(v => v.poll_id !== pollId);
+                  }
+                  if (payload.eventType === 'INSERT' && newVote) {
+                    const exists = old.some(v => v.poll_id === pollId);
+                    if (exists) {
+                      return old.map(v => v.poll_id === pollId ? newVote : v);
+                    }
+                    return [...old, newVote];
+                  }
+                  return old;
+                });
+              }
+
+              // Invalidate vote-details in background silently (works in place of active polling)
+              queryClient.invalidateQueries({
+                queryKey: ['vote-details'],
+                refetchType: 'none'
+              });
+            }
+            return;
+          }
+
           queryClient.refetchQueries({
             predicate: (query) => matchesQueryPrefix(query.queryKey, config.queryPrefixes),
             type: 'active',
@@ -426,13 +493,25 @@ export const useVillageLiveUpdates = () => {
     const refreshActiveData = () => {
       if (document.hidden || !navigator.onLine) return;
 
+      const isSocketConnected = typeof supabase.realtime?.isConnected === 'function'
+        ? supabase.realtime.isConnected()
+        : false;
+
       ACTIVE_REFRESH_QUERY_KEYS
-        .filter((queryKey) => statusFeatureAvailable || queryKey[0] !== 'village-statuses')
+        .filter((queryKey) => {
+          if (!statusFeatureAvailable && queryKey[0] === 'village-statuses') return false;
+          
+          // Skip polling only for tables fully supported by Supabase Realtime in production
+          if (isSocketConnected && REALTIME_MANAGED_KEYS.has(String(queryKey[0]))) {
+            return false;
+          }
+          return true;
+        })
         .forEach((queryKey) => {
-        queryClient.refetchQueries({
-          queryKey: [...queryKey],
-          type: 'active',
-        });
+          queryClient.refetchQueries({
+            queryKey: [...queryKey],
+            type: 'active',
+          });
         });
     };
 

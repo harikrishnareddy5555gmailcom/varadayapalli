@@ -10,6 +10,7 @@ import { VillageProvider } from "@/contexts/VillageContext";
 import { ThemeProvider } from "@/contexts/ThemeContext";
 import { LanguageProvider } from "@/contexts/LanguageContext";
 import { AppLayout } from "@/components/layout/AppLayout";
+import LoadingScreen from "@/components/LoadingScreen";
 import { Fingerprint, Loader2, LockKeyhole } from "lucide-react";
 import { toast } from "sonner";
 import { useVillage } from "@/contexts/VillageContext";
@@ -164,17 +165,6 @@ const queryClient = new QueryClient({
 });
 
 restorePersistedQueryCache(queryClient);
-
-const LoadingScreen = () => (
-  <div className="flex items-center justify-center min-h-screen" style={{ background: "hsl(120 20% 97%)" }}>
-    <div className="flex flex-col items-center gap-4 animate-pop-3d">
-      <div className="animate-float-3d">
-        <Loader2 size={44} className="animate-spin-slow" style={{ color: "hsl(142 70% 30%)" }} />
-      </div>
-      <p style={{ color: "hsl(140 15% 45%)", fontSize: "0.875rem", fontWeight: 600 }}>Loading Village Connect...</p>
-    </div>
-  </div>
-);
 
 const LegacyAppLockScreen = ({ onUnlock, unlocking }: { onUnlock: () => void; unlocking: boolean }) => (
   <div className="fixed inset-0 z-[9999] flex min-h-screen items-center justify-center bg-background px-5">
@@ -455,8 +445,8 @@ function AppBehaviorManager() {
 
       void (supabase as any).rpc("record_user_activity", {
         _active_seconds: Math.min(elapsedSeconds, 120),
-      }).then(() => {
-        queryClient.invalidateQueries({ queryKey: ["all-users"] });
+      }).catch((err: any) => {
+        // Silently handle 401 or auth errors during token expiry
       });
     };
 

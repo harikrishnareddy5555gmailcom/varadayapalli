@@ -1,7 +1,7 @@
 import React from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft, ChevronRight, Clock, Edit2, Play, Pause, Square,
+  ArrowLeft, ChevronRight, ChevronDown, ChevronUp, Clock, Edit2, Play, Pause, Square,
   Plus, Minus, Trash2, Trophy, Zap, RotateCcw, Radio, Shield, Loader2,
 } from 'lucide-react';
 import {
@@ -337,14 +337,14 @@ const Badge: React.FC<{ color?: string; children: React.ReactNode; style?: React
 
 const Card: React.FC<{ children: React.ReactNode; style?: React.CSSProperties; onClick?: () => void }> = ({ children, style, onClick }) => (
   <div onClick={onClick} style={{
-    background: 'var(--card)', border: '1.5px solid var(--border)', borderRadius: 16,
+    background: 'hsl(var(--card))', border: '1.5px solid hsl(var(--border))', borderRadius: 16,
     overflow: 'hidden', cursor: onClick ? 'pointer' : undefined, ...style,
   }}>{children}</div>
 );
 
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-    <label style={{ fontSize: 12, fontWeight: 600, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>{label}</label>
+    <label style={{ fontSize: 12, fontWeight: 600, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.07em' }}>{label}</label>
     {children}
   </div>
 );
@@ -355,21 +355,21 @@ const SmallSpinner = ({ size = 14, color }: { size?: number; color?: string }) =
 
 const IconBtn: React.FC<{ icon: React.ReactNode; onClick: () => void; color?: string; title?: string; size?: number; disabled?: boolean; loading?: boolean }> = ({ icon, onClick, color, title, size = 32, disabled, loading }) => (
   <button onClick={onClick} title={title} disabled={disabled || loading} style={{
-    width: size, height: size, borderRadius: 8, border: '1.5px solid var(--border)',
-    background: 'var(--background)', cursor: disabled || loading ? 'wait' : 'pointer', display: 'flex',
-    alignItems: 'center', justifyContent: 'center', color: color ?? 'var(--muted-foreground)',
+    width: size, height: size, borderRadius: 8, border: '1.5px solid hsl(var(--border))',
+    background: 'hsl(var(--background))', cursor: disabled || loading ? 'wait' : 'pointer', display: 'flex',
+    alignItems: 'center', justifyContent: 'center', color: color ?? 'hsl(var(--muted-foreground))',
     transition: 'all .15s', flexShrink: 0, opacity: disabled ? 0.55 : 1,
-  }}>{loading ? <SmallSpinner size={Math.max(12, size - 18)} color={color ?? 'var(--muted-foreground)'} /> : icon}</button>
+  }}>{loading ? <SmallSpinner size={Math.max(12, size - 18)} color={color ?? 'hsl(var(--muted-foreground))'} /> : icon}</button>
 );
 
 const Divider: React.FC = () => (
-  <div style={{ height: 1, background: 'var(--border)', margin: '0 -1px' }} />
+  <div style={{ height: 1, background: 'hsl(var(--border))', margin: '0 -1px' }} />
 );
 
 const selectStyle: React.CSSProperties = {
-  height: 40, borderRadius: 8, border: '1.5px solid var(--border)',
-  background: 'var(--background)', padding: '0 10px', fontSize: 13, width: '100%',
-  color: 'var(--foreground)',
+  height: 40, borderRadius: 8, border: '1.5px solid hsl(var(--border))',
+  background: 'hsl(var(--background))', padding: '0 10px', fontSize: 13, width: '100%',
+  color: 'hsl(var(--foreground))',
 };
 
 // ─── Screen type ──────────────────────────────────────────────────────────────
@@ -549,14 +549,14 @@ const GamesPage: React.FC = () => {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
         <div>
           <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.03em', margin: 0 }}>🎪 Village Games</h1>
-          <p style={{ fontSize: 13, color: 'var(--muted-foreground)', margin: '2px 0 0' }}>{t('gamesSub')}</p>
+          <p style={{ fontSize: 13, color: 'hsl(var(--muted-foreground))', margin: '2px 0 0' }}>{t('gamesSub')}</p>
         </div>
         {isAdminLevel && (
           <button
             onClick={() => setScreen({ type: 'create' })}
             style={{
               display: 'flex', alignItems: 'center', gap: 6, padding: '10px 18px',
-              background: 'var(--primary)', color: 'var(--primary-foreground)',
+              background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))',
               border: 'none', borderRadius: 12, fontWeight: 700, fontSize: 14, cursor: 'pointer',
             }}
           >
@@ -570,7 +570,7 @@ const GamesPage: React.FC = () => {
         {([['ongoing', '🟢 ' + t('live'), '#22c55e'], ['planned', '🟡 ' + t('upcoming'), '#f59e0b'], ['completed', '✓ ' + t('done'), '#6b7280']] as const).map(([status, label, color]) => (
           <div key={status} style={{ padding: '12px 14px', borderRadius: 14, border: `1.5px solid ${color}30`, background: `${color}08`, textAlign: 'center' }}>
             <div style={{ fontSize: 22, fontWeight: 900, color }}>{games.filter(g => g.status === status).length}</div>
-            <div style={{ fontSize: 12, color: 'var(--muted-foreground)', fontWeight: 600 }}>{label}</div>
+            <div style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))', fontWeight: 600 }}>{label}</div>
           </div>
         ))}
       </div>
@@ -581,19 +581,19 @@ const GamesPage: React.FC = () => {
           <button key={v} onClick={() => setStatusFilter(v)} style={{
             padding: '9px 16px', borderRadius: 999, fontWeight: 800, fontSize: 13, minHeight: 38,
             border: '1.5px solid', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'all .15s',
-            background: statusFilter === v ? 'var(--primary)' : 'var(--card)',
-            color: statusFilter === v ? 'var(--primary-foreground)' : 'var(--foreground)',
-            borderColor: statusFilter === v ? 'var(--primary)' : 'var(--border)',
-            boxShadow: statusFilter === v ? '0 0 0 3px color-mix(in srgb, var(--primary) 24%, transparent)' : 'none',
+            background: statusFilter === v ? 'hsl(var(--primary))' : 'hsl(var(--card))',
+            color: statusFilter === v ? 'hsl(var(--primary-foreground))' : 'hsl(var(--foreground))',
+            borderColor: statusFilter === v ? 'hsl(var(--primary))' : 'hsl(var(--border))',
+            boxShadow: statusFilter === v ? '0 0 0 3px color-mix(in srgb, hsl(var(--primary)) 24%, transparent)' : 'none',
           }}>{statusFilter === v ? '✓ ' : ''}{l}</button>
         ))}
       </div>
 
       {/* Games list */}
       {gamesQuery.isLoading ? (
-        <p style={{ color: 'var(--muted-foreground)', textAlign: 'center', marginTop: 60 }}>{t('loadingGames')}</p>
+        <p style={{ color: 'hsl(var(--muted-foreground))', textAlign: 'center', marginTop: 60 }}>{t('loadingGames')}</p>
       ) : filteredGames.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '60px 0', color: 'var(--muted-foreground)' }}>
+        <div style={{ textAlign: 'center', padding: '60px 0', color: 'hsl(var(--muted-foreground))' }}>
           <div style={{ fontSize: 48, marginBottom: 12 }}>🏆</div>
           <p style={{ fontWeight: 600 }}>{t('noGamesFound')}</p>
           <p style={{ fontSize: 13 }}>{isAdminLevel ? t('createFirstGame') : t('checkBackSoon')}</p>
@@ -616,12 +616,12 @@ const GamesPage: React.FC = () => {
                         <span style={{ fontWeight: 800, fontSize: 17, letterSpacing: '-0.02em' }}>{game.title}</span>
                         <Badge color={statusColor(game.status)}>{statusLabel(game.status)}</Badge>
                       </div>
-                      {game.venue && <p style={{ fontSize: 12, color: 'var(--muted-foreground)', margin: '4px 0 0' }}>📍 {game.venue}{game.festival_date ? ` · ${new Date(game.festival_date).toLocaleDateString('en-IN')}` : ''}</p>}
+                      {game.venue && <p style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))', margin: '4px 0 0' }}>📍 {game.venue}{game.festival_date ? ` · ${new Date(game.festival_date).toLocaleDateString('en-IN')}` : ''}</p>}
                     </div>
                     {timerSecs !== null && (
                       <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                        <div style={{ fontSize: 20, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: timer?.is_active ? '#22c55e' : 'var(--foreground)' }}>{formatSecs(timerSecs)}</div>
-                        <div style={{ fontSize: 10, color: 'var(--muted-foreground)', fontWeight: 600 }}>{timer?.is_active ? 'RUNNING' : 'PAUSED'}</div>
+                        <div style={{ fontSize: 20, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: timer?.is_active ? '#22c55e' : 'hsl(var(--foreground))' }}>{formatSecs(timerSecs)}</div>
+                        <div style={{ fontSize: 10, color: 'hsl(var(--muted-foreground))', fontWeight: 600 }}>{timer?.is_active ? 'RUNNING' : 'PAUSED'}</div>
                       </div>
                     )}
                   </div>
@@ -642,9 +642,9 @@ const GamesPage: React.FC = () => {
                               <div style={{ fontSize: 11, fontWeight: 600, color: teamColor, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                                 {isWinner ? '🏆 ' : ''}{team.name}
                               </div>
-                              {team.captain_name && <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>C: {team.captain_name}</div>}
+                              {team.captain_name && <div style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>C: {team.captain_name}</div>}
                               {game.game_type === 'cricket' && (
-                                <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>
+                                <div style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>
                                   {team.wickets ?? 0} wkts · {team.overs ?? 0} ovs
                                 </div>
                               )}
@@ -655,7 +655,7 @@ const GamesPage: React.FC = () => {
                       })}
                     </div>
                   ) : (
-                    <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 12, background: 'var(--muted)', fontSize: 13, color: 'var(--muted-foreground)' }}>
+                    <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 12, background: 'hsl(var(--muted))', fontSize: 13, color: 'hsl(var(--muted-foreground))' }}>
                       {t('noTeamsYet')}
                     </div>
                   )}
@@ -665,7 +665,7 @@ const GamesPage: React.FC = () => {
                       onClick={() => setScreen({ type: 'match', gameId: game.id, tab: game.status === 'ongoing' ? 'live' : 'teams' })}
                       style={{
                         flex: 1, padding: '9px 0', borderRadius: 10, fontWeight: 700, fontSize: 13,
-                        background: 'var(--primary)', color: 'var(--primary-foreground)',
+                        background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))',
                         border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
                       }}
                     >
@@ -771,7 +771,7 @@ const GameCreateScreen: React.FC<{
 
   return (
     <div style={{ maxWidth: 620, margin: '0 auto', padding: '16px 12px 80px' }}>
-      <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted-foreground)', fontWeight: 600, fontSize: 14, marginBottom: 20, padding: 0 }}>
+      <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'hsl(var(--muted-foreground))', fontWeight: 600, fontSize: 14, marginBottom: 20, padding: 0 }}>
         <ArrowLeft size={16} /> {t('back')}
       </button>
 
@@ -790,9 +790,9 @@ const GameCreateScreen: React.FC<{
               <button key={g.value} onClick={() => setForm(f => ({ ...f, game_type: g.value }))}
                 style={{
                   padding: '12px 8px', borderRadius: 12, border: '2px solid',
-                  borderColor: form.game_type === g.value ? 'var(--primary)' : 'var(--border)',
-                  background: form.game_type === g.value ? 'var(--primary)' : 'var(--background)',
-                  color: form.game_type === g.value ? 'var(--primary-foreground)' : 'var(--foreground)',
+                  borderColor: form.game_type === g.value ? 'hsl(var(--primary))' : 'hsl(var(--border))',
+                  background: form.game_type === g.value ? 'hsl(var(--primary))' : 'hsl(var(--background))',
+                  color: form.game_type === g.value ? 'hsl(var(--primary-foreground))' : 'hsl(var(--foreground))',
                   cursor: 'pointer', fontWeight: 700, fontSize: 13, display: 'flex',
                   flexDirection: 'column', alignItems: 'center', gap: 4, transition: 'all .15s',
                 }}>
@@ -832,7 +832,7 @@ const GameCreateScreen: React.FC<{
         </Field>
 
         <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
-          <button onClick={onBack} style={{ flex: 1, padding: '12px 0', borderRadius: 12, border: '1.5px solid var(--border)', background: 'var(--background)', fontWeight: 700, cursor: 'pointer' }}>
+          <button onClick={onBack} style={{ flex: 1, padding: '12px 0', borderRadius: 12, border: '1.5px solid hsl(var(--border))', background: 'hsl(var(--background))', fontWeight: 700, cursor: 'pointer' }}>
             {t('cancel')}
           </button>
           <button
@@ -840,7 +840,7 @@ const GameCreateScreen: React.FC<{
             disabled={!form.title.trim() || save.isPending}
             style={{
               flex: 2, padding: '12px 0', borderRadius: 12, border: 'none',
-              background: 'var(--primary)', color: 'var(--primary-foreground)',
+              background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))',
               fontWeight: 700, fontSize: 15, cursor: 'pointer', opacity: !form.title.trim() ? 0.5 : 1,
             }}
           >
@@ -1311,7 +1311,7 @@ const MatchScreen: React.FC<{
 
   return (
     <div style={{ maxWidth: 900, margin: '0 auto', padding: '16px 12px 80px' }}>
-      <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'var(--muted-foreground)', fontWeight: 600, fontSize: 14, marginBottom: 16, padding: 0 }}>
+      <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: 6, background: 'none', border: 'none', cursor: 'pointer', color: 'hsl(var(--muted-foreground))', fontWeight: 600, fontSize: 14, marginBottom: 16, padding: 0 }}>
         <ArrowLeft size={16} /> {t('allGames')}
       </button>
 
@@ -1322,7 +1322,7 @@ const MatchScreen: React.FC<{
             <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em' }}>{game.title}</h2>
             <Badge color={statusColor(game.status)}>{statusLabel(game.status)}</Badge>
           </div>
-          {game.venue && <p style={{ margin: '4px 0 0', fontSize: 12, color: 'var(--muted-foreground)' }}>📍 {game.venue}</p>}
+          {game.venue && <p style={{ margin: '4px 0 0', fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>📍 {game.venue}</p>}
         </div>
         {canManage && (
           <div style={{ display: 'flex', gap: 6 }}>
@@ -1372,14 +1372,14 @@ const MatchScreen: React.FC<{
       )}
 
       {/* Tabs */}
-      <div style={{ display: 'flex', gap: 4, overflowX: 'auto', paddingBottom: 4, marginBottom: 20, borderBottom: '2px solid var(--border)' }}>
+      <div style={{ display: 'flex', gap: 4, overflowX: 'auto', paddingBottom: 4, marginBottom: 20, borderBottom: '2px solid hsl(var(--border))' }}>
         {TABS.map(t => (
           <button key={t.key} onClick={() => onTabChange(t.key as never)} style={{
             padding: '8px 14px', borderRadius: '10px 10px 0 0', fontWeight: 600, fontSize: 13,
             border: 'none', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'all .15s',
-            background: tab === t.key ? 'var(--primary)' : 'transparent',
-            color: tab === t.key ? 'var(--primary-foreground)' : 'var(--muted-foreground)',
-            borderBottom: tab === t.key ? '2px solid var(--primary)' : '2px solid transparent',
+            background: tab === t.key ? 'hsl(var(--primary))' : 'transparent',
+            color: tab === t.key ? 'hsl(var(--primary-foreground))' : 'hsl(var(--muted-foreground))',
+            borderBottom: tab === t.key ? '2px solid hsl(var(--primary))' : '2px solid transparent',
             marginBottom: -2,
           }}>{t.label}</button>
         ))}
@@ -1441,113 +1441,132 @@ const TimerControlPanel: React.FC<{
   onSetRemainingSeconds,
   pendingAction,
 }) => {
+  const [isOpen, setIsOpen] = React.useState(false);
   const quickMinutes = [10, 15, 20, 30, 45, 60];
-  const quickSeconds = [5, 10, 30, 60];
   const currentMinutes = Math.max(1, Number(timerMinutesDraft) || 30);
   const manualSeconds = Math.max(0, Math.round(Number(timerSecondsDraft) || 0));
   const isRunning = !!timer?.is_active;
 
   return (
-    <Card style={{ margin: '14px 0 18px', borderRadius: 16 }}>
-      <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ borderRadius: 14, padding: '14px 12px', background: isRunning ? '#22c55e14' : '#f59e0b14', border: `1.5px solid ${isRunning ? '#22c55e44' : '#f59e0b44'}`, textAlign: 'center' }}>
-          <div style={{ fontSize: 11, fontWeight: 900, letterSpacing: '0.08em', textTransform: 'uppercase', color: isRunning ? '#16a34a' : '#d97706' }}>
-            {isRunning ? 'Timer Running' : 'Timer Paused'}
-          </div>
-          <div style={{ marginTop: 4, fontSize: 42, lineHeight: 1, fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: 'var(--foreground)' }}>
-            {timerSecs !== null ? formatSecs(timerSecs) : '--:--'}
-          </div>
+    <Card style={{ margin: '14px 0 18px', borderRadius: 16, overflow: 'hidden', border: '1.5px solid hsl(var(--border))' }}>
+      {/* Header bar (always visible, collapsible toggle) */}
+      <div 
+        onClick={() => setIsOpen(!isOpen)}
+        style={{ 
+          padding: '12px 14px', 
+          display: 'flex', 
+          alignItems: 'center', 
+          justifyContent: 'space-between', 
+          cursor: 'pointer',
+          background: 'hsl(var(--card))',
+          borderBottom: isOpen ? '1px solid hsl(var(--border))' : 'none',
+          userSelect: 'none'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 16 }}>⏱️</span>
+          <span style={{ fontSize: 13, fontWeight: 800, color: 'hsl(var(--foreground))' }}>
+            Match Timer Settings
+          </span>
+          <span style={{ 
+            fontSize: 10, 
+            fontWeight: 900, 
+            padding: '2px 6px', 
+            borderRadius: 6,
+            background: isRunning ? '#22c55e1c' : '#f59e0b1c',
+            color: isRunning ? '#22c55e' : '#f59e0b',
+          }}>
+            {timerSecs !== null ? formatSecs(timerSecs) : '--:--'} ({isRunning ? 'ACTIVE' : 'PAUSED'})
+          </span>
         </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-          {isRunning ? (
-            <button onClick={onPause} style={timerButtonStyle('#f59e0b')}>
-              {pendingAction === 'pause' ? <SmallSpinner size={16} color="#fff" /> : <Pause size={16} />} Pause
-            </button>
-          ) : (
-            <button onClick={onStart} style={timerButtonStyle('#22c55e')}>
-              {pendingAction === 'start' ? <SmallSpinner size={16} color="#fff" /> : <Play size={16} />} {timer ? 'Resume' : 'Start'}
-            </button>
-          )}
-          <button onClick={onReset} disabled={!timer} style={timerOutlineButtonStyle}>
-            {pendingAction === 'reset' ? <SmallSpinner size={16} /> : <RotateCcw size={16} />} Reset
-          </button>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ fontSize: 12, fontWeight: 900, color: 'var(--muted-foreground)', textTransform: 'uppercase' }}>Add Time</div>
-            {quickSeconds.map(seconds => (
-              <button key={`add-${seconds}`} onClick={() => onAdjustSeconds(seconds)} style={timerOutlineButtonStyle}>
-                {pendingAction === `adjust:${seconds}` ? <SmallSpinner size={15} /> : <Plus size={15} />} {seconds}s
-              </button>
-            ))}
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ fontSize: 12, fontWeight: 900, color: 'var(--muted-foreground)', textTransform: 'uppercase' }}>Reduce Time</div>
-            {quickSeconds.map(seconds => (
-              <button key={`minus-${seconds}`} onClick={() => onAdjustSeconds(-seconds)} style={timerOutlineButtonStyle}>
-                {pendingAction === `adjust:${-seconds}` ? <SmallSpinner size={15} /> : <Minus size={15} />} {seconds}s
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 0.9fr)', gap: 8, alignItems: 'center' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-              <Clock size={15} style={{ color: 'var(--muted-foreground)', flexShrink: 0 }} />
-              <Input
-                type="number"
-                min={0}
-                max={86400}
-                value={timerSecondsDraft}
-                onChange={e => setTimerSecondsDraft(e.target.value)}
-                placeholder={timerSecs !== null ? String(timerSecs) : 'Seconds'}
-                style={{ height: 42, fontSize: 16, fontWeight: 800 }}
-                aria-label="Set remaining timer seconds"
-              />
-            </label>
-            <button onClick={() => onSetRemainingSeconds(manualSeconds)} disabled={timerSecondsDraft.trim() === ''} style={{ ...timerButtonStyle('#0f766e'), width: '100%' }}>
-              {pendingAction === `set-seconds:${manualSeconds}` && <SmallSpinner size={15} color="#fff" />} Set {manualSeconds}s
-            </button>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 0.9fr)', gap: 8, alignItems: 'center' }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-              <Clock size={15} style={{ color: 'var(--muted-foreground)', flexShrink: 0 }} />
-              <Input
-                type="number"
-                min={1}
-                max={240}
-                value={timerMinutesDraft}
-                onChange={e => setTimerMinutesDraft(e.target.value)}
-                style={{ height: 42, fontSize: 16, fontWeight: 800 }}
-                aria-label="Timer duration minutes"
-              />
-            </label>
-            <button onClick={() => onSetDuration(currentMinutes)} style={{ ...timerButtonStyle('#3b82f6'), width: '100%' }}>
-              {pendingAction === `duration:${currentMinutes}` && <SmallSpinner size={15} color="#fff" />} Save {currentMinutes}m
-            </button>
-          </div>
-
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 6 }}>
-            {quickMinutes.map(minutes => (
-              <button
-                key={minutes}
-                onClick={() => {
-                  setTimerMinutesDraft(String(minutes));
-                  onSetDuration(minutes);
-                }}
-                style={timerChipStyle(false)}
-              >
-                {pendingAction === `duration:${minutes}` ? <SmallSpinner size={13} /> : null}
-                {minutes} min
-              </button>
-            ))}
-          </div>
+        <div style={{ color: 'hsl(var(--muted-foreground))', display: 'flex', alignItems: 'center' }}>
+          {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
         </div>
       </div>
+
+      {/* Expanded panel controls */}
+      {isOpen && (
+        <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12, background: 'hsl(var(--background))' }}>
+          {/* Main Action buttons */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+            {isRunning ? (
+              <button onClick={onPause} style={timerButtonStyle('#f59e0b')}>
+                {pendingAction === 'pause' ? <SmallSpinner size={16} color="#fff" /> : <Pause size={16} />} Pause Timer
+              </button>
+            ) : (
+              <button onClick={onStart} style={timerButtonStyle('#22c55e')}>
+                {pendingAction === 'start' ? <SmallSpinner size={16} color="#fff" /> : <Play size={16} />} {timer ? 'Resume Timer' : 'Start Timer'}
+              </button>
+            )}
+            <button onClick={onReset} disabled={!timer} style={timerOutlineButtonStyle}>
+              {pendingAction === 'reset' ? <SmallSpinner size={16} /> : <RotateCcw size={16} />} Reset
+            </button>
+          </div>
+
+          <div style={{ borderTop: '1px solid hsl(var(--border))', paddingTop: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {/* Manual seconds setting */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 0.9fr)', gap: 8, alignItems: 'center' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <Clock size={15} style={{ color: 'hsl(var(--muted-foreground))', flexShrink: 0 }} />
+                <Input
+                  type="number"
+                  min={0}
+                  max={86400}
+                  value={timerSecondsDraft}
+                  onChange={e => setTimerSecondsDraft(e.target.value)}
+                  placeholder={timerSecs !== null ? String(timerSecs) : 'Seconds'}
+                  style={{ height: 40, fontSize: 14, fontWeight: 700 }}
+                  aria-label="Set remaining timer seconds"
+                />
+              </label>
+              <button onClick={() => onSetRemainingSeconds(manualSeconds)} disabled={timerSecondsDraft.trim() === ''} style={{ ...timerButtonStyle('#0f766e'), width: '100%', minHeight: 40 }}>
+                {pendingAction === `set-seconds:${manualSeconds}` && <SmallSpinner size={15} color="#fff" />} Set to {manualSeconds}s
+              </button>
+            </div>
+
+            {/* Manual minutes setting */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) minmax(120px, 0.9fr)', gap: 8, alignItems: 'center' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <Clock size={15} style={{ color: 'hsl(var(--muted-foreground))', flexShrink: 0 }} />
+                <Input
+                  type="number"
+                  min={1}
+                  max={240}
+                  value={timerMinutesDraft}
+                  onChange={e => setTimerMinutesDraft(e.target.value)}
+                  style={{ height: 40, fontSize: 14, fontWeight: 700 }}
+                  aria-label="Timer duration minutes"
+                />
+              </label>
+              <button onClick={() => onSetDuration(currentMinutes)} style={{ ...timerButtonStyle('#3b82f6'), width: '100%', minHeight: 40 }}>
+                {pendingAction === `duration:${currentMinutes}` && <SmallSpinner size={15} color="#fff" />} Save {currentMinutes}m
+              </button>
+            </div>
+
+            {/* Quick minute selection chips */}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
+              {quickMinutes.map(minutes => (
+                <button
+                  key={minutes}
+                  onClick={() => {
+                    setTimerMinutesDraft(String(minutes));
+                    onSetDuration(minutes);
+                  }}
+                  style={{
+                    ...timerChipStyle(false),
+                    flex: '1 1 calc(33.33% - 6px)',
+                    minWidth: 70,
+                    height: 36
+                  }}
+                >
+                  {pendingAction === `duration:${minutes}` ? <SmallSpinner size={12} /> : null}
+                  {minutes} min
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </Card>
   );
 };
@@ -1576,9 +1595,9 @@ const timerOutlineButtonStyle: React.CSSProperties = {
   minHeight: 42,
   padding: '10px 11px',
   borderRadius: 10,
-  border: '1.5px solid var(--border)',
-  background: 'var(--background)',
-  color: 'var(--foreground)',
+  border: '1.5px solid hsl(var(--border))',
+  background: 'hsl(var(--background))',
+  color: 'hsl(var(--foreground))',
   fontWeight: 800,
   fontSize: 13,
   cursor: 'pointer',
@@ -1592,9 +1611,9 @@ const timerChipStyle = (pending: boolean): React.CSSProperties => ({
   minHeight: 38,
   padding: '8px 6px',
   borderRadius: 10,
-  border: '1px solid var(--border)',
-  background: 'var(--background)',
-  color: 'var(--foreground)',
+  border: '1px solid hsl(var(--border))',
+  background: 'hsl(var(--background))',
+  color: 'hsl(var(--foreground))',
   fontSize: 12,
   fontWeight: 900,
   cursor: pending ? 'not-allowed' : 'pointer',
@@ -2690,7 +2709,7 @@ const LiveTab: React.FC<{
                 <button
                   onClick={() => swapBatters.mutate()}
                   disabled={swapBatters.isPending || !cricketState?.striker_member_id}
-                  style={{ padding: '10px 12px', borderRadius: 10, border: '1.5px solid var(--border)', background: 'var(--background)', cursor: 'pointer', fontWeight: 700, fontSize: 13 }}
+                  style={{ padding: '10px 12px', borderRadius: 10, border: '1.5px solid hsl(var(--border))', background: 'hsl(var(--background))', cursor: 'pointer', fontWeight: 700, fontSize: 13 }}
                 >
                   ↕️ Swap
                 </button>
@@ -2711,7 +2730,7 @@ const LiveTab: React.FC<{
             {/* Team selector (skip for cricket - use batting team) */}
             {game.game_type !== 'cricket' && (
               <div style={{ marginBottom: 14 }}>
-                <p style={{ margin: '0 0 8px', fontSize: 12, fontWeight: 600, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Scoring for team</p>
+                <p style={{ margin: '0 0 8px', fontSize: 12, fontWeight: 600, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Scoring for team</p>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   {teams.map(team => {
                     const color = team.color_tag ?? '#3b82f6';
@@ -2830,15 +2849,15 @@ const LiveTab: React.FC<{
                 const team = teams.find(t => t.id === s.team_id);
                 const color = team?.color_tag ?? '#6b7280';
                 return (
-                  <div key={s.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', borderRadius: 10, background: 'var(--muted)', gap: 10 }}>
+                  <div key={s.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '8px 12px', borderRadius: 10, background: 'hsl(var(--muted))', gap: 10 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1, minWidth: 0 }}>
                       <span style={{ fontWeight: 700, fontSize: 13, color: s.score_type === 'wicket' ? '#ef4444' : color }}>{label}</span>
-                      {team && <span style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>{team.name}</span>}
-                      {s.description && <span style={{ fontSize: 11, color: 'var(--muted-foreground)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.description}</span>}
+                      {team && <span style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>{team.name}</span>}
+                      {s.description && <span style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.description}</span>}
                       {s.over_marker && <span style={{ fontSize: 11, color: '#fbbf24' }}>({s.over_marker})</span>}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-                      <span style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{new Date(s.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
+                      <span style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>{new Date(s.timestamp).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
                       {canScores && <IconBtn icon={<RotateCcw size={12} />} onClick={() => undoScore.mutate(s.id)} title="Undo" size={26} loading={undoScore.isPending && undoScore.variables === s.id} disabled={undoScore.isPending} />}
                     </div>
                   </div>
@@ -2866,8 +2885,8 @@ const CustomScoreInput: React.FC<{
   const effectiveTeam = game.game_type === 'cricket' ? (cricketState?.batting_team_id ?? '') : (teamOverride || selectedTeamId);
 
   return (
-    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', width: '100%', paddingTop: 4, borderTop: '1px solid var(--border)' }}>
-      <p style={{ width: '100%', margin: 0, fontSize: 12, fontWeight: 600, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Custom Score Entry</p>
+    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', width: '100%', paddingTop: 4, borderTop: '1px solid hsl(var(--border))' }}>
+      <p style={{ width: '100%', margin: 0, fontSize: 12, fontWeight: 600, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Custom Score Entry</p>
       {game.game_type !== 'cricket' && (
         <select style={{ ...selectStyle, flex: '0 0 140px' }} value={teamOverride} onChange={e => setTeamOverride(e.target.value)}>
           <option value="">Auto (selected)</option>
@@ -2883,7 +2902,7 @@ const CustomScoreInput: React.FC<{
           setPts(''); setDesc('');
         }}
         disabled={!pts || !effectiveTeam || addScore.isPending}
-        style={{ padding: '8px 16px', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !pts || !effectiveTeam ? 0.5 : 1 }}
+        style={{ padding: '8px 16px', borderRadius: 10, background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !pts || !effectiveTeam ? 0.5 : 1 }}
       >
         Add
       </button>
@@ -3002,7 +3021,7 @@ const TeamsTab: React.FC<{
               <Input placeholder="Team name *" value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
               <Input placeholder="Captain name (optional)" value={form.captain_name} onChange={e => setForm(f => ({ ...f, captain_name: e.target.value }))} />
               <div>
-                <p style={{ margin: '0 0 8px', fontSize: 12, fontWeight: 600, color: 'var(--muted-foreground)', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Team Color</p>
+                <p style={{ margin: '0 0 8px', fontSize: 12, fontWeight: 600, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Team Color</p>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(44px, 1fr))', gap: 10 }}>
                   {TEAM_COLORS.map(c => (
                     <button key={c} onClick={() => setForm(f => ({ ...f, color_tag: c }))} style={{
@@ -3010,7 +3029,7 @@ const TeamsTab: React.FC<{
                       height: 44,
                       borderRadius: 12,
                       background: c,
-                      border: form.color_tag === c ? '3px solid var(--foreground)' : '2px solid var(--border)',
+                      border: form.color_tag === c ? '3px solid hsl(var(--foreground))' : '2px solid hsl(var(--border))',
                       cursor: 'pointer',
                       transition: 'all .15s',
                       color: '#fff',
@@ -3024,11 +3043,11 @@ const TeamsTab: React.FC<{
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 {editId && (
-                  <button onClick={() => { setEditId(null); setForm({ name: '', captain_name: '', color_tag: TEAM_COLORS[0] }); }} style={{ flex: 1, padding: '10px 0', borderRadius: 10, border: '1.5px solid var(--border)', background: 'var(--background)', fontWeight: 700, cursor: 'pointer' }}>
+                  <button onClick={() => { setEditId(null); setForm({ name: '', captain_name: '', color_tag: TEAM_COLORS[0] }); }} style={{ flex: 1, padding: '10px 0', borderRadius: 10, border: '1.5px solid hsl(var(--border))', background: 'hsl(var(--background))', fontWeight: 700, cursor: 'pointer' }}>
                     Cancel
                   </button>
                 )}
-                <button onClick={() => save.mutate()} disabled={!form.name.trim() || save.isPending} style={{ flex: 2, padding: '10px 0', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !form.name.trim() ? 0.5 : 1 }}>
+                <button onClick={() => save.mutate()} disabled={!form.name.trim() || save.isPending} style={{ flex: 2, padding: '10px 0', borderRadius: 10, background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !form.name.trim() ? 0.5 : 1 }}>
                   {save.isPending ? 'Saving…' : editId ? 'Save Changes' : 'Add Team'}
                 </button>
               </div>
@@ -3038,7 +3057,7 @@ const TeamsTab: React.FC<{
       )}
 
       {teams.length === 0 ? (
-        <p style={{ textAlign: 'center', color: 'var(--muted-foreground)', padding: 40 }}>No teams yet. {canTeams ? 'Add a team above.' : ''}</p>
+        <p style={{ textAlign: 'center', color: 'hsl(var(--muted-foreground))', padding: 40 }}>No teams yet. {canTeams ? 'Add a team above.' : ''}</p>
       ) : (
         teams.map(team => {
           const color = team.color_tag ?? '#3b82f6';
@@ -3051,9 +3070,9 @@ const TeamsTab: React.FC<{
                   </div>
                   <div>
                     <div style={{ fontWeight: 800, fontSize: 16 }}>{team.name}</div>
-                    {team.captain_name && <div style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>Captain: {team.captain_name}</div>}
+                    {team.captain_name && <div style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>Captain: {team.captain_name}</div>}
                     {game.game_type === 'cricket' && (
-                      <div style={{ fontSize: 12, color: 'var(--muted-foreground)' }}>
+                      <div style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>
                         Wickets: {team.wickets ?? 0} · Overs: {team.overs ?? 0}
                       </div>
                     )}
@@ -3107,6 +3126,9 @@ const PlayersTab: React.FC<{
     mutationFn: async ({ teamId }: { teamId: string }) => {
       const d = getDraft(teamId);
       if (!d.member_name.trim()) throw new Error('Enter player name');
+      if (!userId || userId.trim() === '') {
+        throw new Error('User session not found. Please log in again.');
+      }
       const { data, error } = await supabase.from('game_team_members').insert({
         game_id: game.id, team_id: teamId,
         member_name: d.member_name.trim(), role: d.role,
@@ -3203,7 +3225,7 @@ const PlayersTab: React.FC<{
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
                 <div>
                   <h3 style={{ margin: 0, fontWeight: 800, fontSize: 16, color }}>{team.name}</h3>
-                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--muted-foreground)' }}>
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>
                     {teamMembers.length}{game.max_players_per_team ? `/${game.max_players_per_team}` : ''} players
                   </p>
                 </div>
@@ -3211,13 +3233,13 @@ const PlayersTab: React.FC<{
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
                 {teamMembers.length === 0 && (
-                  <p style={{ fontSize: 13, color: 'var(--muted-foreground)', fontStyle: 'italic' }}>No players yet</p>
+                  <p style={{ fontSize: 13, color: 'hsl(var(--muted-foreground))', fontStyle: 'italic' }}>No players yet</p>
                 )}
                 {teamMembers.map(m => {
                   const isEditing = editingId === m.id;
                   const roleIcons: Record<string, string> = { captain: '⭐', vice_captain: '🥈', wicket_keeper: '🧤', substitute: '🔄', player: '👤' };
                   return (
-                    <div key={m.id} style={{ padding: '10px 12px', borderRadius: 10, background: 'var(--muted)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div key={m.id} style={{ padding: '10px 12px', borderRadius: 10, background: 'hsl(var(--muted))', display: 'flex', flexDirection: 'column', gap: 8 }}>
                       {isEditing ? (
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                           <Input style={{ flex: 2, minWidth: 100 }} value={editDraft.member_name} onChange={e => setEditDraft(d => ({ ...d, member_name: e.target.value }))} placeholder="Name" />
@@ -3230,7 +3252,7 @@ const PlayersTab: React.FC<{
                           </select>
                           <Input style={{ width: 60 }} value={editDraft.jersey_number} onChange={e => setEditDraft(d => ({ ...d, jersey_number: e.target.value }))} placeholder="#" />
                           <button onClick={() => updateMember.mutate()} style={{ padding: '8px 12px', borderRadius: 8, background: '#22c55e', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>Save</button>
-                          <button onClick={() => setEditingId(null)} style={{ padding: '8px 12px', borderRadius: 8, background: 'var(--background)', border: '1.5px solid var(--border)', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>Cancel</button>
+                          <button onClick={() => setEditingId(null)} style={{ padding: '8px 12px', borderRadius: 8, background: 'hsl(var(--background))', border: '1.5px solid hsl(var(--border))', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>Cancel</button>
                         </div>
                       ) : (
                         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
@@ -3238,8 +3260,8 @@ const PlayersTab: React.FC<{
                             <span style={{ fontSize: 16 }}>{roleIcons[m.role] ?? '👤'}</span>
                             <div>
                               <span style={{ fontWeight: 700, fontSize: 14 }}>{m.member_name}</span>
-                              {m.jersey_number && <span style={{ fontSize: 12, color: 'var(--muted-foreground)', marginLeft: 6 }}>#{m.jersey_number}</span>}
-                              <div style={{ fontSize: 11, color: 'var(--muted-foreground)' }}>{m.role.replace('_', ' ')}</div>
+                              {m.jersey_number && <span style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))', marginLeft: 6 }}>#{m.jersey_number}</span>}
+                              <div style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>{m.role.replace('_', ' ')}</div>
                             </div>
                           </div>
                           {canTeams && (
@@ -3279,7 +3301,7 @@ const PlayersTab: React.FC<{
         );
       })}
       {teams.length === 0 && (
-        <p style={{ textAlign: 'center', color: 'var(--muted-foreground)', padding: 40 }}>Add teams first before adding players.</p>
+        <p style={{ textAlign: 'center', color: 'hsl(var(--muted-foreground))', padding: 40 }}>Add teams first before adding players.</p>
       )}
     </div>
   );
@@ -3324,7 +3346,7 @@ const CommentaryTab: React.FC<{
                 <option value="">Whole match</option>
                 {teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
-              <button onClick={() => post.mutate()} disabled={!text.trim() || post.isPending} style={{ padding: '8px 20px', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !text.trim() ? 0.5 : 1 }}>
+              <button onClick={() => post.mutate()} disabled={!text.trim() || post.isPending} style={{ padding: '8px 20px', borderRadius: 10, background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !text.trim() ? 0.5 : 1 }}>
                 {post.isPending ? 'Posting…' : 'Post Update'}
               </button>
             </div>
@@ -3336,7 +3358,7 @@ const CommentaryTab: React.FC<{
         <div style={{ padding: '16px 20px' }}>
           <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>📢 Live Feed</h3>
           {commentary.length === 0 ? (
-            <p style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>No commentary yet. Be the first to post!</p>
+            <p style={{ color: 'hsl(var(--muted-foreground))', fontSize: 13 }}>No commentary yet. Be the first to post!</p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {commentary.map(entry => {
@@ -3344,11 +3366,11 @@ const CommentaryTab: React.FC<{
                 const team = teams.find(t => t.id === entry.team_id);
                 const color = team?.color_tag ?? '#6b7280';
                 return (
-                  <div key={entry.id} style={{ padding: '12px 14px', borderRadius: 12, background: 'var(--muted)', borderLeft: team ? `3px solid ${color}` : '3px solid var(--border)' }}>
+                  <div key={entry.id} style={{ padding: '12px 14px', borderRadius: 12, background: 'hsl(var(--muted))', borderLeft: team ? `3px solid ${color}` : '3px solid hsl(var(--border))' }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--primary)' }}>{author}</span>
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'hsl(var(--primary))' }}>{author}</span>
                       {team && <Badge color={color} style={{ fontSize: 10 }}>{team.name}</Badge>}
-                      <span style={{ fontSize: 11, color: 'var(--muted-foreground)', marginLeft: 'auto' }}>{new Date(entry.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
+                      <span style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))', marginLeft: 'auto' }}>{new Date(entry.created_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}</span>
                     </div>
                     <p style={{ margin: 0, fontSize: 14, lineHeight: 1.5 }}>{entry.commentary}</p>
                   </div>
@@ -3438,12 +3460,12 @@ const GameMemoriesTab: React.FC<{
               <button
                 onClick={() => addMemory.mutate({ caption: description, mediaFile: file })}
                 disabled={addMemory.isPending || (!description.trim() && !file)}
-                style={{ padding: '9px 18px', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: addMemory.isPending || (!description.trim() && !file) ? 0.55 : 1 }}
+                style={{ padding: '9px 18px', borderRadius: 10, background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: addMemory.isPending || (!description.trim() && !file) ? 0.55 : 1 }}
               >
                 {addMemory.isPending ? `Uploading ${progress ? `${progress}%` : ''}` : 'Add Memory'}
               </button>
             </div>
-            {file && <div style={{ marginTop: 8, fontSize: 12, color: 'var(--muted-foreground)' }}>{file.name}</div>}
+            {file && <div style={{ marginTop: 8, fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>{file.name}</div>}
           </div>
         </Card>
       )}
@@ -3452,14 +3474,14 @@ const GameMemoriesTab: React.FC<{
         <div style={{ padding: '16px 20px' }}>
           <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>Match Memories</h3>
           {memories.length === 0 ? (
-            <p style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>No memories shared for this match yet.</p>
+            <p style={{ color: 'hsl(var(--muted-foreground))', fontSize: 13 }}>No memories shared for this match yet.</p>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
               {memories.map(memory => {
                 const author = villageMembers.find(m => m.user_id === memory.user_id)?.full_name ?? 'Village Member';
                 const isVideo = !!memory.image_url && /\.(mp4|webm|mov)(\?|$)/i.test(memory.image_url);
                 return (
-                  <div key={memory.id} style={{ border: '1px solid var(--border)', borderRadius: 12, overflow: 'hidden', background: 'var(--background)' }}>
+                  <div key={memory.id} style={{ border: '1px solid hsl(var(--border))', borderRadius: 12, overflow: 'hidden', background: 'hsl(var(--background))' }}>
                     {memory.image_url && (
                       isVideo
                         ? <video src={memory.image_url} controls style={{ width: '100%', height: 180, objectFit: 'cover', display: 'block', background: '#111827' }} />
@@ -3469,7 +3491,7 @@ const GameMemoriesTab: React.FC<{
                       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'flex-start' }}>
                         <div>
                           <div style={{ fontSize: 12, fontWeight: 800 }}>{author}</div>
-                          <div style={{ fontSize: 11, color: 'var(--muted-foreground)', marginTop: 2 }}>{new Date(memory.created_at).toLocaleString()}</div>
+                          <div style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))', marginTop: 2 }}>{new Date(memory.created_at).toLocaleString()}</div>
                         </div>
                         {(canManage || memory.user_id === userId) && (
                           <button onClick={() => deleteMemory.mutate(memory.id)} disabled={deleteMemory.isPending} style={{ border: 'none', background: 'transparent', color: '#ef4444', cursor: 'pointer', fontWeight: 800 }}>
@@ -3618,17 +3640,17 @@ const PermissionsTab: React.FC<{
                 onChange={e => { setSearch(e.target.value); setForm(f => ({ ...f, user_id: '' })); setMemberPickerOpen(true); }}
               />
               {memberPickerOpen && (
-                <div style={{ marginTop: 6, border: '1.5px solid var(--border)', borderRadius: 12, overflow: 'hidden', maxHeight: 240, overflowY: 'auto', background: 'var(--card)' }}>
+                <div style={{ marginTop: 6, border: '1.5px solid hsl(var(--border))', borderRadius: 12, overflow: 'hidden', maxHeight: 240, overflowY: 'auto', background: 'hsl(var(--card))' }}>
                   {filteredMembers.length === 0 ? (
-                    <div style={{ padding: '12px 14px', color: 'var(--muted-foreground)', fontSize: 13 }}>No members found</div>
+                    <div style={{ padding: '12px 14px', color: 'hsl(var(--muted-foreground))', fontSize: 13 }}>No members found</div>
                   ) : filteredMembers.map(m => (
                     <div
                       key={m.user_id}
                       onClick={() => { setForm(f => ({ ...f, user_id: m.user_id })); setSearch(memberName(m)); setMemberPickerOpen(false); }}
                       style={{
                         padding: '10px 14px', cursor: 'pointer', fontSize: 14, fontWeight: form.user_id === m.user_id ? 700 : 400,
-                        background: form.user_id === m.user_id ? 'var(--primary)' : 'var(--background)',
-                        color: form.user_id === m.user_id ? 'var(--primary-foreground)' : 'var(--foreground)',
+                        background: form.user_id === m.user_id ? 'hsl(var(--primary))' : 'hsl(var(--background))',
+                        color: form.user_id === m.user_id ? 'hsl(var(--primary-foreground))' : 'hsl(var(--foreground))',
                       }}
                     >
                       {memberName(m)}
@@ -3645,14 +3667,14 @@ const PermissionsTab: React.FC<{
           )}
 
           {editingPermId && (
-            <p style={{ margin: '0 0 14px', fontSize: 13, fontWeight: 600, color: 'var(--muted-foreground)' }}>
-              Editing permissions for: <strong style={{ color: 'var(--foreground)' }}>{permMemberName(form.user_id)}</strong>
+            <p style={{ margin: '0 0 14px', fontSize: 13, fontWeight: 600, color: 'hsl(var(--muted-foreground))' }}>
+              Editing permissions for: <strong style={{ color: 'hsl(var(--foreground))' }}>{permMemberName(form.user_id)}</strong>
             </p>
           )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: 8, marginBottom: 14 }}>
             {PERMISSION_LABELS.map(({ key, label }) => (
-              <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, border: '1.5px solid var(--border)', cursor: 'pointer', background: (form as Record<string, unknown>)[key] ? '#22c55e15' : 'var(--background)', borderColor: (form as Record<string, unknown>)[key] ? '#22c55e' : 'var(--border)', fontSize: 13, fontWeight: 600, transition: 'all .15s' }}>
+              <label key={key} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 12px', borderRadius: 10, border: '1.5px solid hsl(var(--border))', cursor: 'pointer', background: (form as Record<string, unknown>)[key] ? '#22c55e15' : 'hsl(var(--background))', borderColor: (form as Record<string, unknown>)[key] ? '#22c55e' : 'hsl(var(--border))', fontSize: 13, fontWeight: 600, transition: 'all .15s' }}>
                 <input
                   type="checkbox"
                   checked={(form as Record<string, unknown>)[key] as boolean}
@@ -3666,14 +3688,14 @@ const PermissionsTab: React.FC<{
 
           <div style={{ display: 'flex', gap: 8 }}>
             {editingPermId && (
-              <button onClick={() => { setEditingPermId(null); setForm({ user_id: '', can_manage_game: false, can_manage_teams: false, can_update_scores: true, can_add_commentary: true, can_upload_memories: false, can_control_timer: false }); }} style={{ flex: 1, padding: '10px 0', borderRadius: 10, border: '1.5px solid var(--border)', background: 'var(--background)', fontWeight: 700, cursor: 'pointer' }}>
+              <button onClick={() => { setEditingPermId(null); setForm({ user_id: '', can_manage_game: false, can_manage_teams: false, can_update_scores: true, can_add_commentary: true, can_upload_memories: false, can_control_timer: false }); }} style={{ flex: 1, padding: '10px 0', borderRadius: 10, border: '1.5px solid hsl(var(--border))', background: 'hsl(var(--background))', fontWeight: 700, cursor: 'pointer' }}>
                 Cancel
               </button>
             )}
             <button
               onClick={() => save.mutate()}
               disabled={!form.user_id || save.isPending}
-              style={{ flex: 2, padding: '10px 0', borderRadius: 10, background: 'var(--primary)', color: 'var(--primary-foreground)', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !form.user_id ? 0.5 : 1 }}
+              style={{ flex: 2, padding: '10px 0', borderRadius: 10, background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !form.user_id ? 0.5 : 1 }}
             >
               {save.isPending ? 'Saving…' : editingPermId ? 'Save Changes' : 'Assign Permission'}
             </button>
@@ -3692,22 +3714,22 @@ const PermissionsTab: React.FC<{
             style={{ marginBottom: 12 }}
           />
           {visiblePermissions.length === 0 ? (
-            <p style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>No special permissions assigned yet.</p>
+            <p style={{ color: 'hsl(var(--muted-foreground))', fontSize: 13 }}>No special permissions assigned yet.</p>
           ) : filteredPermissions.length === 0 ? (
-            <p style={{ color: 'var(--muted-foreground)', fontSize: 13 }}>No assigned staff match your search.</p>
+            <p style={{ color: 'hsl(var(--muted-foreground))', fontSize: 13 }}>No assigned staff match your search.</p>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 360, overflowY: 'auto', paddingRight: 2 }}>
               {filteredPermissions.map(perm => {
                 const memberName = permMemberName(perm.user_id);
                 const grantedLabels = PERMISSION_LABELS.filter(({ key }) => (perm as Record<string, unknown>)[key]).map(({ label }) => label);
                 return (
-                  <div key={perm.id} style={{ padding: '12px 14px', borderRadius: 12, background: 'var(--muted)', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+                  <div key={perm.id} style={{ padding: '12px 14px', borderRadius: 12, background: 'hsl(var(--muted))', display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
                     <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 700, fontSize: 14, marginBottom: 6 }}>{memberName}</div>
                       <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                         {grantedLabels.length > 0
                           ? grantedLabels.map(l => <Badge key={l} color="#22c55e" style={{ fontSize: 10 }}>{l}</Badge>)
-                          : <span style={{ fontSize: 12, color: 'var(--muted-foreground)', fontStyle: 'italic' }}>View only</span>
+                          : <span style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))', fontStyle: 'italic' }}>View only</span>
                         }
                       </div>
                     </div>
@@ -3799,7 +3821,7 @@ const ResultTab: React.FC<{
           border: '2px solid #7dd3fc',
         }}>
           <div style={{ fontSize: 56, marginBottom: 8 }}>âš–ï¸</div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--muted-foreground)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 6 }}>Result</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: 'hsl(var(--muted-foreground))', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 6 }}>Result</div>
           <div style={{ fontSize: 32, fontWeight: 900, color: '#075985', letterSpacing: '-0.02em' }}>Match Tied</div>
         </div>
       )}
@@ -3811,9 +3833,9 @@ const ResultTab: React.FC<{
           border: `2px solid ${winnerColor}40`,
         }}>
           <div style={{ fontSize: 56, marginBottom: 8 }}>🏆</div>
-          <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--muted-foreground)', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 6 }}>Winner</div>
+          <div style={{ fontSize: 13, fontWeight: 700, color: 'hsl(var(--muted-foreground))', letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 6 }}>Winner</div>
           <div style={{ fontSize: 32, fontWeight: 900, color: winnerColor, letterSpacing: '-0.02em' }}>{winner.name}</div>
-          {winner.captain_name && <div style={{ marginTop: 6, fontSize: 14, color: 'var(--muted-foreground)' }}>Captain: {winner.captain_name}</div>}
+          {winner.captain_name && <div style={{ marginTop: 6, fontSize: 14, color: 'hsl(var(--muted-foreground))' }}>Captain: {winner.captain_name}</div>}
         </div>
       )}
 
@@ -3837,11 +3859,11 @@ const ResultTab: React.FC<{
                       <span style={{ fontWeight: 800, fontSize: 18, color }}>{total}</span>
                     </div>
                     {game.game_type === 'cricket' && (
-                      <div style={{ fontSize: 12, color: 'var(--muted-foreground)', marginBottom: 4 }}>
+                      <div style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))', marginBottom: 4 }}>
                         {team.wickets ?? 0} wickets · {team.overs ?? 0} overs
                       </div>
                     )}
-                    <div style={{ height: 6, borderRadius: 4, background: 'var(--muted)', overflow: 'hidden' }}>
+                    <div style={{ height: 6, borderRadius: 4, background: 'hsl(var(--muted))', overflow: 'hidden' }}>
                       <div style={{ height: '100%', width: `${Math.round(total / maxT * 100)}%`, background: color, borderRadius: 4 }} />
                     </div>
                   </div>
@@ -3857,13 +3879,13 @@ const ResultTab: React.FC<{
           <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>📋 {t('matchSummary')}</h3>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-              <span style={{ color: 'var(--muted-foreground)' }}>Game Type</span>
+              <span style={{ color: 'hsl(var(--muted-foreground))' }}>Game Type</span>
               <span style={{ fontWeight: 600 }}>{gameEmoji(game.game_type)} {GAME_TYPES.find(g => g.value === game.game_type)?.label ?? game.game_type}</span>
             </div>
-            {game.venue && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--muted-foreground)' }}>Venue</span><span style={{ fontWeight: 600 }}>{game.venue}</span></div>}
-            {game.festival_date && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--muted-foreground)' }}>Date</span><span style={{ fontWeight: 600 }}>{new Date(game.festival_date).toLocaleDateString('en-IN')}</span></div>}
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--muted-foreground)' }}>Total Events</span><span style={{ fontWeight: 600 }}>{scores.length}</span></div>
-            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'var(--muted-foreground)' }}>Players</span><span style={{ fontWeight: 600 }}>{members.length}</span></div>
+            {game.venue && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'hsl(var(--muted-foreground))' }}>Venue</span><span style={{ fontWeight: 600 }}>{game.venue}</span></div>}
+            {game.festival_date && <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'hsl(var(--muted-foreground))' }}>Date</span><span style={{ fontWeight: 600 }}>{new Date(game.festival_date).toLocaleDateString('en-IN')}</span></div>}
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'hsl(var(--muted-foreground))' }}>Total Events</span><span style={{ fontWeight: 600 }}>{scores.length}</span></div>
+            <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'hsl(var(--muted-foreground))' }}>Players</span><span style={{ fontWeight: 600 }}>{members.length}</span></div>
           </div>
         </div>
       </Card>

@@ -45,7 +45,8 @@ function extractCloudNameFromUrl(url: string) {
 }
 
 function extractPublicId(url: string) {
-  const match = url.match(/\/(?:image|video|raw|auto)\/upload\/(?:v\d+\/)?(.+?)(?:\.[^.]+)?$/);
+  const cleanUrl = url.split("?")[0];
+  const match = cleanUrl.match(/\/(?:image|video|raw|auto)\/upload\/(?:v\d+\/)?(.+?)(?:\.[^.]+)?$/);
   return match ? match[1] : null;
 }
 

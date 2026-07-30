@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useVillage } from '@/contexts/VillageContext';
-import { ShieldAlert, Search, Loader2, Trash2, Ban, CheckCircle, Key, UserCog, Download, PauseCircle } from 'lucide-react';
+import { useAuth } from '@/contexts/AuthContext';
+import { ShieldAlert, Search, Loader2, Trash2, Ban, CheckCircle, Key, UserCog, Download, PauseCircle, Edit, AlertTriangle } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
+import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 import { downloadBlob } from '@/lib/download';
@@ -29,13 +32,24 @@ const ENTITY_EMOJI: Record<string, string> = {
   complaint:  '⚠️',
   business:   '🏢',
   post:       '📝',
+  donation:   '💰',
+  campaign:   '🎯',
 };
 
 const AuditLogPage: React.FC = () => {
   const { currentVillage } = useVillage();
+  const { role } = useAuth();
+  const qc = useQueryClient();
+  const isSuperAdmin = role === 'super_admin';
+
   const [search,       setSearch]       = useState('');
   const [filterAction, setFilterAction] = useState('all');
   const [filterEntity, setFilterEntity] = useState('all');
+
+  const [editingLog, setEditingLog] = useState<{ id: string; entity_name: string; action_type: string } | null>(null);
+  const [deletingLogId, setDeletingLogId] = useState<string | null>(null);
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set());
+  const [editedLogs, setEditedLogs] = useState<Record<string, { entity_name: string; action_type: string }>>({});
 
   const { data: logs = [], isLoading } = useQuery({
     queryKey: ['admin-audit-log', currentVillage?.id],
@@ -52,14 +66,78 @@ const AuditLogPage: React.FC = () => {
     staleTime: 30_000,
   });
 
-  const filtered = logs.filter((l: any) => {
-    const matchSearch  = !search ||
-      l.entity_name?.toLowerCase().includes(search.toLowerCase()) ||
-      l.performed_by_name?.toLowerCase().includes(search.toLowerCase());
-    const matchAction = filterAction === 'all' || l.action_type === filterAction;
-    const matchEntity = filterEntity === 'all' || l.entity_type === filterEntity;
-    return matchSearch && matchAction && matchEntity;
+  // ── Mutations for Super Admin ──────────────────────────────────────────────
+  const deleteMutation = useMutation({
+    mutationFn: async (id: string) => {
+      const { data, error } = await (supabase as any)
+        .from('admin_audit_log')
+        .delete()
+        .eq('id', id)
+        .select();
+
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error('Database RLS blocked deletion. Please run the SQL command in Supabase SQL Editor.');
+      }
+    },
+    onSuccess: (_, id) => {
+      setDeletedIds(prev => new Set(prev).add(id));
+      qc.setQueriesData({ queryKey: ['admin-audit-log'] }, (old: any) => {
+        return Array.isArray(old) ? old.filter((l: any) => l.id !== id) : old;
+      });
+      qc.invalidateQueries({ queryKey: ['admin-audit-log'] });
+      toast.success('Audit entry permanently deleted');
+      setDeletingLogId(null);
+    },
+    onError: (err: Error) => toast.error('Delete failed: ' + err.message),
   });
+
+  const updateMutation = useMutation({
+    mutationFn: async ({ id, entity_name, action_type }: { id: string; entity_name: string; action_type: string }) => {
+      const { data, error } = await (supabase as any)
+        .from('admin_audit_log')
+        .update({ entity_name, action_type })
+        .eq('id', id)
+        .select();
+
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error('Database RLS blocked update. Please run the SQL command in Supabase SQL Editor.');
+      }
+    },
+    onSuccess: (_, variables) => {
+      setEditedLogs(prev => ({
+        ...prev,
+        [variables.id]: { entity_name: variables.entity_name, action_type: variables.action_type }
+      }));
+      qc.setQueriesData({ queryKey: ['admin-audit-log'] }, (old: any) => {
+        return Array.isArray(old)
+          ? old.map((l: any) => l.id === variables.id ? { ...l, entity_name: variables.entity_name, action_type: variables.action_type } : l)
+          : old;
+      });
+      qc.invalidateQueries({ queryKey: ['admin-audit-log'] });
+      toast.success('Audit record updated');
+      setEditingLog(null);
+    },
+    onError: (err: Error) => toast.error('Update failed: ' + err.message),
+  });
+
+  const filtered = logs
+    .filter((l: any) => !deletedIds.has(l.id))
+    .map((l: any) => {
+      if (editedLogs[l.id]) {
+        return { ...l, ...editedLogs[l.id] };
+      }
+      return l;
+    })
+    .filter((l: any) => {
+      const matchSearch = !search ||
+        l.entity_name?.toLowerCase().includes(search.toLowerCase()) ||
+        l.performed_by_name?.toLowerCase().includes(search.toLowerCase());
+      const matchAction = filterAction === 'all' || l.action_type === filterAction;
+      const matchEntity = filterEntity === 'all' || l.entity_type === filterEntity;
+      return matchSearch && matchAction && matchEntity;
+    });
 
   // ── CSV Export ─────────────────────────────────────────────────────────────
   const exportCSV = async () => {
@@ -222,19 +300,124 @@ const AuditLogPage: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="text-right flex-shrink-0">
-                    <p className="text-xs text-muted-foreground whitespace-nowrap">
-                      {formatIndiaDate(log.created_at)}
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {formatIndiaTime(log.created_at)}
-                    </p>
+                  <div className="text-right flex-shrink-0 flex flex-col items-end gap-1.5">
+                    <div>
+                      <p className="text-xs text-muted-foreground whitespace-nowrap">
+                        {formatIndiaDate(log.created_at)}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {formatIndiaTime(log.created_at)}
+                      </p>
+                    </div>
+
+                    {/* Super Admin Action Controls */}
+                    {isSuperAdmin && (
+                      <div className="flex items-center gap-1 mt-1">
+                        <button
+                          onClick={() => setEditingLog({ id: log.id, entity_name: log.entity_name ?? '', action_type: log.action_type })}
+                          className="p-1 rounded hover:bg-muted text-muted-foreground hover:text-foreground transition-colors"
+                          title="Edit Log Record"
+                        >
+                          <Edit size={13} />
+                        </button>
+                        <button
+                          onClick={() => setDeletingLogId(log.id)}
+                          className="p-1 rounded hover:bg-red-50 text-muted-foreground hover:text-red-600 transition-colors"
+                          title="Delete Permanently"
+                        >
+                          <Trash2 size={13} />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               );
             })}
           </div>
         </div>
+      )}
+
+      {/* Edit Audit Log Dialog (Super Admin) */}
+      {editingLog && (
+        <Dialog open={!!editingLog} onOpenChange={() => setEditingLog(null)}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Edit size={18} className="text-primary" />
+                Edit Audit Record
+              </DialogTitle>
+            </DialogHeader>
+            <div className="space-y-4 py-2">
+              <div>
+                <Label className="text-sm font-medium">Entity / Record Name</Label>
+                <Input
+                  value={editingLog.entity_name}
+                  onChange={e => setEditingLog({ ...editingLog, entity_name: e.target.value })}
+                  className="mt-1.5"
+                  placeholder="Record description or title"
+                />
+              </div>
+              <div>
+                <Label className="text-sm font-medium">Action Type</Label>
+                <Select
+                  value={editingLog.action_type}
+                  onValueChange={v => setEditingLog({ ...editingLog, action_type: v })}
+                >
+                  <SelectTrigger className="mt-1.5">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="delete">Delete</SelectItem>
+                    <SelectItem value="ban">Ban</SelectItem>
+                    <SelectItem value="activate">Activate</SelectItem>
+                    <SelectItem value="suspended">Suspend</SelectItem>
+                    <SelectItem value="role_change">Role Change</SelectItem>
+                    <SelectItem value="password_reset">Password Reset</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setEditingLog(null)}>Cancel</Button>
+              <Button
+                onClick={() => updateMutation.mutate(editingLog)}
+                loading={updateMutation.isPending}
+                loadingText="Updating..."
+                className="btn-primary-gradient"
+              >
+                Save Changes
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
+
+      {/* Delete Audit Log Confirmation Dialog (Super Admin) */}
+      {deletingLogId && (
+        <Dialog open={!!deletingLogId} onOpenChange={() => setDeletingLogId(null)}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-destructive">
+                <AlertTriangle size={18} />
+                Permanently Delete Audit Record?
+              </DialogTitle>
+            </DialogHeader>
+            <p className="text-xs text-muted-foreground py-2">
+              Are you sure you want to permanently remove this audit log entry? This action cannot be undone.
+            </p>
+            <DialogFooter>
+              <Button variant="outline" onClick={() => setDeletingLogId(null)}>Cancel</Button>
+              <Button
+                variant="destructive"
+                onClick={() => deleteMutation.mutate(deletingLogId)}
+                loading={deleteMutation.isPending}
+                loadingText="Deleting..."
+              >
+                Permanently Delete
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );

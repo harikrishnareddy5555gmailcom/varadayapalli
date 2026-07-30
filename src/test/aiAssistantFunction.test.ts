@@ -183,7 +183,7 @@ describe("Edge Function Business Logic", () => {
       const result = matchRoutineQuery(query, "en", village, user);
       expect(result).not.toBeNull();
       expect(result!.text).toContain("The weather in Varadayapalli is currently warm and sunny");
-      expect(result!.actionData).toBeNull();
+      expect(result!.actionData.action).toBe("WEATHER");
     });
 
     it("should match weather and return local weather details (Telugu)", () => {
@@ -191,7 +191,7 @@ describe("Edge Function Business Logic", () => {
       const result = matchRoutineQuery(query, "te", village, user);
       expect(result).not.toBeNull();
       expect(result!.text).toContain("ఈరోజు Varadayapalliలో వాతావరణం ఎండగా ఉంది");
-      expect(result!.actionData).toBeNull();
+      expect(result!.actionData.action).toBe("WEATHER");
     });
 
     it("should return null for queries that do not match routing rules", () => {
