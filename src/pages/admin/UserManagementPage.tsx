@@ -395,7 +395,6 @@ const UserManagementPage: React.FC = () => {
           headers: {
             'Content-Type': 'application/json',
             'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
-            'x-api-key': import.meta.env.VITE_SUPABASE_ANON_KEY,
             'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
           },
           body: JSON.stringify({
@@ -404,7 +403,8 @@ const UserManagementPage: React.FC = () => {
           }),
         });
 
-        if (response.ok) {
+        const resData = await response.json().catch(() => ({}));
+        if (response.ok && resData.success) {
           emailSentSuccessfully = true;
         }
       } catch (e) {
@@ -412,7 +412,17 @@ const UserManagementPage: React.FC = () => {
       }
 
       if (!emailSentSuccessfully) {
-        const { error: nativeError } = await supabase.auth.resetPasswordForEmail(userEmail.trim().toLowerCase(), {
+        const { data: profile } = await (supabase as any)
+          .from('profiles')
+          .select('mobile_number')
+          .eq('user_id', userId)
+          .maybeSingle();
+
+        const targetAuthEmail = profile?.mobile_number
+          ? `${profile.mobile_number}@villageconnect.app`
+          : userEmail.trim().toLowerCase();
+
+        const { error: nativeError } = await supabase.auth.resetPasswordForEmail(targetAuthEmail, {
           redirectTo: `${window.location.origin}/reset-password`,
         });
 

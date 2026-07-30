@@ -492,7 +492,6 @@ const ForgotPasswordPage: React.FC = () => {
           headers: {
             'Content-Type': 'application/json',
             'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
-            'x-api-key': import.meta.env.VITE_SUPABASE_ANON_KEY,
             'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
           },
           body: JSON.stringify({
@@ -501,19 +500,36 @@ const ForgotPasswordPage: React.FC = () => {
           }),
         });
 
-        if (response.ok) {
+        const resData = await response.json().catch(() => ({}));
+
+        if (response.ok && resData.success) {
           emailSentSuccessfully = true;
-        } else {
-          const resData = await response.json().catch(() => ({}));
+        } else if (!response.ok) {
           console.warn('send-reset-email Edge Function returned error:', response.status, resData);
+          if (resData.error) {
+            throw new Error(resData.error);
+          }
         }
-      } catch (edgeErr) {
+      } catch (edgeErr: any) {
         console.warn('send-reset-email Edge Function fetch failed:', edgeErr);
+        if (edgeErr.message && !edgeErr.message.includes('Failed to fetch')) {
+          throw edgeErr;
+        }
       }
 
-      // 2. Fallback to native Supabase Auth password reset if Edge Function returns 401 or fails
+      // 2. Fallback to native Supabase Auth password reset if Edge Function is unreachable
       if (!emailSentSuccessfully) {
-        const { error: nativeError } = await supabase.auth.resetPasswordForEmail(trimmed, {
+        const { data: profile } = await (supabase as any)
+          .from('profiles')
+          .select('mobile_number')
+          .eq('email', trimmed)
+          .maybeSingle();
+
+        const targetAuthEmail = profile?.mobile_number
+          ? `${profile.mobile_number}@villageconnect.app`
+          : trimmed;
+
+        const { error: nativeError } = await supabase.auth.resetPasswordForEmail(targetAuthEmail, {
           redirectTo: `${window.location.origin}/reset-password`,
         });
 
