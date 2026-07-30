@@ -443,9 +443,11 @@ function AppBehaviorManager() {
       const elapsedSeconds = includeElapsed ? Math.max(0, Math.round((now - startedAt) / 1000)) : 0;
       activityStartedAtRef.current = now;
 
-      void (supabase as any).rpc("record_user_activity", {
-        _active_seconds: Math.min(elapsedSeconds, 120),
-      }).catch((err: any) => {
+      void Promise.resolve(
+        (supabase as any).rpc("record_user_activity", {
+          _active_seconds: Math.min(elapsedSeconds, 120),
+        })
+      ).catch((err: any) => {
         // Silently handle 401 or auth errors during token expiry
       });
     };
