@@ -9,18 +9,58 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
   const cleanEmail = email.trim().toLowerCase();
   const targetRedirect = redirectTo || `${window.location.origin}/reset-password`;
 
-  // 1️⃣ Check if the email exists in profiles table
-  const { data: profile, error: profileError } = await (supabase as any)
-    .from('profiles')
-    .select('user_id, mobile_number, email')
-    .eq('email', cleanEmail)
-    .maybeSingle();
+  // 1️⃣ Lookup profile using RPC first (bypasses RLS for anon users), then fallback to direct query
+  let profile: { user_id?: string; mobile_number?: string; real_email?: string } | null = null;
 
-  if (profileError) {
-    console.warn('Profile lookup error during password reset:', profileError);
+  try {
+    const { data: rpcData, error: rpcErr } = await (supabase as any)
+      .rpc('get_password_reset_info', { _email: cleanEmail });
+
+    if (!rpcErr && Array.isArray(rpcData) && rpcData.length > 0) {
+      profile = rpcData[0];
+    } else if (!rpcErr && rpcData && !Array.isArray(rpcData)) {
+      profile = rpcData;
+    }
+  } catch (e) {
+    console.warn('get_password_reset_info RPC error:', e);
   }
 
+  // Fallback to direct profiles table query if RPC is unavailable
   if (!profile) {
+    const { data: directData } = await (supabase as any)
+      .from('profiles')
+      .select('user_id, mobile_number, email')
+      .eq('email', cleanEmail)
+      .maybeSingle();
+
+    if (directData) {
+      profile = {
+        user_id: directData.user_id,
+        mobile_number: directData.mobile_number,
+        real_email: directData.email,
+      };
+    }
+  }
+
+  // Fallback to signup_identifier_exists RPC (which is granted to anon) to verify existence
+  let emailIsRegistered = !!profile;
+  if (!emailIsRegistered) {
+    try {
+      const { data: existsData } = await (supabase as any)
+        .rpc('signup_identifier_exists', { _email: cleanEmail, _mobile_number: '' });
+
+      const exists = Array.isArray(existsData) ? existsData[0] : existsData;
+      if (exists?.email_exists) {
+        emailIsRegistered = true;
+      }
+    } catch (e) {
+      console.warn('signup_identifier_exists check failed:', e);
+      // If checks fail, assume registered to proceed with native auth attempt
+      emailIsRegistered = true;
+    }
+  }
+
+  if (!emailIsRegistered) {
     throw new Error(`The email "${cleanEmail}" is not registered. Please check the email address or sign up.`);
   }
 
@@ -64,8 +104,8 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
     redirectTo: targetRedirect,
   });
 
-  // 4️⃣ Also trigger for internal auth email identifier if applicable
-  if (profile.mobile_number) {
+  // 4️⃣ Also trigger for internal auth email identifier if mobile_number is known
+  if (profile?.mobile_number) {
     const fakeAuthEmail = `${profile.mobile_number}@villageconnect.app`;
     await supabase.auth.resetPasswordForEmail(fakeAuthEmail, {
       redirectTo: targetRedirect,
