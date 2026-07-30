@@ -647,7 +647,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setRoleState(r);
   }, []);
 
-  const [loading, setLoading] = useState<boolean>(() => !(initialSnapshot?.user && isOffline()));
+  const [loading, setLoading] = useState<boolean>(() => !isOffline());
 
   const mountedRef = useRef(true);
 
@@ -810,6 +810,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             return;
           }
 
+          cachedSnapshotRef.current = null;
+          writeAuthSnapshot(null);
+          setSession(null);
+          setUser(null);
           setProfile(null);
           setRole(null);
           setLoading(false);
