@@ -16,23 +16,7 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
     .eq('email', cleanEmail)
     .maybeSingle();
 
-  // 2️⃣ Attempt Edge Function invoke first
-  try {
-    const { data, error } = await supabase.functions.invoke('send-reset-email', {
-      body: {
-        email: cleanEmail,
-        redirectTo: targetRedirect,
-      },
-    });
-
-    if (!error && (data?.success || data?.ok)) {
-      return { success: true, message: `Password reset link sent to ${cleanEmail}` };
-    }
-  } catch (e) {
-    console.warn('send-reset-email Edge Function invoke failed, trying fallback delivery:', e);
-  }
-
-  // 3️⃣ Attempt Direct Brevo API if client key exists
+  // 2️⃣ Attempt Direct Brevo API delivery if VITE_BREVO_API_KEY is configured
   const brevoKey = import.meta.env.VITE_BREVO_API_KEY;
   if (brevoKey) {
     try {
@@ -57,14 +41,14 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
       });
 
       if (res.ok) {
-        return { success: true, message: `Password reset link sent to ${cleanEmail}` };
+        return { success: true, message: `Password reset email sent to ${cleanEmail}` };
       }
     } catch (brevoErr) {
       console.warn('Direct Brevo delivery failed:', brevoErr);
     }
   }
 
-  // 4️⃣ Native Supabase Auth Password Reset
+  // 3️⃣ Native Supabase Auth Password Reset
   const targetAuthEmail = profile?.mobile_number
     ? `${profile.mobile_number}@villageconnect.app`
     : cleanEmail;
