@@ -483,18 +483,23 @@ const ForgotPasswordPage: React.FC = () => {
     }
     setEmailLoading(true);
     try {
-      const { data, error } = await supabase.functions.invoke('send-reset-email', {
+      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-reset-email`, {
+        method: 'POST',
         headers: {
-          Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+          'Content-Type': 'application/json',
+          'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
+          'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
         },
-        body: {
+        body: JSON.stringify({
           email: trimmed,
           redirectTo: `${window.location.origin}/reset-password`,
-        },
+        }),
       });
 
-      if (error) {
-        throw error;
+      const resData = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(resData.error || resData.message || `Could not send reset link (${response.status})`);
       }
 
       setEmailSent(true);

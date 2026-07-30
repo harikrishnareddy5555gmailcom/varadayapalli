@@ -387,17 +387,23 @@ const UserManagementPage: React.FC = () => {
         throw new Error('This user does not have a registered email address.');
       }
 
-      const { error } = await supabase.functions.invoke('send-reset-email', {
+      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-reset-email`, {
+        method: 'POST',
         headers: {
-          Authorization: `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+          'Content-Type': 'application/json',
+          'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
+          'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
         },
-        body: {
+        body: JSON.stringify({
           email: userEmail.trim().toLowerCase(),
           redirectTo: `${window.location.origin}/reset-password`,
-        },
+        }),
       });
 
-      if (error) throw error;
+      const resData = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(resData.error || resData.message || `Reset email failed (${response.status})`);
+      }
       await writeAuditLog({
         action_type: 'password_reset', entity_type: 'user', entity_id: userId, entity_name: userName,
         performed_by: currentUser!.id, performed_by_name: currentProfile?.full_name, village_id: currentVillage?.id,
