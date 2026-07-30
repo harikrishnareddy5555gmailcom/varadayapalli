@@ -19,20 +19,46 @@ const ResetPasswordPage: React.FC = () => {
   const navigate = useNavigate();
 
   useEffect(() => {
-    // Supabase sets the session from the URL hash automatically on load.
-    // We listen for PASSWORD_RECOVERY event to confirm it's a valid reset flow.
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
-      if (event === 'PASSWORD_RECOVERY') {
-        setValidSession(true);
-      }
-    });
+    const params = new URLSearchParams(window.location.search);
+    const tokenHash = params.get('token_hash');
 
-    // Also check current session in case event already fired
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      if (session) setValidSession(true);
-    });
+    if (tokenHash) {
+      // Direct token verification (bypasses redirect whitelists)
+      supabase.auth.verifyOtp({
+        token_hash: tokenHash,
+        type: 'recovery'
+      }).then(({ data, error }) => {
+        if (!error && data.session) {
+          setValidSession(true);
+        } else {
+          console.error('Token verification failed:', error);
+          setValidSession(false);
+          toast.error(error?.message || 'Verification token is invalid or expired. Please request a new link.');
+        }
+      });
+    } else {
+      // Supabase sets the session from the URL hash automatically on load.
+      // We listen for PASSWORD_RECOVERY event to confirm it's a valid reset flow.
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+        if (event === 'PASSWORD_RECOVERY') {
+          setValidSession(true);
+        }
+      });
 
-    return () => subscription.unsubscribe();
+      // Also check current session in case event already fired
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        if (session) {
+          setValidSession(true);
+        } else if (validSession === null) {
+          // If no session and no event fired, mark as invalid after a brief delay
+          setTimeout(() => {
+            setValidSession((current) => current ?? false);
+          }, 1500);
+        }
+      });
+
+      return () => subscription.unsubscribe();
+    }
   }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {

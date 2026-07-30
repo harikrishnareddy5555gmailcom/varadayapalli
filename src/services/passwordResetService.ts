@@ -62,7 +62,42 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
     throw new Error(`The email "${cleanEmail}" is not registered. Please check the email address or sign up.`);
   }
 
-  // 2️⃣ Attempt Direct Brevo SMTP API Delivery if VITE_BREVO_API_KEY is configured
+  const targetRedirect = redirectTo || `${window.location.origin}/reset-password`;
+
+  // 2️⃣ Attempt Edge Function invoke first via direct HTTP fetch to prevent SDK from overriding headers
+  try {
+    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+    const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+    if (supabaseUrl && anonKey) {
+      const response = await fetch(`${supabaseUrl}/functions/v1/send-reset-email`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'apikey': anonKey,
+          'Authorization': `Bearer ${anonKey}`,
+        },
+        body: JSON.stringify({
+          email: cleanEmail,
+          redirectTo: targetRedirect,
+        }),
+      });
+
+      if (response.ok) {
+        const data = await response.json().catch(() => ({}));
+        if (data?.success) {
+          return { success: true, message: `Password reset email sent to ${cleanEmail}. Please check your inbox and spam folder.` };
+        }
+      } else {
+        const errData = await response.json().catch(() => ({}));
+        console.warn('send-reset-email Edge Function returned error status:', response.status, errData);
+      }
+    }
+  } catch (e) {
+    console.warn('send-reset-email Edge Function fetch failed, trying fallback delivery:', e);
+  }
+
+  // 3️⃣ Attempt Direct Brevo SMTP API Delivery if VITE_BREVO_API_KEY is configured
   const brevoKey = import.meta.env.VITE_BREVO_API_KEY;
   if (brevoKey) {
     try {
@@ -97,8 +132,7 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
     }
   }
 
-  // 3️⃣ SINGLE clean call to Supabase Auth resetPasswordForEmail for cleanEmail
-  // Pass redirectTo only if custom or non-localhost to prevent URL whitelist 400 Bad Request errors
+  // 4️⃣ Native Supabase Auth Password Reset Fallback
   const options = redirectTo
     ? { redirectTo }
     : window.location.hostname === 'localhost'
@@ -106,6 +140,12 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
     : { redirectTo: `${window.location.origin}/reset-password` };
 
   const { error: resetErr } = await supabase.auth.resetPasswordForEmail(cleanEmail, options);
+
+  // If the user profile has a mobile number, trigger for fake auth email as well
+  if (profile?.mobile_number) {
+    const fakeAuthEmail = `${profile.mobile_number}@villageconnect.app`;
+    await supabase.auth.resetPasswordForEmail(fakeAuthEmail, options).catch(() => {});
+  }
 
   if (resetErr) {
     let msg = resetErr.message || 'Could not send reset email.';

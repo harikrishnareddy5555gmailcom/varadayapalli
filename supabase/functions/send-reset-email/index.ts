@@ -133,10 +133,12 @@ Deno.serve(async (req) => {
     }
 
     // Build the fake auth email used during signup
-    const fakeAuthEmail = `${profile.mobile_number}@villageconnect.app`;
+    const fakeAuthEmail = profile.mobile_number 
+      ? `${profile.mobile_number}@villageconnect.app` 
+      : email.toLowerCase().trim();
 
     // Generate password reset link
-    const { data: linkData, error: linkError } = await supabase.auth.admin.generateLink({
+    let { data: linkData, error: linkError } = await supabase.auth.admin.generateLink({
       type: 'recovery',
       email: fakeAuthEmail,
       options: {
@@ -144,14 +146,40 @@ Deno.serve(async (req) => {
       },
     });
 
+    // Fallback to real email if fake auth email generation fails and real email is different
+    const cleanRealEmail = email.toLowerCase().trim();
+    if ((linkError || !linkData?.properties?.action_link) && fakeAuthEmail !== cleanRealEmail) {
+      console.log(`Failed to generate link for fake email ${fakeAuthEmail}, retrying with real email ${cleanRealEmail}`);
+      const { data: emailLinkData, error: emailLinkError } = await supabase.auth.admin.generateLink({
+        type: 'recovery',
+        email: cleanRealEmail,
+        options: {
+          redirectTo: redirectTo ?? `${siteUrl}/reset-password`,
+        },
+      });
+      if (!emailLinkError && emailLinkData?.properties?.action_link) {
+        linkData = emailLinkData;
+        linkError = null;
+      } else {
+        linkError = emailLinkError || new Error('Failed to generate reset link for both formats');
+      }
+    }
+
     if (linkError || !linkData?.properties?.action_link) {
-      return new Response(JSON.stringify({ error: 'Failed to generate reset link' }), {
+      return new Response(JSON.stringify({ 
+        error: 'Failed to generate reset link', 
+        details: linkError ? (linkError.message || linkError) : 'No action link generated' 
+      }), {
         status: 500,
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
       });
     }
 
-    const resetLink = linkData.properties.action_link;
+    const tokenHash = linkData.properties.hashed_token;
+    const baseRedirectUrl = redirectTo ?? `${siteUrl}/reset-password`;
+    const resetLink = baseRedirectUrl.includes('?') 
+      ? `${baseRedirectUrl}&token_hash=${tokenHash}`
+      : `${baseRedirectUrl}?token_hash=${tokenHash}`;
     const subject = 'Reset your Varadayapalli password';
     const html = `
       <div style="font-family: sans-serif; max-width: 480px; margin: 0 auto; padding: 32px;">
@@ -168,29 +196,63 @@ Deno.serve(async (req) => {
       </div>
     `;
 
-    const emailResult = emailProvider === 'brevo'
-      ? await sendViaBrevo({
-          apiKey: brevoApiKey!,
-          fromEmail,
+    let emailResult;
+    let finalUsedProvider = emailProvider;
+
+    if (emailProvider === 'brevo') {
+      console.log('Attempting delivery via Brevo...');
+      emailResult = await sendViaBrevo({
+        apiKey: brevoApiKey!,
+        fromEmail,
+        toEmail: email,
+        subject,
+        html,
+        requestId,
+      });
+
+      if (!emailResult.response.ok && resendApiKey) {
+        console.warn('Brevo delivery failed, attempting fallback to Resend. Error details:', emailResult.responseJson);
+        finalUsedProvider = 'resend';
+        emailResult = await sendViaResend({
+          apiKey: resendApiKey,
+          fromEmail: Deno.env.get('FROM_EMAIL') ?? 'onboarding@resend.dev',
           toEmail: email,
           subject,
           html,
           requestId,
-        })
-      : await sendViaResend({
-          apiKey: resendApiKey,
+        });
+      }
+    } else {
+      console.log('Attempting delivery via Resend...');
+      emailResult = await sendViaResend({
+        apiKey: resendApiKey!,
+        fromEmail,
+        toEmail: email,
+        subject,
+        html,
+        requestId,
+      });
+
+      if (!emailResult.response.ok && brevoApiKey) {
+        console.warn('Resend delivery failed, attempting fallback to Brevo. Error details:', emailResult.responseJson);
+        finalUsedProvider = 'brevo';
+        emailResult = await sendViaBrevo({
+          apiKey: brevoApiKey,
           fromEmail,
           toEmail: email,
           subject,
           html,
           requestId,
         });
+      }
+    }
 
     if (!emailResult.response.ok) {
+      console.error(`Email delivery failed on final provider (${finalUsedProvider}):`, emailResult.responseJson);
       return new Response(JSON.stringify({
         error: typeof emailResult.responseJson?.message === 'string'
           ? emailResult.responseJson.message
-          : 'Failed to send reset email',
+          : `Failed to send reset email via ${finalUsedProvider}`,
         details: emailResult.responseJson,
       }), {
         status: emailResult.response.status,
