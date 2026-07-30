@@ -387,22 +387,38 @@ const UserManagementPage: React.FC = () => {
         throw new Error('This user does not have a registered email address.');
       }
 
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-reset-email`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
-          'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-        },
-        body: JSON.stringify({
-          email: userEmail.trim().toLowerCase(),
-          redirectTo: `${window.location.origin}/reset-password`,
-        }),
-      });
+      let emailSentSuccessfully = false;
 
-      const resData = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(resData.error || resData.message || `Reset email failed (${response.status})`);
+      try {
+        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-reset-email`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
+            'x-api-key': import.meta.env.VITE_SUPABASE_ANON_KEY,
+            'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+          },
+          body: JSON.stringify({
+            email: userEmail.trim().toLowerCase(),
+            redirectTo: `${window.location.origin}/reset-password`,
+          }),
+        });
+
+        if (response.ok) {
+          emailSentSuccessfully = true;
+        }
+      } catch (e) {
+        console.warn('send-reset-email Edge Function failed, trying native reset:', e);
+      }
+
+      if (!emailSentSuccessfully) {
+        const { error: nativeError } = await supabase.auth.resetPasswordForEmail(userEmail.trim().toLowerCase(), {
+          redirectTo: `${window.location.origin}/reset-password`,
+        });
+
+        if (nativeError) {
+          throw new Error(nativeError.message || 'Failed to send password reset email.');
+        }
       }
       await writeAuditLog({
         action_type: 'password_reset', entity_type: 'user', entity_id: userId, entity_name: userName,

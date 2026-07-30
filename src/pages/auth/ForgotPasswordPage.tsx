@@ -483,23 +483,43 @@ const ForgotPasswordPage: React.FC = () => {
     }
     setEmailLoading(true);
     try {
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-reset-email`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
-          'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-        },
-        body: JSON.stringify({
-          email: trimmed,
+      let emailSentSuccessfully = false;
+
+      // 1. Try Custom Edge Function first (Brevo / Resend provider)
+      try {
+        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-reset-email`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
+            'x-api-key': import.meta.env.VITE_SUPABASE_ANON_KEY,
+            'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
+          },
+          body: JSON.stringify({
+            email: trimmed,
+            redirectTo: `${window.location.origin}/reset-password`,
+          }),
+        });
+
+        if (response.ok) {
+          emailSentSuccessfully = true;
+        } else {
+          const resData = await response.json().catch(() => ({}));
+          console.warn('send-reset-email Edge Function returned error:', response.status, resData);
+        }
+      } catch (edgeErr) {
+        console.warn('send-reset-email Edge Function fetch failed:', edgeErr);
+      }
+
+      // 2. Fallback to native Supabase Auth password reset if Edge Function returns 401 or fails
+      if (!emailSentSuccessfully) {
+        const { error: nativeError } = await supabase.auth.resetPasswordForEmail(trimmed, {
           redirectTo: `${window.location.origin}/reset-password`,
-        }),
-      });
+        });
 
-      const resData = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(resData.error || resData.message || `Could not send reset link (${response.status})`);
+        if (nativeError) {
+          throw new Error(nativeError.message || 'Could not send reset email. Please try OTP reset.');
+        }
       }
 
       setEmailSent(true);
