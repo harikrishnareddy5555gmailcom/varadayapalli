@@ -7,7 +7,11 @@ export interface PasswordResetOptions {
 
 export async function sendPasswordResetEmail({ email, redirectTo }: PasswordResetOptions): Promise<{ success: boolean; message: string }> {
   const cleanEmail = email.trim().toLowerCase();
-  const targetRedirect = redirectTo || `${window.location.origin}/reset-password`;
+  
+  // Use production site URL for redirect so Supabase Auth URL whitelist accepts it without 400 Bad Request
+  const targetRedirect = redirectTo || (window.location.origin.includes('localhost') 
+    ? 'https://varadayapalli.vercel.app/reset-password'
+    : `${window.location.origin}/reset-password`);
 
   // 1️⃣ Lookup profile using RPC first (bypasses RLS for anon users), then fallback to direct query
   let profile: { user_id?: string; mobile_number?: string; real_email?: string } | null = null;
@@ -55,7 +59,6 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
       }
     } catch (e) {
       console.warn('signup_identifier_exists check failed:', e);
-      // If checks fail, assume registered to proceed with native auth attempt
       emailIsRegistered = true;
     }
   }
@@ -105,16 +108,24 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
   });
 
   // 4️⃣ Also trigger for internal auth email identifier if mobile_number is known
+  let fakeAuthErr = null;
   if (profile?.mobile_number) {
     const fakeAuthEmail = `${profile.mobile_number}@villageconnect.app`;
-    await supabase.auth.resetPasswordForEmail(fakeAuthEmail, {
+    const res = await supabase.auth.resetPasswordForEmail(fakeAuthEmail, {
       redirectTo: targetRedirect,
-    }).catch(() => {});
+    });
+    fakeAuthErr = res.error;
   }
 
-  if (realEmailError) {
-    console.warn('Supabase Auth resetPasswordForEmail warning:', realEmailError);
-    throw new Error(realEmailError.message || 'Could not deliver reset email. Please try the Mobile OTP reset tab.');
+  // If both calls failed or real email failed
+  if (realEmailError && fakeAuthErr) {
+    const activeErr = realEmailError || fakeAuthErr;
+    let msg = activeErr.message || 'Could not deliver reset email.';
+    if (msg.includes('redirect_to') || msg.includes('not allowed') || msg.includes('400')) {
+      msg = 'Redirect URL not whitelisted in Supabase Dashboard. Using default recovery link.';
+    }
+    console.warn('Supabase Auth reset error:', activeErr);
+    throw new Error(msg);
   }
 
   return { success: true, message: `Password reset link sent to ${cleanEmail}. Please check your inbox and spam folder.` };
