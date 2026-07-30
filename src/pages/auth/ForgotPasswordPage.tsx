@@ -481,29 +481,27 @@ const ForgotPasswordPage: React.FC = () => {
       toast.error('Enter a valid email address');
       return;
     }
+    setEmailLoading(true);
     try {
-      // 1️⃣ Lookup profile to resolve the fake auth email used for Supabase Auth
-      const { data: profile } = await (supabase as any)
-        .from('profiles')
-        .select('mobile_number')
-        .eq('email', trimmed)
-        .maybeSingle();
-
-      const targetAuthEmail = profile?.mobile_number
-        ? `${profile.mobile_number}@villageconnect.app`
-        : trimmed;
-
-      // 2️⃣ Trigger native Supabase Auth password recovery
-      const { error: resetError } = await supabase.auth.resetPasswordForEmail(targetAuthEmail, {
-        redirectTo: `${window.location.origin}/reset-password`,
+      const { data, error } = await supabase.functions.invoke('send-reset-email', {
+        body: {
+          email: trimmed,
+          redirectTo: `${window.location.origin}/reset-password`,
+        },
       });
 
-      if (resetError) {
-        throw new Error(resetError.message || 'Could not send reset email. Please try OTP reset option.');
+      if (error) {
+        let msg = error.message || 'Could not send reset link.';
+        if (msg.includes('API Key is not enabled') || msg.includes('401')) {
+          msg = 'Server Auth Error: Please disable "Enforce JWT Verification" for the send-reset-email function in Supabase Dashboard -> Edge Functions.';
+        } else if (msg.includes('BREVO') || msg.includes('RESEND') || msg.includes('configured')) {
+          msg = 'Email service missing API key. Please add BREVO_API_KEY or RESEND_API_KEY to Supabase Secrets.';
+        }
+        throw new Error(msg);
       }
 
       setEmailSent(true);
-      toast.success('If this email is registered, a reset link has been sent.');
+      toast.success(`Password reset link sent to ${trimmed}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Could not send reset link. Please try again.');
     } finally {

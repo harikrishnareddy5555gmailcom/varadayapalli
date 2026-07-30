@@ -387,22 +387,15 @@ const UserManagementPage: React.FC = () => {
         throw new Error('This user does not have a registered email address.');
       }
 
-      const { data: profile } = await (supabase as any)
-        .from('profiles')
-        .select('mobile_number')
-        .eq('user_id', userId)
-        .maybeSingle();
-
-      const targetAuthEmail = profile?.mobile_number
-        ? `${profile.mobile_number}@villageconnect.app`
-        : userEmail.trim().toLowerCase();
-
-      const { error: nativeError } = await supabase.auth.resetPasswordForEmail(targetAuthEmail, {
-        redirectTo: `${window.location.origin}/reset-password`,
+      const { data, error } = await supabase.functions.invoke('send-reset-email', {
+        body: {
+          email: userEmail.trim().toLowerCase(),
+          redirectTo: `${window.location.origin}/reset-password`,
+        },
       });
 
-      if (nativeError) {
-        throw new Error(nativeError.message || 'Failed to send password reset email.');
+      if (error) {
+        throw new Error(error.message || 'Failed to send password reset email.');
       }
       await writeAuditLog({
         action_type: 'password_reset', entity_type: 'user', entity_id: userId, entity_name: userName,
