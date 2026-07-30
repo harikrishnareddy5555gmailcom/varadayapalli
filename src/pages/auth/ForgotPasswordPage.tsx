@@ -481,55 +481,25 @@ const ForgotPasswordPage: React.FC = () => {
       toast.error('Enter a valid email address');
       return;
     }
-    setEmailLoading(true);
     try {
-      let emailSentSuccessfully = false;
+      // 1️⃣ Lookup profile to resolve the fake auth email used for Supabase Auth
+      const { data: profile } = await (supabase as any)
+        .from('profiles')
+        .select('mobile_number')
+        .eq('email', trimmed)
+        .maybeSingle();
 
-      // 1. Try Custom Edge Function first (Brevo / Resend provider)
-      try {
-        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-reset-email`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
-            'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-          },
-          body: JSON.stringify({
-            email: trimmed,
-            redirectTo: `${window.location.origin}/reset-password`,
-          }),
-        });
+      const targetAuthEmail = profile?.mobile_number
+        ? `${profile.mobile_number}@villageconnect.app`
+        : trimmed;
 
-        const resData = await response.json().catch(() => ({}));
+      // 2️⃣ Trigger native Supabase Auth password recovery
+      const { error: resetError } = await supabase.auth.resetPasswordForEmail(targetAuthEmail, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
 
-        if (response.ok && resData.success) {
-          emailSentSuccessfully = true;
-        } else {
-          console.warn('send-reset-email Edge Function response:', response.status, resData);
-        }
-      } catch (edgeErr: any) {
-        console.warn('send-reset-email Edge Function fetch failed:', edgeErr);
-      }
-
-      // 2. Fallback to native Supabase Auth password reset if Edge Function is unreachable
-      if (!emailSentSuccessfully) {
-        const { data: profile } = await (supabase as any)
-          .from('profiles')
-          .select('mobile_number')
-          .eq('email', trimmed)
-          .maybeSingle();
-
-        const targetAuthEmail = profile?.mobile_number
-          ? `${profile.mobile_number}@villageconnect.app`
-          : trimmed;
-
-        const { error: nativeError } = await supabase.auth.resetPasswordForEmail(targetAuthEmail, {
-          redirectTo: `${window.location.origin}/reset-password`,
-        });
-
-        if (nativeError) {
-          throw new Error(nativeError.message || 'Could not send reset email. Please try OTP reset.');
-        }
+      if (resetError) {
+        throw new Error(resetError.message || 'Could not send reset email. Please try OTP reset option.');
       }
 
       setEmailSent(true);

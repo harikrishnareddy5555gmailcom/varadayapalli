@@ -387,48 +387,22 @@ const UserManagementPage: React.FC = () => {
         throw new Error('This user does not have a registered email address.');
       }
 
-      let emailSentSuccessfully = false;
+      const { data: profile } = await (supabase as any)
+        .from('profiles')
+        .select('mobile_number')
+        .eq('user_id', userId)
+        .maybeSingle();
 
-      try {
-        const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/send-reset-email`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': import.meta.env.VITE_SUPABASE_ANON_KEY,
-            'Authorization': `Bearer ${import.meta.env.VITE_SUPABASE_ANON_KEY}`,
-          },
-          body: JSON.stringify({
-            email: userEmail.trim().toLowerCase(),
-            redirectTo: `${window.location.origin}/reset-password`,
-          }),
-        });
+      const targetAuthEmail = profile?.mobile_number
+        ? `${profile.mobile_number}@villageconnect.app`
+        : userEmail.trim().toLowerCase();
 
-        const resData = await response.json().catch(() => ({}));
-        if (response.ok && resData.success) {
-          emailSentSuccessfully = true;
-        }
-      } catch (e) {
-        console.warn('send-reset-email Edge Function failed, trying native reset:', e);
-      }
+      const { error: nativeError } = await supabase.auth.resetPasswordForEmail(targetAuthEmail, {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
 
-      if (!emailSentSuccessfully) {
-        const { data: profile } = await (supabase as any)
-          .from('profiles')
-          .select('mobile_number')
-          .eq('user_id', userId)
-          .maybeSingle();
-
-        const targetAuthEmail = profile?.mobile_number
-          ? `${profile.mobile_number}@villageconnect.app`
-          : userEmail.trim().toLowerCase();
-
-        const { error: nativeError } = await supabase.auth.resetPasswordForEmail(targetAuthEmail, {
-          redirectTo: `${window.location.origin}/reset-password`,
-        });
-
-        if (nativeError) {
-          throw new Error(nativeError.message || 'Failed to send password reset email.');
-        }
+      if (nativeError) {
+        throw new Error(nativeError.message || 'Failed to send password reset email.');
       }
       await writeAuditLog({
         action_type: 'password_reset', entity_type: 'user', entity_id: userId, entity_name: userName,
