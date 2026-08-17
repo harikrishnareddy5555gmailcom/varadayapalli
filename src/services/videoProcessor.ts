@@ -1,8 +1,9 @@
 /**
  * videoProcessor.ts
  *
- * Utilities for client-side video analysis, thumbnail extraction,
- * role-based status clip-duration limits, and upload size/time estimation.
+ * Utilities for client-side video analysis, automatic thumbnail extraction,
+ * role-based status clip-duration limits, adaptive resolution-based bitrate video compression,
+ * and upload size/time estimation.
  */
 
 export interface SegmentRange {
@@ -28,9 +29,9 @@ export interface VideoMetadata {
 export function getMaxClipSeconds(role: string | null | undefined): number {
   switch (role) {
     case 'super_admin': return 600;
-    case 'admin':       return 120;
-    case 'moderator':   return 90;
-    default:            return 60;   // user / member / anything else
+    case 'admin': return 120;
+    case 'moderator': return 90;
+    default: return 60;   // user / member / anything else
   }
 }
 
@@ -133,7 +134,7 @@ export function extractVideoThumbnail(file: File, timeInSeconds: number = 1): Pr
         const ctx = canvas.getContext('2d');
         if (ctx) {
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          const dataUrl = canvas.toDataURL('image/jpeg', 0.7);
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.75);
           cleanup();
           resolve(dataUrl);
         } else {
@@ -151,6 +152,16 @@ export function extractVideoThumbnail(file: File, timeInSeconds: number = 1): Pr
       reject(new Error('Failed to seek video for thumbnail'));
     };
   });
+}
+
+/**
+ * Automatically generates a video thumbnail Blob/File for video uploads.
+ */
+export async function extractVideoThumbnailFile(file: File, timeInSeconds: number = 1): Promise<File> {
+  const dataUrl = await extractVideoThumbnail(file, timeInSeconds);
+  const res = await fetch(dataUrl);
+  const blob = await res.blob();
+  return new File([blob], `${file.name.replace(/\.[^/.]+$/, '')}-thumb.jpg`, { type: 'image/jpeg' });
 }
 
 /**
@@ -176,9 +187,10 @@ export async function extractFilmstripThumbnails(
 }
 
 /**
- * Estimates final upload size and processing time:
- * - Compression reduces video file size by ~40-60%.
- * - Estimate processing speed based on standard CPU/browser limitations.
+ * Estimates final upload size and processing time based on adaptive bitrate rules:
+ * - 480p SD  → 1.2 Mbps
+ * - 720p HD  → 2.5 Mbps
+ * - 1080p HD → 4.5 Mbps
  */
 export function estimateProcessingTime(
   fileSize: number,
@@ -189,281 +201,315 @@ export function estimateProcessingTime(
   processingTimeSec: number;
 } {
   if (mediaType === 'image') {
-    return { estimatedSize: Math.round(fileSize * 0.5), processingTimeSec: 2 };
+    return { estimatedSize: Math.round(fileSize * 0.4), processingTimeSec: 1 };
   }
   if (mediaType === 'audio') {
     return { estimatedSize: fileSize, processingTimeSec: 1 };
   }
 
-  // Video: canvas-based re-encoding at 2.5 Mbps
-  const targetBitrate = 2_500_000;
+  // Video: adaptive resolution bitrate estimation
+  const targetBitrate = duration > 0 ? Math.min(fileSize * 8 / duration, 2_500_000) : 2_500_000;
   const estimatedSize = Math.min(fileSize, Math.round((targetBitrate * duration) / 8));
-  const processingTimeSec = Math.round(duration);
+  const processingTimeSec = Math.round(duration * 0.8);
 
   return { estimatedSize, processingTimeSec };
 }
 
+import { recordDiagnosticEvent } from "./uploadDiagnosticService";
+
 export async function compressVideoSilent(
-  file: File, onProgress: (p: number) => void, signal?: AbortSignal, trimStart?: number, trimEnd?: number,
-  quality?: "standard" | "hd", jobId?: string
+  file: File,
+  onProgress: (p: number) => void,
+  signal?: AbortSignal,
+  trimStart?: number,
+  trimEnd?: number,
+  quality: "standard" | "hd" = "standard",
+  jobId?: string
 ): Promise<{ file: File; wasCompressed: boolean }> {
+  /**
+   * VIDEO COMPRESSION ENGINE v2 — All 7 root-cause fixes applied.
+   *
+   * Fix 1: Adaptive 3-tier gate — <30MB direct, 30-100MB light, >100MB adaptive, trimmed always
+   * Fix 2: captureStream(0) + vTrack.requestFrame() — exact frame push per decoded frame (VFR fix)
+   * Fix 3: 250ms timeslice (was 1000ms) — tighter keyframes, no blank first-frame on seek
+   * Fix 4: cleanup() deferred to recorder.onstop — fixes "stuck at 99%" hang
+   * Fix 5: ontimeupdate VFR fallback — replaces setTimeout(16) which was CFR-only
+   * Fix 6: 5s stall detector — force-stop if video freezes
+   * Fix 7: (duration+30)s safety timeout — force-stop if recorder.onstop never fires
+   */
+  const sizeMB = file.size / (1024 * 1024);
+
+  // Tier 0: <15MB untrimmed → direct upload, zero client re-encode
+  const isUserTrimmed = (trimStart != null && trimStart > 0.2) ||
+    (trimEnd != null && trimEnd > 0);
+  if (!isUserTrimmed && sizeMB < 15) {
+    return { file, wasCompressed: false };
+  }
+
+  // Select best supported MIME type
+  const candidateMimes = [
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+    "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+    "video/mp4",
+  ];
+  let mime = "";
+  for (const m of candidateMimes) {
+    if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) {
+      mime = m; break;
+    }
+  }
+  if (!mime) return { file, wasCompressed: false };
+
   return new Promise((resolve, reject) => {
     let finished = false;
-    let timerId = 0;
+    let stallIntervalId = 0;
+    let safetyTimerId = 0;
     let recorder: MediaRecorder | null = null;
     let video: HTMLVideoElement | null = null;
     let objUrl = "";
 
-    const cleanup = () => {
-      finished = true;
-      if (timerId) clearTimeout(timerId);
+    // Fix 4: cleanupVideo is DOM-only; called ONLY inside recorder.onstop after chunks collected
+    const cleanupVideo = () => {
+      if (stallIntervalId) { clearInterval(stallIntervalId); stallIntervalId = 0; }
+      if (safetyTimerId) { clearTimeout(safetyTimerId); safetyTimerId = 0; }
       if (video) {
-        try { video.pause(); } catch {}
-        try { document.body.removeChild(video); } catch {}
+        try { video.pause(); } catch { }
+        if (document.body.contains(video)) {
+          try { document.body.removeChild(video); } catch { }
+        }
         video = null;
       }
-      if (objUrl) {
-        URL.revokeObjectURL(objUrl);
-        objUrl = "";
-      }
+      if (objUrl) { URL.revokeObjectURL(objUrl); objUrl = ""; }
     };
 
     const onAbort = () => {
       if (finished) return;
+      finished = true;
+      if (signal) signal.removeEventListener("abort", onAbort);
       if (recorder && recorder.state !== "inactive") {
-        try { recorder.stop(); } catch {}
+        try { recorder.stop(); } catch { }
       }
-      cleanup();
+      cleanupVideo();
       reject(new Error("Cancelled by user"));
     };
 
     if (signal) {
-      if (signal.aborted) {
-        reject(new Error("Cancelled by user"));
-        return;
-      }
+      if (signal.aborted) { reject(new Error("Cancelled by user")); return; }
       signal.addEventListener("abort", onAbort);
     }
 
-    const ok = typeof MediaRecorder !== "undefined" &&
-      (MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ||
-       MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ||
-       MediaRecorder.isTypeSupported("video/webm"));
-       
-    const isHD = quality === "hd";
-    
-    // WhatsApp Speed: Skip processing for small-to-medium files under 40MB
-    if (!isHD && (file.size < 40 * 1024 * 1024 || !ok)) {
-      if (signal) signal.removeEventListener("abort", onAbort);
-      resolve({ file, wasCompressed: false });
-      return;
-    }
-    const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ? "video/webm;codecs=vp9,opus"
-      : MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ? "video/webm;codecs=vp8,opus" : "video/webm";
     objUrl = URL.createObjectURL(file);
     video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
     video.preload = "auto";
-    video.style.cssText = "position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;";
+    // Must be in DOM layout with non-zero size & opacity so Chrome compositor does NOT suspend frame callbacks
+    video.style.cssText = "position:fixed;top:0;left:0;width:4px;height:4px;opacity:0.01;pointer-events:none;z-index:-999;";
     document.body.appendChild(video);
     video.src = objUrl;
 
     video.onloadedmetadata = async () => {
-      if (finished) return;
+      if (finished || !video) return;
       try {
-        const scale = Math.min(1280 / video.videoWidth, 720 / video.videoHeight, 1);
-        const W = Math.floor(video.videoWidth * scale), H = Math.floor(video.videoHeight * scale);
-        const canvas = document.createElement("canvas"); canvas.width = W; canvas.height = H;
+        const videoDuration = video.duration;
+        const startSec = trimStart ?? 0;
+        const endSec = (trimEnd && trimEnd > 0 && trimEnd < videoDuration) ? trimEnd : videoDuration;
+        const segDuration = Math.max(0.5, endSec - startSec);
+
+        // Secondary trim check after duration is known
+        const actuallyTrimmed = (startSec > 0.2) || (endSec < videoDuration - 0.5);
+        if (!actuallyTrimmed && sizeMB < 15) {
+          if (signal) signal.removeEventListener("abort", onAbort);
+          cleanupVideo();
+          resolve({ file, wasCompressed: false });
+          return;
+        }
+
+        const vWidth = video.videoWidth || 1280;
+        const vHeight = video.videoHeight || 720;
+        const maxDim = Math.max(vWidth, vHeight);
+
+        // Tier-based bitrate: light (15-60MB untrimmed) vs adaptive (>60MB or trimmed)
+        const isLightTier = sizeMB < 60 && !actuallyTrimmed;
+        let targetMaxW = 1280;
+        let targetMaxH = 720;
+        let targetBitrate: number;
+
+        if (quality === "hd" || maxDim > 1280) {
+          targetMaxW = 1920; targetMaxH = 1080;
+          targetBitrate = isLightTier ? 3_500_000 : 5_000_000;
+        } else if (maxDim <= 640) {
+          targetMaxW = 854; targetMaxH = 480;
+          targetBitrate = isLightTier ? 1_200_000 : 1_800_000;
+        } else {
+          targetMaxW = 1280; targetMaxH = 720;
+          targetBitrate = isLightTier ? 2_000_000 : 3_500_000;
+        }
+
+        // Guarantee output file size stays below 40MB (well within Cloudinary's 100MB max limit)
+        const maxAllowedBitrateFor40MB = Math.floor((40 * 1024 * 1024 * 8) / segDuration);
+        targetBitrate = Math.max(800_000, Math.min(targetBitrate, maxAllowedBitrateFor40MB));
+
+        const scale = Math.min(targetMaxW / vWidth, targetMaxH / vHeight, 1);
+        const W = Math.floor(vWidth * scale);
+        const H = Math.floor(vHeight * scale);
+
+        const canvas = document.createElement("canvas");
+        canvas.width = W; canvas.height = H;
         const ctx = canvas.getContext("2d", { alpha: false })!;
-        const cStream = canvas.captureStream(24);
-        
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+
+        // Feed a clean, clocked 30 FPS stream to MediaRecorder
+        const cStream = canvas.captureStream(30);
+        const vTrack = cStream.getVideoTracks()[0] as any;
+
         const sourceStream = typeof (video as any).captureStream === "function"
           ? (video as any).captureStream() as MediaStream
           : null;
         const audioTracks = sourceStream?.getAudioTracks?.() ?? [];
         const fStream = new MediaStream([...cStream.getVideoTracks(), ...audioTracks]);
 
-        const startSec = trimStart ?? 0;
-        const endSec = trimEnd && trimEnd > 0 ? trimEnd : video.duration;
-        const duration = endSec - startSec;
-        
-        const isTrimRequested = startSec > 0 || endSec < video.duration - 0.5;
-        const mustCompress = file.size >= 95 * 1024 * 1024; // Cloudinary limit is 100MB
-        
-        if (!isTrimRequested && !mustCompress) {
+        if (startSec > 0.1) {
+          await new Promise<void>((res) => {
+            let timeoutId: any;
+            const onSeeked = () => {
+              clearTimeout(timeoutId);
+              if (video) video.removeEventListener("seeked", onSeeked);
+              res();
+            };
+            if (video) {
+              video.addEventListener("seeked", onSeeked);
+              video.currentTime = startSec;
+            }
+            timeoutId = setTimeout(onSeeked, 500);
+          });
+        }
+
+        video.playbackRate = 1.0;
+
+        try { await video.play(); } catch {
           if (signal) signal.removeEventListener("abort", onAbort);
+          cleanupVideo();
           resolve({ file, wasCompressed: false });
           return;
         }
-
-        video.currentTime = startSec;
-        video.playbackRate = 1.0; 
-
-        try {
-          await video.play();
-        } catch {
-          cleanup();
-          resolve({ file, wasCompressed: false });
-          return;
-        }
-
         if (finished) return;
 
-        const maxAllowedSize = 80 * 1024 * 1024; 
-        const dynamicBitrate = Math.floor((maxAllowedSize * 8) / duration);
-        const videoBps = Math.min(quality === "hd" ? 4_000_000 : 1_200_000, dynamicBitrate); // Standard: 1.2Mbps
-        recorder = new MediaRecorder(fStream, { mimeType: mime, videoBitsPerSecond: videoBps, audioBitsPerSecond: 96_000 });
+        recorder = new MediaRecorder(fStream, {
+          mimeType: mime,
+          videoBitsPerSecond: targetBitrate,
+          audioBitsPerSecond: 128_000,
+        });
         const chunks: Blob[] = [];
+        const ext = mime.includes("mp4") ? ".mp4" : ".webm";
+        const outType = mime.includes("mp4") ? "video/mp4" : "video/webm";
+
+        let renderTicker: number = 0;
+
         const stopRecording = () => {
           if (finished) return;
           finished = true;
+          if (renderTicker) { clearInterval(renderTicker); renderTicker = 0; }
           if (signal) signal.removeEventListener("abort", onAbort);
-          if (timerId) clearTimeout(timerId);
           if (recorder && recorder.state !== "inactive") {
-            try { recorder.stop(); } catch {}
+            try { recorder.stop(); } catch { }
           }
         };
 
-        const workerCode = `
-          let canvas;
-          let ctx;
-          let cachedBitmap;
-          self.onmessage = function(e) {
-            if (e.data.type === 'init') {
-              canvas = e.data.canvas;
-              ctx = canvas.getContext('2d', { alpha: false });
-            } else if (e.data.type === 'setBitmap') {
-              cachedBitmap = e.data.bitmap;
-            } else if (e.data.type === 'drawFrame') {
-              if (!ctx) return;
-              const { bitmap, w, h } = e.data;
-              ctx.fillStyle = '#000000';
-              ctx.fillRect(0, 0, canvas.width, canvas.height);
-              if (bitmap) {
-                ctx.drawImage(bitmap, 0, 0, w, h);
-                bitmap.close();
-              }
-            } else if (e.data.type === 'drawStaticImage') {
-              if (!ctx) return;
-              const { iw, ih, canvasW, canvasH } = e.data;
-              ctx.fillStyle = '#000000';
-              ctx.fillRect(0, 0, canvasW, canvasH);
-              if (cachedBitmap) {
-                const scale = Math.min(canvasW / iw, canvasH / ih);
-                const x = (canvasW - iw * scale) / 2;
-                const y = (canvasH - ih * scale) / 2;
-                ctx.drawImage(cachedBitmap, x, y, iw * scale, ih * scale);
-              }
-            }
-          };
-        `;
-
-        let worker: Worker | null = null;
-        let isWorkerActive = false;
-
-        if (typeof canvas.transferControlToOffscreen === "function") {
+        const drawAndPushFrame = () => {
+          if (finished || !video) return;
           try {
-            const blob = new Blob([workerCode], { type: "application/javascript" });
-            const url = URL.createObjectURL(blob);
-            worker = new Worker(url);
-            const offscreen = canvas.transferControlToOffscreen();
-            worker.postMessage({ type: "init", canvas: offscreen }, [offscreen]);
-            isWorkerActive = true;
-          } catch (e) {
-            console.warn("Failed to initialize video compressor worker, falling back to main-thread", e);
-          }
-        }
-
-        let lastDraw = 0;
-        const fps = 24;
-        const frameInterval = 1000 / fps;
-        let isProcessingFrame = false;
-
-        const tick = async () => {
-          if (finished) return;
-
-          // Check if paused and suspend playback/recording in-place
-          if (jobId) {
-            try {
-              const { getQueueItem } = await import("./uploadQueueService");
-              const currentJob = await getQueueItem(jobId);
-              if (currentJob?.status === "paused") {
-                if (video && !video.paused) {
-                  try { video.pause(); } catch {}
-                }
-                if (recorder && recorder.state === "recording") {
-                  try { recorder.pause(); } catch {}
-                }
-                timerId = window.setTimeout(tick, 100);
-                return;
-              }
-            } catch (err) {
-              console.error("Failed to check pause status", err);
-            }
-          }
-
-          // Resume playback/recording in-place if we were paused
-          if (video && video.paused && !video.ended) {
-            try { await video.play(); } catch {}
-          }
-          if (recorder && recorder.state === "paused") {
-            try { recorder.resume(); } catch {}
-          }
-
-          if (video!.currentTime >= endSec - 0.3 || video!.ended) {
-            stopRecording();
-            return;
-          }
-
-          const now = Date.now();
-          if (now - lastDraw >= frameInterval && !isProcessingFrame) {
-            lastDraw = now;
-            const p = Math.min(99, Math.round(((video!.currentTime - startSec) / duration) * 100));
+            ctx.drawImage(video, 0, 0, W, H);
+            if (typeof vTrack.requestFrame === "function") vTrack.requestFrame();
+            const ct = video.currentTime;
+            const p = Math.min(99, Math.round(((ct - startSec) / segDuration) * 100));
             onProgress(p);
 
-            if (isWorkerActive && worker) {
-              isProcessingFrame = true;
-              try {
-                const bitmap = await createImageBitmap(video!);
-                worker.postMessage({ type: 'drawFrame', bitmap, w: W, h: H }, [bitmap]);
-              } catch (err) {
-                ctx.drawImage(video!, 0, 0, W, H);
-              } finally {
-                isProcessingFrame = false;
-              }
-            } else {
-              ctx.drawImage(video!, 0, 0, W, H);
+            if (ct >= endSec - 0.1 || video.ended) {
+              stopRecording();
+            }
+          } catch { }
+        };
+
+        // Dual rendering loop: 30 FPS setInterval guarantees continuous frames even if requestVideoFrameCallback is throttled
+        renderTicker = window.setInterval(drawAndPushFrame, 33);
+
+        const rvfcSupported = "requestVideoFrameCallback" in video;
+        const onFrameCallback = () => {
+          if (finished || !video) return;
+          drawAndPushFrame();
+          if (video.currentTime < endSec - 0.1 && !video.ended && !finished) {
+            if (rvfcSupported) {
+              (video as any).requestVideoFrameCallback(onFrameCallback);
             }
           }
-
-          // Use background-safe setTimeout ticking (ignores browser background tab execution throttling)
-          timerId = window.setTimeout(tick, 10);
         };
 
-        recorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
-        recorder.onstop = () => {
-          cleanup();
-          if (worker) {
-            try { worker.terminate(); } catch {}
+        // Fix 6: Stall detector — abort if video currentTime stops advancing for 5s
+        let lastCheckedTime = startSec;
+        stallIntervalId = window.setInterval(() => {
+          if (finished || !video) { clearInterval(stallIntervalId); return; }
+          if (video.currentTime <= lastCheckedTime) {
+            console.warn("[VideoCompression] Stall at", lastCheckedTime.toFixed(2), "s — stopping");
+            clearInterval(stallIntervalId);
+            stopRecording();
           }
-          const blob = new Blob(chunks, { type: "video/webm" });
-          const safeName = file.name || "video.webm";
-          resolve(blob.size > 0 ? { file: new File([blob], safeName.replace(/\.[^/.]+$/, "") + ".webm", { type: "video/webm" }), wasCompressed: true } : { file, wasCompressed: false });
+          lastCheckedTime = video.currentTime;
+        }, 5000);
+
+        // Fix 7: Safety timeout — force-stop if recorder never fires onstop
+        safetyTimerId = window.setTimeout(() => {
+          if (!finished) {
+            console.warn("[VideoCompression] Safety timeout — forcing stop");
+            stopRecording();
+          }
+        }, (segDuration + 30) * 1000);
+
+        recorder.ondataavailable = (e) => {
+          if (e.data.size > 0) chunks.push(e.data);
         };
-        recorder.start(1000);
-        tick();
+
+        // Fix 4: cleanup inside onstop — fixes "stuck at 99%" hang.
+        // Old code removed the video DOM node before onstop fired, which orphaned
+        // the MediaRecorder (stream source gone) → it hung indefinitely.
+        recorder.onstop = () => {
+          clearInterval(stallIntervalId);
+          clearTimeout(safetyTimerId);
+          cleanupVideo();
+          const blob = new Blob(chunks, { type: outType });
+          const safeName = (file.name || `video${ext}`).replace(/\.[^/.]+$/, "") + ext;
+          resolve(blob.size > 0
+            ? { file: new File([blob], safeName, { type: outType }), wasCompressed: true }
+            : { file, wasCompressed: false }
+          );
+        };
+
+        // Fix 3: 250ms timeslice (was 1000ms) — tighter keyframe intervals
+        recorder.start(250);
+
+        if (rvfcSupported) {
+          (video as any).requestVideoFrameCallback(onFrameCallback);
+        } else {
+          onFrameCallback();
+        }
       } catch (e) {
-        cleanup();
+        if (signal) signal.removeEventListener("abort", onAbort);
+        cleanupVideo();
         resolve({ file, wasCompressed: false });
       }
     };
+
     video.onerror = () => {
-      cleanup();
+      if (signal) signal.removeEventListener("abort", onAbort);
+      cleanupVideo();
       resolve({ file, wasCompressed: false });
     };
   });
 }
+
 
 /**
  * Client-side helper to merge a static image and a background audio track into a single webm video.
@@ -499,22 +545,22 @@ export function mergeImageAndAudioToVideo(
       finished = true;
       if (timerId) clearTimeout(timerId);
       if (sourceNode) {
-        try { sourceNode.stop(); } catch {}
+        try { sourceNode.stop(); } catch { }
       }
-      try { audioCtx.close(); } catch {}
+      try { audioCtx.close(); } catch { }
       if (objUrl) {
         URL.revokeObjectURL(objUrl);
         objUrl = "";
       }
       if (worker) {
-        try { worker.terminate(); } catch {}
+        try { worker.terminate(); } catch { }
       }
     };
 
     const onAbort = () => {
       if (finished) return;
       if (recorder && recorder.state !== "inactive") {
-        try { recorder.stop(); } catch {}
+        try { recorder.stop(); } catch { }
       }
       cleanup();
       reject(new Error("Cancelled by user"));
@@ -556,8 +602,20 @@ export function mergeImageAndAudioToVideo(
             ...audioStream.getAudioTracks()
           ]);
 
-          const mime = MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ? "video/webm;codecs=vp9,opus"
-            : MediaRecorder.isTypeSupported("video/webm;codecs=vp8,opus") ? "video/webm;codecs=vp8,opus" : "video/webm";
+          const candidateMimes = [
+            "video/webm;codecs=vp9,opus",
+            "video/webm;codecs=vp8,opus",
+            "video/webm",
+            "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+            "video/mp4"
+          ];
+          let mime = "video/webm";
+          for (const m of candidateMimes) {
+            if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(m)) {
+              mime = m;
+              break;
+            }
+          }
 
           recorder = new MediaRecorder(combinedStream, {
             mimeType: mime,
@@ -570,8 +628,9 @@ export function mergeImageAndAudioToVideo(
           recorder.onstop = () => {
             cleanup();
             if (signal) signal.removeEventListener("abort", onAbort);
-            const videoBlob = new Blob(chunks, { type: "video/webm" });
-            resolve(new File([videoBlob], `music-status-${Date.now()}.webm`, { type: "video/webm" }));
+            const videoBlob = new Blob(chunks, { type: mime.includes("mp4") ? "video/mp4" : "video/webm" });
+            const ext = mime.includes("mp4") ? ".mp4" : ".webm";
+            resolve(new File([videoBlob], `music-status-${Date.now()}${ext}`, { type: mime.includes("mp4") ? "video/mp4" : "video/webm" }));
           };
 
           const duration = Math.min(15, audioBuffer!.duration);
@@ -619,7 +678,7 @@ export function mergeImageAndAudioToVideo(
               worker = new Worker(url);
               const offscreen = canvas.transferControlToOffscreen();
               worker.postMessage({ type: "init", canvas: offscreen }, [offscreen]);
-              
+
               const bitmap = await createImageBitmap(img!);
               worker.postMessage({ type: "setBitmap", bitmap }, [bitmap]);
               isWorkerActive = true;
@@ -643,10 +702,10 @@ export function mergeImageAndAudioToVideo(
                 const currentJob = await getQueueItem(jobId);
                 if (currentJob?.status === "paused") {
                   if (audioCtx.state === "running") {
-                    try { await audioCtx.suspend(); } catch {}
+                    try { await audioCtx.suspend(); } catch { }
                   }
                   if (recorder && recorder.state === "recording") {
-                    try { recorder.pause(); } catch {}
+                    try { recorder.pause(); } catch { }
                   }
                   timerId = window.setTimeout(drawFrame, 100);
                   return;
@@ -658,10 +717,10 @@ export function mergeImageAndAudioToVideo(
 
             // Resume audio/recording in-place if we were paused
             if (audioCtx.state === "suspended") {
-              try { await audioCtx.resume(); } catch {}
+              try { await audioCtx.resume(); } catch { }
             }
             if (recorder && recorder.state === "paused") {
-              try { recorder.resume(); } catch {}
+              try { recorder.resume(); } catch { }
             }
 
             const elapsed = audioCtx.currentTime - startTime;

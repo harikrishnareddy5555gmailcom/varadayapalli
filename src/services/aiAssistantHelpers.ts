@@ -399,8 +399,8 @@ Routing you to the Discussions screen now...
   ])) {
     return {
       text: language === "te"
-        ? `గ్రామంలో తాజా వార్తలు, ప్రకటనలు మరియు అప్డేట్లను మీరు **గ్రామ ఫీడ్ (Village Feed)** లో చూడవచ్చు. అక్కడ మేంబర్లు పంచుకున్న అనౌన్స్మెంట్లు మరియు పోస్టులు చూడవచ్చు.\n\nమిమ్మల్ని ఫీడ్ పేజీకి తీసుకెళుతున్నాను...\n\`\`\`json\n{\n  "action": "NAVIGATE",\n  "data": {\n    "page": "feed"\n  }\n}\n\`\`\``
-        : `The latest village news, posts, and announcements are available in the **Village Feed**. Members share updates, notices, and events there.\n\nTaking you to the Feed now...\n\`\`\`json\n{\n  "action": "NAVIGATE",\n  "data": {\n    "page": "feed"\n  }\n}\n\`\`\``,
+        ? `గ్రామంలో తాజా వార్తలు, ప్రకటనలు మరియు అప్డేట్లను మీరు **గ్రామ అప్‌డేట్లు (Village Updates)** లో చూడవచ్చు. అక్కడ మేంబర్లు పంచుకున్న అనౌన్స్మెంట్లు మరియు పోస్టులు చూడవచ్చు.\n\nమిమ్మల్ని అప్‌డేట్స్ పేజీకి తీసుకెళుతున్నాను...\n\`\`\`json\n{\n  "action": "NAVIGATE",\n  "data": {\n    "page": "feed"\n  }\n}\n\`\`\``
+        : `The latest village news, posts, and announcements are available in the **Village Updates**. Members share updates, notices, and events there.\n\nTaking you to the Updates now...\n\`\`\`json\n{\n  "action": "NAVIGATE",\n  "data": {\n    "page": "feed"\n  }\n}\n\`\`\``,
       actionData: {
         action: "NAVIGATE",
         data: { page: "feed" }

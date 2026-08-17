@@ -8,18 +8,18 @@ export interface CompressOptions {
 
 /**
  * Compresses an image file before uploading.
- * Targets ~300KB for regular images, ~100KB for avatars.
+ * Targets ~300KB for regular images, ~100KB for avatars, ~800KB for HD status.
  */
 export async function compressImage(file: File, preset: 'avatar' | 'post' | 'memory' | 'proof' | 'status' = 'post'): Promise<File> {
   // Only compress image files
   if (!file.type.startsWith('image/')) return file;
 
   const presetOptions: Record<string, CompressOptions> = {
-    avatar: { maxSizeMB: 0.15, maxWidthOrHeight: 400 },
-    post:   { maxSizeMB: 0.5,  maxWidthOrHeight: 1200 },
-    memory: { maxSizeMB: 0.6,  maxWidthOrHeight: 1600 },
-    proof:  { maxSizeMB: 0.8,  maxWidthOrHeight: 1800 },
-    status: { maxSizeMB: 3.0,  maxWidthOrHeight: 4096 }, // WhatsApp-quality: near-original
+    avatar: { maxSizeMB: 0.15, maxWidthOrHeight: 400,  quality: 0.80 },
+    post:   { maxSizeMB: 0.5,  maxWidthOrHeight: 1200, quality: 0.82 },
+    memory: { maxSizeMB: 0.6,  maxWidthOrHeight: 1600, quality: 0.85 },
+    proof:  { maxSizeMB: 0.8,  maxWidthOrHeight: 1800, quality: 0.85 },
+    status: { maxSizeMB: 1.2,  maxWidthOrHeight: 2160, quality: 0.88 }, // HD visual quality, optimal 2160p bounds
   };
 
   const opts = presetOptions[preset];
@@ -30,11 +30,11 @@ export async function compressImage(file: File, preset: 'avatar' | 'post' | 'mem
       maxWidthOrHeight: opts.maxWidthOrHeight,
       useWebWorker: true,
       fileType: 'image/webp',
-      initialQuality: preset === 'status' ? 0.92 : 0.82,
+      initialQuality: opts.quality ?? 0.85,
     });
     return compressed;
   } catch {
-    // If compression fails, return original
+    // If compression fails, return original file safely
     return file;
   }
 }
@@ -42,7 +42,7 @@ export async function compressImage(file: File, preset: 'avatar' | 'post' | 'mem
 /**
  * Compresses multiple images in parallel
  */
-export async function compressImages(files: File[], preset: 'avatar' | 'post' | 'memory' | 'proof' = 'post'): Promise<File[]> {
+export async function compressImages(files: File[], preset: 'avatar' | 'post' | 'memory' | 'proof' | 'status' = 'post'): Promise<File[]> {
   return Promise.all(files.map(f => compressImage(f, preset)));
 }
 

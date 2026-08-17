@@ -1715,7 +1715,7 @@ const CreatePost: React.FC = () => {
   const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
   const { data: notificationSettings } = useVillageNotificationSettings();
-  const feedDisplayName = notificationSettings?.feed_display_name || 'Village Feed';
+  const feedDisplayName = notificationSettings?.feed_display_name || 'Village Updates';
 
   const isAdmin = role === 'admin' || role === 'super_admin' || role === 'moderator';
 
@@ -2162,11 +2162,24 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
 
   const deleteMutation = useMutation({
     mutationFn: async () => {
-      const { error } = await (supabase as any)
-        .from('posts')
-        .update({ is_deleted: true })
-        .eq('id', post.id);
-      if (error) throw error;
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error('Please sign in again.');
+
+      const { data, error } = await supabase.functions.invoke('post-delete', {
+        body: { postId: post.id, action: 'soft_delete' },
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+
+      if (error) {
+        // Fallback to direct client update if edge function is unreachable
+        const { error: sbErr } = await (supabase as any)
+          .from('posts')
+          .update({ is_deleted: true })
+          .eq('id', post.id);
+        if (sbErr) throw sbErr;
+      } else if (data?.error) {
+        throw new Error(data.error);
+      }
     },
     onSuccess: () => {
       setShowDeleteConfirm(false);
@@ -3009,7 +3022,7 @@ const FeedPage: React.FC = () => {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const { data: notificationSettings } = useVillageNotificationSettings();
-  const feedDisplayName = notificationSettings?.feed_display_name || 'Village Feed';
+  const feedDisplayName = notificationSettings?.feed_display_name || 'Village Updates';
 
   useEffect(() => {
     const unregister = registerOfflineSync(queryClient, () => currentVillage?.id);
@@ -3103,11 +3116,23 @@ const FeedPage: React.FC = () => {
 
   const restorePostMutation = useMutation({
     mutationFn: async (postId: string) => {
-      const { error } = await (supabase as any)
-        .from('posts')
-        .update({ is_deleted: false })
-        .eq('id', postId);
-      if (error) throw error;
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error('Please sign in again.');
+
+      const { data, error } = await supabase.functions.invoke('post-delete', {
+        body: { postId, action: 'restore' },
+        headers: { Authorization: `Bearer ${session.access_token}` },
+      });
+
+      if (error) {
+        const { error: sbErr } = await (supabase as any)
+          .from('posts')
+          .update({ is_deleted: false })
+          .eq('id', postId);
+        if (sbErr) throw sbErr;
+      } else if (data?.error) {
+        throw new Error(data.error);
+      }
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['posts', currentVillage?.id] });

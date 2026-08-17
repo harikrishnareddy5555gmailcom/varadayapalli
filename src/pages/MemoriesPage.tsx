@@ -2700,32 +2700,56 @@ function FloatingUploadPanel({ jobs, onRemove, onCancelJob, onRetryJob }: {
 //     </div>
 //   );
 // }
+function VideoThumbnailFrame({ url, width, className = "" }: { url: string; width: number; className?: string }) {
+  const [err, setErr] = useState(false);
+  if (err) {
+    return (
+      <video
+        src={url}
+        className={`w-full h-full object-cover opacity-80 ${className}`}
+        muted
+        preload="metadata"
+        playsInline
+      />
+    );
+  }
+  return (
+    <img
+      src={getVideoThumbnailUrl(url, width)}
+      alt="Video preview"
+      className={`w-full h-full object-cover opacity-80 ${className}`}
+      loading={IS_NATIVE_APP ? "eager" : "lazy"}
+      decoding="async"
+      onError={() => setErr(true)}
+    />
+  );
+}
+
 function MediaThumb({ item, onClick, className = "" }: { item: LightboxItem; onClick: () => void; className?: string }) {
   return (
     <div className={`relative overflow-hidden cursor-pointer group bg-gray-100 dark:bg-gray-800 ${className}`} onClick={onClick}>
       {item.type === "video" ? (
-        <><img
-          src={getVideoThumbnailUrl(item.url, 400)}
-          alt="Video preview"
-          className="w-full h-full object-cover opacity-80"
-          loading={IS_NATIVE_APP ? "eager" : "lazy"}
-          decoding="async"
-        />
-        {/* //<video src={item.url} className="w-full h-full object-cover opacity-80" muted preload="metadata" playsInline /> */}
-        <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/35 transition-colors">
-          <div className="w-10 h-10 rounded-full bg-white/90 shadow-lg flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={16} className="text-gray-800 ml-0.5" /></div>
-        </div></>
+        <>
+          <VideoThumbnailFrame url={item.url} width={400} className="group-hover:scale-105 transition-transform duration-300" />
+          <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/35 transition-colors">
+            <div className="w-10 h-10 rounded-full bg-white/90 shadow-lg flex items-center justify-center group-hover:scale-110 transition-transform">
+              <Play size={16} className="text-gray-800 ml-0.5" />
+            </div>
+          </div>
+        </>
       ) : (
-        <><img
-          src={getOptimizedImageUrl(item.url, 400)}
-          alt=""
-          className="block w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-          loading={IS_NATIVE_APP ? "eager" : "lazy"}
-          decoding="async"
-          referrerPolicy="no-referrer"
-        />
-        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
-        <ZoomIn size={14} className="absolute bottom-1.5 right-1.5 text-white opacity-0 group-hover:opacity-90 drop-shadow transition-opacity" /></>
+        <>
+          <img
+            src={getOptimizedImageUrl(item.url, 400)}
+            alt=""
+            className="block w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            loading={IS_NATIVE_APP ? "eager" : "lazy"}
+            decoding="async"
+            referrerPolicy="no-referrer"
+          />
+          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
+          <ZoomIn size={14} className="absolute bottom-1.5 right-1.5 text-white opacity-0 group-hover:opacity-90 drop-shadow transition-opacity" />
+        </>
       )}
     </div>
   );
@@ -3019,39 +3043,53 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DELETED MEDIA GRID & CARD
+// MEDIA COLLAGE GRID & DELETED CARD
 // ─────────────────────────────────────────────────────────────────────────────
 
-function DeletedMediaGrid({
+function MediaCollageGrid({
   mediaItems,
   onOpenLightbox,
+  renderMediaDeleteButton,
 }: {
   mediaItems: LightboxItem[];
   onOpenLightbox: (items: LightboxItem[], index: number) => void;
+  renderMediaDeleteButton?: (url: string) => React.ReactNode;
 }) {
   if (!mediaItems.length) return null;
 
   if (mediaItems.length === 1) {
     const item = mediaItems[0];
     return (
-      <div className="rounded-xl overflow-hidden cursor-pointer relative group aspect-video bg-black dark:bg-gray-900" onClick={() => onOpenLightbox(mediaItems, 0)}>
+      <div
+        className="rounded-xl overflow-hidden cursor-pointer relative group aspect-video bg-black dark:bg-gray-900"
+        onClick={() => onOpenLightbox(mediaItems, 0)}
+      >
+        {renderMediaDeleteButton?.(item.url)}
         {item.type === "video" ? (
-          <><img src={getVideoThumbnailUrl(item.url, 600)} alt="" className="w-full h-full object-cover opacity-80" loading={IS_NATIVE_APP ? "eager" : "lazy"} decoding="async" />
-          <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/35 transition-colors">
-            <div className="w-12 h-12 rounded-full bg-white/90 shadow-2xl flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={20} className="text-gray-800 ml-0.5" /></div>
-          </div></>
+          <>
+            <VideoThumbnailFrame url={item.url} width={600} className="group-hover:scale-[1.02] transition-transform duration-500" />
+            <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/35 transition-colors">
+              <div className="w-14 h-14 rounded-full bg-white/90 shadow-2xl flex items-center justify-center group-hover:scale-110 transition-transform">
+                <Play size={24} className="text-gray-800 ml-0.5" />
+              </div>
+            </div>
+          </>
         ) : (
-          <><img
-            src={getOptimizedImageUrl(item.url, 600)}
-            alt=""
-            className="block w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
-            loading={IS_NATIVE_APP ? "eager" : "lazy"}
-            decoding="async"
-            referrerPolicy="no-referrer"
-          />
-          <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors flex items-end justify-end p-2">
-            <div className="bg-black/40 text-white rounded-full p-1.5 opacity-0 group-hover:opacity-100 transition-opacity"><ZoomIn size={13} /></div>
-          </div></>
+          <>
+            <img
+              src={getOptimizedImageUrl(item.url, 600)}
+              alt=""
+              className="block w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500"
+              loading={IS_NATIVE_APP ? "eager" : "lazy"}
+              decoding="async"
+              referrerPolicy="no-referrer"
+            />
+            <div className="absolute inset-0 bg-black/0 group-hover:bg-black/5 transition-colors flex items-end justify-end p-2">
+              <div className="bg-black/40 text-white rounded-full p-1.5 opacity-0 group-hover:opacity-100 transition-opacity">
+                <ZoomIn size={13} />
+              </div>
+            </div>
+          </>
         )}
       </div>
     );
@@ -3062,6 +3100,7 @@ function DeletedMediaGrid({
       <div className="grid grid-cols-2 gap-1 rounded-xl overflow-hidden h-60">
         {mediaItems.map((item, i) => (
           <div key={item.url} className="relative h-full">
+            {renderMediaDeleteButton?.(item.url)}
             <MediaThumb item={item} className="h-full" onClick={() => onOpenLightbox(mediaItems, i)} />
           </div>
         ))}
@@ -3073,10 +3112,12 @@ function DeletedMediaGrid({
     return (
       <div className="grid grid-cols-12 grid-rows-2 gap-1 rounded-xl overflow-hidden h-72">
         <div className="relative col-span-7 row-span-2 h-full">
+          {renderMediaDeleteButton?.(mediaItems[0].url)}
           <MediaThumb item={mediaItems[0]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 0)} />
         </div>
         {mediaItems.slice(1).map((item, i) => (
           <div key={item.url} className="relative col-span-5 h-full">
+            {renderMediaDeleteButton?.(item.url)}
             <MediaThumb item={item} className="h-full" onClick={() => onOpenLightbox(mediaItems, i + 1)} />
           </div>
         ))}
@@ -3088,15 +3129,19 @@ function DeletedMediaGrid({
     return (
       <div className="grid grid-cols-12 grid-rows-6 gap-1 rounded-xl overflow-hidden h-80">
         <div className="relative col-start-1 col-span-7 row-start-1 row-span-6 h-full">
+          {renderMediaDeleteButton?.(mediaItems[0].url)}
           <MediaThumb item={mediaItems[0]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 0)} />
         </div>
         <div className="relative col-start-8 col-span-5 row-start-1 row-span-2 h-full">
+          {renderMediaDeleteButton?.(mediaItems[1].url)}
           <MediaThumb item={mediaItems[1]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 1)} />
         </div>
         <div className="relative col-start-8 col-span-2 row-start-3 row-span-4 h-full">
+          {renderMediaDeleteButton?.(mediaItems[2].url)}
           <MediaThumb item={mediaItems[2]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 2)} />
         </div>
         <div className="relative col-start-10 col-span-3 row-start-3 row-span-4 h-full">
+          {renderMediaDeleteButton?.(mediaItems[3].url)}
           <MediaThumb item={mediaItems[3]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 3)} />
         </div>
       </div>
@@ -3109,18 +3154,23 @@ function DeletedMediaGrid({
   return (
     <div className="grid grid-cols-12 grid-rows-6 gap-1 rounded-xl overflow-hidden h-80">
       <div className="relative col-start-1 col-span-7 row-start-1 row-span-6 h-full">
+        {renderMediaDeleteButton?.(visibleItems[0].url)}
         <MediaThumb item={visibleItems[0]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 0)} />
       </div>
       <div className="relative col-start-8 col-span-5 row-start-1 row-span-2 h-full">
+        {renderMediaDeleteButton?.(visibleItems[1].url)}
         <MediaThumb item={visibleItems[1]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 1)} />
       </div>
       <div className="relative col-start-8 col-span-2 row-start-3 row-span-2 h-full">
+        {renderMediaDeleteButton?.(visibleItems[2].url)}
         <MediaThumb item={visibleItems[2]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 2)} />
       </div>
       <div className="relative col-start-10 col-span-3 row-start-3 row-span-2 h-full">
+        {renderMediaDeleteButton?.(visibleItems[3].url)}
         <MediaThumb item={visibleItems[3]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 3)} />
       </div>
       <div className="relative col-start-8 col-span-5 row-start-5 row-span-2 h-full">
+        {renderMediaDeleteButton?.(visibleItems[4].url)}
         <MediaThumb item={visibleItems[4]} className="h-full" onClick={() => onOpenLightbox(mediaItems, 4)} />
         {hiddenCount > 0 && (
           <div
@@ -3148,92 +3198,87 @@ function DeletedMemoryCard({
   onOpenLightbox: (items: LightboxItem[], index: number) => void;
 }) {
   const mediaItems: LightboxItem[] = (memory.image_urls ?? []).map((url) => ({ url, type: isVideo(url) ? "video" : "image" }));
+  const photoCount = mediaItems.filter((m) => m.type === "image").length;
+  const videoCount = mediaItems.filter((m) => m.type === "video").length;
   const deletedByName = memory.deleted_by_profile?.full_name ?? "Unknown user";
   const deletedAtLabel = memory.deleted_at
     ? formatDistanceToNow(new Date(memory.deleted_at), { addSuffix: true })
     : "recently";
 
   return (
-    <div className="overflow-hidden rounded-2xl border border-red-100 bg-white shadow-sm dark:border-red-950/40 dark:bg-gray-800">
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between border-b border-red-100 bg-red-50/80 px-4 py-3 dark:border-red-950/40 dark:bg-red-950/20">
-        <div>
-          <p className="text-sm font-bold text-red-700 dark:text-red-300">Deleted Memory</p>
-          <p className="text-[11px] text-red-500 dark:text-red-400">
-            Deleted by {deletedByName} {deletedAtLabel}
-          </p>
+    <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm overflow-hidden border border-red-100 dark:border-red-950/40 transition-shadow hover:shadow-md">
+      {/* Top Banner Header */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-red-100 bg-red-50/80 px-3 sm:px-4 py-2.5 dark:border-red-950/40 dark:bg-red-950/20">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse flex-shrink-0" />
+          <div className="min-w-0">
+            <p className="text-xs font-extrabold text-red-700 dark:text-red-300 truncate">Deleted Memory</p>
+            <p className="text-[10px] text-red-500/90 dark:text-red-400 truncate">
+              Deleted by <span className="font-semibold">{deletedByName}</span> · {deletedAtLabel}
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 flex-wrap w-full sm:w-auto justify-start sm:justify-end">
+        <div className="flex items-center gap-1.5 flex-wrap w-full sm:w-auto justify-end">
           {mediaItems.length > 0 && (
             <button
               onClick={() => onOpenLightbox(mediaItems, 0)}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-white px-2.5 py-1.5 text-xs font-bold text-red-600 transition-colors hover:bg-red-50 dark:border-red-900/50 dark:bg-gray-900 dark:text-red-300 dark:hover:bg-red-950/30"
+              className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-white px-2.5 py-1 text-[11px] sm:text-xs font-bold text-red-600 transition-colors hover:bg-red-50 dark:border-red-900/50 dark:bg-gray-900 dark:text-red-300 shadow-sm active:scale-95"
             >
-              <Maximize2 size={12} />
-              View
+              <Maximize2 size={11} />
+              <span>View</span>
             </button>
           )}
           <button
             onClick={() => onRestore(memory.id)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-500 px-2.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-emerald-600"
+            className="inline-flex items-center gap-1 rounded-xl bg-emerald-500 px-2.5 py-1 text-[11px] sm:text-xs font-bold text-white transition-colors hover:bg-emerald-600 shadow-sm active:scale-95"
           >
-            <RotateCcw size={12} />
-            Restore
+            <RotateCcw size={11} />
+            <span>Restore</span>
           </button>
           <button
             onClick={() => onPermanentDelete(memory.id)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-red-500 px-2.5 py-1.5 text-xs font-bold text-white transition-colors hover:bg-red-600"
+            className="inline-flex items-center gap-1 rounded-xl bg-red-600 px-2.5 py-1 text-[11px] sm:text-xs font-bold text-white transition-colors hover:bg-red-700 shadow-sm active:scale-95"
           >
-            <Trash2 size={12} />
+            <Trash2 size={11} />
             <span>Delete<span className="hidden sm:inline"> Permanently</span></span>
           </button>
         </div>
       </div>
 
-      <div className="space-y-3 p-4">
-        <div className="flex items-center gap-2.5">
-          <Avatar className="w-10 h-10 ring-2 ring-orange-100 dark:ring-orange-900/40">
-            <AvatarImage src={memory.profiles?.avatar_url ?? ""} />
-            <AvatarFallback className="bg-gradient-to-br from-orange-400 to-rose-500 text-white font-bold text-sm">
-              {memory.profiles?.full_name?.charAt(0)?.toUpperCase() ?? "U"}
-            </AvatarFallback>
-          </Avatar>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100">
-              {memory.profiles?.full_name ?? "Village Member"}
-            </p>
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500">
-              <span>{format(new Date(memory.created_at), "dd MMM yyyy")}</span>
-              {memory.location_tag && <><span>·</span><span className="text-orange-500">{memory.location_tag}</span></>}
+      <div className="p-3 sm:p-4 space-y-3">
+        {/* Author Header */}
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <Avatar className="w-9 h-9 sm:w-10 sm:h-10 ring-2 ring-red-100 dark:ring-red-900/40">
+              <AvatarImage src={memory.profiles?.avatar_url ?? ""} />
+              <AvatarFallback className="bg-gradient-to-br from-orange-400 to-rose-500 text-white font-bold text-sm">
+                {memory.profiles?.full_name?.charAt(0)?.toUpperCase() ?? "U"}
+              </AvatarFallback>
+            </Avatar>
+            <div>
+              <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 leading-tight">
+                {memory.profiles?.full_name ?? "Village Member"}
+              </p>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-400 dark:text-gray-500 mt-0.5">
+                <span>{format(new Date(memory.created_at), "dd MMM yyyy")}</span>
+                {memory.location_tag && <><span>·</span><MapPin size={9} /><span className="text-orange-500 font-medium">{memory.location_tag}</span></>}
+                {photoCount > 0 && <span className="flex items-center gap-0.5 bg-gray-100 dark:bg-gray-700 rounded-full px-1.5 py-0.5"><ImageIcon size={8} className="text-gray-500" /> {photoCount}</span>}
+                {videoCount > 0 && <span className="flex items-center gap-0.5 bg-blue-50 dark:bg-blue-950/40 text-blue-500 rounded-full px-1.5 py-0.5"><VideoIcon size={8} /> {videoCount}</span>}
+              </div>
             </div>
           </div>
         </div>
 
         {memory.caption && (
-          <p className="whitespace-pre-wrap text-sm leading-relaxed text-gray-700 dark:text-gray-200">
+          <p className="text-sm text-gray-800 dark:text-gray-200 leading-relaxed whitespace-pre-wrap">
             {memory.caption}
           </p>
         )}
 
+        {/* Media Collage Grid */}
         {mediaItems.length > 0 && (
-          <DeletedMediaGrid mediaItems={mediaItems} onOpenLightbox={onOpenLightbox} />
+          <MediaCollageGrid mediaItems={mediaItems} onOpenLightbox={onOpenLightbox} />
         )}
-
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-400 dark:text-gray-500 pt-1">
-          {mediaItems.length > 1 ? (
-            <p>Contains {mediaItems.length} files</p>
-          ) : (
-            <span>{mediaItems.length === 1 ? "1 file attached" : "No media attached"}</span>
-          )}
-          {mediaItems.length > 0 && (
-            <button
-              onClick={() => onOpenLightbox(mediaItems, 0)}
-              className="inline-flex items-center gap-1 font-semibold text-orange-500 transition-colors hover:text-orange-600"
-            >
-              <Maximize2 size={12} />
-              View media
-            </button>
-          )}
-        </div>
       </div>
     </div>
   );
@@ -4299,17 +4344,9 @@ export default function MemoriesPage() {
 
       throw error;
     },
-    onSuccess: (result) => {
+    onSuccess: () => {
       qc.invalidateQueries({queryKey: ["memories", currentVillage?.id]});
-      if (result.mode === "hard") {
-        toast.success("Deleted from database. Run the memories soft-delete migration to enable deleted section.");
-        return;
-      }
-      if (result.mode === "soft-fallback") {
-        toast.success("Moved to deleted memories");
-        return;
-      }
-      toast.success(isSuperAdmin ? "Moved to deleted memories" : "Memory removed from the feed");
+      toast.success("Memory deleted");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -4334,7 +4371,7 @@ export default function MemoriesPage() {
         if (!updateError) return;
 
         if (isMissingSoftDeleteColumns(updateError)) {
-          throw new Error("Restore is not available until the memories soft-delete migration is deployed.");
+          throw new Error("Restore is not available.");
         }
 
         throw updateError;
@@ -4390,7 +4427,7 @@ export default function MemoriesPage() {
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
-      toast.success("Media removed from post");
+      toast.success("Media deleted");
     },
     onError: (e: Error, _vars, ctx) => {
       if (ctx?.prev) qc.setQueryData(["memories", currentVillage?.id], ctx.prev);
@@ -4425,16 +4462,16 @@ export default function MemoriesPage() {
   },
   onSuccess: () => {
     qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
-    toast.success("Memory permanently deleted from Cloudinary and database");
+    toast.success("Memory deleted");
   },
-  onError: (e: Error) => toast.error(toEdgeFunctionErrorMessage(e), { duration: 8000 }),
+  onError: (e: Error) => toast.error("Unable to delete memory. Please try again."),
 });
 
   const requestPostDelete = useCallback((memoryId: string) => {
     setDeleteConfirm({
-      title: "Delete this post?",
-      description: "This will  delete from  memories.",
-      confirmLabel: "Delete Post",
+      title: "Delete memory?",
+      description: "Are you sure you want to delete this memory?",
+      confirmLabel: "Delete",
       confirmClassName: "bg-red-600 hover:bg-red-700",
       onConfirm: () => deleteMutation.mutate(memoryId),
     });
@@ -4442,9 +4479,9 @@ export default function MemoriesPage() {
 
   const requestMediaDelete = useCallback((memoryId: string, mediaUrl: string) => {
     setDeleteConfirm({
-      title: "Delete this media?",
-      description: "Only this image/video will be removed from the post.",
-      confirmLabel: "Delete Media",
+      title: "Delete media?",
+      description: "Are you sure you want to delete this file?",
+      confirmLabel: "Delete",
       confirmClassName: "bg-red-600 hover:bg-red-700",
       onConfirm: () => deleteMediaMutation.mutate({ memoryId, mediaUrl }),
     });
@@ -4452,9 +4489,9 @@ export default function MemoriesPage() {
 
   const requestPermanentDelete = useCallback((memoryId: string) => {
     setDeleteConfirm({
-      title: "Delete permanently?",
-      description: "This cannot be undone.",
-      confirmLabel: "Delete Permanently",
+      title: "Delete memory?",
+      description: "Are you sure you want to delete this memory?",
+      confirmLabel: "Delete",
       confirmClassName: "bg-red-600 hover:bg-red-700",
       onConfirm: () => permanentDeleteMutation.mutate(memoryId),
     });
@@ -4565,18 +4602,18 @@ export default function MemoriesPage() {
 
         {/* HEADER */}
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3 min-w-0">
             <div className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-gradient-to-br from-orange-400 to-rose-500 flex items-center justify-center shadow-lg shadow-orange-200/60 dark:shadow-orange-900/30 flex-shrink-0">
               <BookHeart size={20} className="text-white" />
             </div>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-extrabold text-gray-900 dark:text-gray-50 leading-tight" style={{ fontFamily: "'Georgia', serif", letterSpacing: "-0.02em" }}>
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-extrabold text-gray-900 dark:text-gray-50 leading-tight truncate" style={{ fontFamily: "'Georgia', serif", letterSpacing: "-0.02em" }}>
                 {t('villageMemories')}
               </h1>
-              <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">{t('shareMoments')}</p>
+              <p className="text-xs text-gray-400 dark:text-gray-500 mt-0.5 truncate">{t('shareMoments')}</p>
             </div>
           </div>
-          <div className="flex flex-col items-start sm:items-end gap-1.5 flex-shrink-0">
+          <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 w-full sm:w-auto">
             <div className="flex gap-1.5 flex-wrap">
               <div className="flex items-center gap-1 bg-white dark:bg-gray-800 border border-gray-100 dark:border-gray-700 rounded-xl px-2 py-1.5 shadow-sm">
                 <ImageIcon size={10} className="text-orange-400" />

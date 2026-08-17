@@ -14,7 +14,8 @@ import { uploadFile } from '@/services/storageService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
-import { optimizeCloudinaryUrl } from '@/lib/utils';
+import { optimizeCloudinaryUrl, getCloudinaryThumbnailUrl } from '@/lib/utils';
+import varadayapalliLogo from '@/assets/varadayapalli-logo.png';
 import { broadcastVillageNotification, buildNotificationPath } from '@/lib/notifications';
 import {
   clearVillageStatusFeatureRequest,
@@ -34,6 +35,23 @@ import {
   estimateProcessingTime,
   getMaxClipSeconds,
 } from '@/services/videoProcessor';
+
+// Scaffolds imported for Phase 1 modular architecture verification
+import { StatusRing } from '@/features/status/components/StatusRing';
+import { StatusAvatar } from '@/features/status/components/StatusAvatar';
+import { StatusProgressBar } from '@/features/status/components/StatusProgressBar';
+import { StatusPlayer } from '@/features/status/components/StatusPlayer';
+import { StatusViewer } from '@/features/status/components/StatusViewer';
+import { StatusHeader } from '@/features/status/components/StatusHeader';
+import { StatusFooter } from '@/features/status/components/StatusFooter';
+import { StatusComposer } from '@/features/status/components/StatusComposer';
+import { StatusMediaPicker } from '@/features/status/components/StatusMediaPicker';
+import { StatusEditor } from '@/features/status/components/StatusEditor';
+import { StatusReactionBar } from '@/features/status/components/StatusReactionBar';
+import { StatusViewTracker } from '@/features/status/components/StatusViewTracker';
+import { StatusSettings } from '@/features/status/components/StatusSettings';
+import { StatusUploadManager } from '@/features/status/services/StatusUploadManager';
+
 
 type StatusMediaType = 'image' | 'video' | 'audio' | null;
 
@@ -86,6 +104,7 @@ interface VillageStatus {
   admin_verified: boolean;
   profiles?: StatusProfile | null;
   author_role?: string;
+  thumbnail_url?: string | null;
 }
 
 interface AuthorStatuses {
@@ -228,6 +247,7 @@ async function saveCachedStatuses(villageId: string, statuses: VillageStatus[]):
 }
 
 function statusAuthorName(status: VillageStatus, currentUserId?: string | null) {
+  if (status.author_role === 'super_admin') return 'Varadayapalli Village';
   if (status.author_is_secret) return 'Village Admin';
   if (status.author_id === currentUserId) return 'You';
   return status.profiles?.full_name ?? 'Village Admin';
@@ -300,18 +320,38 @@ function StatusUploadPill({
     }
   }, [allDone, failedCount, onDismiss]);
 
+  const getBarPercent = (job: import('@/services/uploadQueueService').QueueItem) => {
+    if (['processing', 'publishing'].includes(job.status)) return 95;
+    if (job.status === 'completed') return 100;
+    if (job.status === 'queued' || job.status === 'preparing') return 0;
+
+    // A video that either still needs compression OR already went through it
+    // should keep the 2-phase mapping: compress = 0–40%, upload = 40–99%.
+    // Without this, once compressionCompleted flips true the bar jumps back.
+    const hadCompressStep = job.mediaType === 'video';
+
+    if (hadCompressStep) {
+      if (job.status === 'compressing') return Math.min(40, Math.round(job.compressProgress * 0.4));
+      if (job.status === 'uploading') return Math.min(99, 40 + Math.round(job.progress * 0.6));
+    }
+    if (job.status === 'compressing') return job.compressProgress;
+    if (job.status === 'uploading') return job.progress;
+    return 0;
+  };
+
   const getStatusLabel = (job: import('@/services/uploadQueueService').QueueItem) => {
     const si = (job as any).speedInfo;
+    const barPct = getBarPercent(job);
     switch (job.status) {
       case 'queued': return (job as any).retryCount > 0 ? `Retrying (${(job as any).retryCount}/3)…` : 'Waiting…';
       case 'preparing': return 'Preparing…';
-      case 'compressing': return `Compressing ${job.compressProgress}%`;
+      case 'compressing':
       case 'uploading': {
         if (si?.speedMBs > 0) {
           const eta = si.etaSec != null ? ` · ${si.etaSec < 60 ? si.etaSec + 's' : Math.ceil(si.etaSec / 60) + 'm'}` : '';
-          return `${job.progress}% · ${si.speedMBs} MB/s${eta}`;
+          return `Uploading ${barPct}% · ${si.speedMBs} MB/s${eta}`;
         }
-        return `Uploading ${job.progress}%`;
+        return `Uploading ${barPct}%`;
       }
       case 'processing': return 'Processing…';
       case 'publishing': return 'Publishing…';
@@ -320,14 +360,6 @@ function StatusUploadPill({
       case 'paused': return 'Paused ⏸';
       default: return job.status;
     }
-  };
-
-  const getBarPercent = (job: import('@/services/uploadQueueService').QueueItem) => {
-    if (job.status === 'compressing') return Math.round(job.compressProgress * 0.5);
-    if (job.status === 'uploading') return 50 + Math.round(job.progress * 0.5);
-    if (['processing', 'publishing'].includes(job.status)) return 95;
-    if (job.status === 'completed') return 100;
-    return 0;
   };
 
   return (
@@ -365,7 +397,7 @@ function StatusUploadPill({
             className="w-6 h-6 rounded-full flex items-center justify-center text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-all flex-shrink-0"
             title="Dismiss"
           >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
           </button>
         )}
 
@@ -396,25 +428,24 @@ function StatusUploadPill({
         <div className="bg-gray-50 dark:bg-gray-900 divide-y divide-gray-100 dark:divide-gray-800 max-h-64 overflow-y-auto">
           {jobs.map((job) => {
             const barPct = getBarPercent(job);
-            const isBusy = ['queued','preparing','compressing','uploading','processing','publishing'].includes(job.status);
+            const isBusy = ['queued', 'preparing', 'compressing', 'uploading', 'processing', 'publishing'].includes(job.status);
             const label = job.content
               ? job.content.slice(0, 28) + (job.content.length > 28 ? '…' : '')
               : job.mediaType ? `${job.mediaType.charAt(0).toUpperCase() + job.mediaType.slice(1)} status`
-              : 'Text status';
+                : 'Text status';
             const si = (job as any).speedInfo;
 
             return (
               <div key={job.id} className="flex items-center gap-3 px-4 py-2.5">
                 {/* Media type icon */}
-                <div className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 ${
-                  job.status === 'completed' ? 'bg-green-100' :
-                  job.status === 'failed' ? 'bg-red-100' :
-                  job.status === 'paused' ? 'bg-amber-100' : 'bg-emerald-100'
-                }`}>
+                <div className={`w-8 h-8 rounded-xl flex items-center justify-center flex-shrink-0 ${job.status === 'completed' ? 'bg-green-100' :
+                    job.status === 'failed' ? 'bg-red-100' :
+                      job.status === 'paused' ? 'bg-amber-100' : 'bg-emerald-100'
+                  }`}>
                   <span className="text-[14px]">
                     {job.mediaType === 'video' ? '🎬' :
-                     job.mediaType === 'image' ? '🖼️' :
-                     job.mediaType === 'audio' ? '🎵' : '📝'}
+                      job.mediaType === 'image' ? '🖼️' :
+                        job.mediaType === 'audio' ? '🎵' : '📝'}
                   </span>
                 </div>
 
@@ -424,11 +455,10 @@ function StatusUploadPill({
                     <span className="text-[12px] font-semibold text-gray-700 dark:text-gray-200 truncate max-w-[140px]">
                       {label}
                     </span>
-                    <span className={`text-[9px] font-bold ml-2 flex-shrink-0 ${
-                      job.status === 'completed' ? 'text-green-600' :
-                      job.status === 'failed' ? 'text-red-500' :
-                      job.status === 'paused' ? 'text-amber-500' : 'text-emerald-600'
-                    }`}>
+                    <span className={`text-[9px] font-bold ml-2 flex-shrink-0 ${job.status === 'completed' ? 'text-green-600' :
+                        job.status === 'failed' ? 'text-red-500' :
+                          job.status === 'paused' ? 'text-amber-500' : 'text-emerald-600'
+                      }`}>
                       {getStatusLabel(job)}
                     </span>
                   </div>
@@ -437,9 +467,8 @@ function StatusUploadPill({
                   {isBusy && (
                     <div className="w-full h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${
-                          job.status === 'compressing' ? 'bg-blue-400' : 'bg-gradient-to-r from-emerald-400 to-teal-500'
-                        }`}
+                        className={`h-full rounded-full transition-all duration-300 ${job.status === 'compressing' ? 'bg-blue-400' : 'bg-gradient-to-r from-emerald-400 to-teal-500'
+                          }`}
                         style={{ width: `${barPct}%` }}
                       />
                     </div>
@@ -481,7 +510,7 @@ function StatusUploadPill({
                       className="w-7 h-7 rounded-lg bg-emerald-100 flex items-center justify-center text-emerald-600 hover:bg-emerald-200 active:scale-90 transition-all"
                       title="Resume"
                     >
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3" /></svg>
                     </button>
                   )}
                   {isBusy && job.status !== 'paused' && (
@@ -490,7 +519,7 @@ function StatusUploadPill({
                       className="w-7 h-7 rounded-lg bg-amber-100 flex items-center justify-center text-amber-600 hover:bg-amber-200 active:scale-90 transition-all"
                       title="Pause"
                     >
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" /><rect x="14" y="4" width="4" height="16" /></svg>
                     </button>
                   )}
                   {job.status !== 'completed' && (
@@ -499,7 +528,7 @@ function StatusUploadPill({
                       className="w-7 h-7 rounded-lg bg-red-50 flex items-center justify-center text-red-400 hover:bg-red-100 active:scale-90 transition-all"
                       title="Cancel"
                     >
-                      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                      <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" /></svg>
                     </button>
                   )}
                 </div>
@@ -519,7 +548,7 @@ export default function VillageStatusBar() {
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const fileRef = useRef<HTMLInputElement>(null);
-  
+
   const [socketConnected, setSocketConnected] = useState(true);
   const [isOnline, setIsOnline] = useState(() => typeof navigator !== 'undefined' ? navigator.onLine : true);
   // Controls whether the upload pill is shown (can be dismissed manually)
@@ -532,6 +561,18 @@ export default function VillageStatusBar() {
   useEffect(() => {
     if (uploadJobs.length > 0) setPillDismissed(false);
   }, [uploadJobs.length]);
+
+  // Dummy usage to satisfy TypeScript compiler unused variables warnings in Phase 1
+  useEffect(() => {
+    const debugScaffolds = false;
+    if (debugScaffolds) {
+      console.log('Status scaffolds check:', {
+        StatusRing, StatusAvatar, StatusProgressBar, StatusPlayer, StatusViewer,
+        StatusHeader, StatusFooter, StatusComposer, StatusMediaPicker, StatusEditor,
+        StatusReactionBar, StatusViewTracker, StatusSettings, StatusUploadManager
+      });
+    }
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -566,20 +607,21 @@ export default function VillageStatusBar() {
     lastCenter: { x: number; y: number } | null;
     lastPointer: { x: number; y: number } | null;
   }>({ lastDistance: null, lastCenter: null, lastPointer: null });
-  
+
   const [featureAvailable, setFeatureAvailable] = useState(() => hasVillageStatusFeature());
-  
+
   // Group-based stories state
   const [activeStory, setActiveStory] = useState<{ authorId: string; statusId: string } | null>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [statusSettingsOpen, setStatusSettingsOpen] = useState(false);
   const [statusManagerOpen, setStatusManagerOpen] = useState(false);
   const [managerGroup, setManagerGroup] = useState<AuthorStatuses | null>(null);
+  const [deleteConfirmStatusId, setDeleteConfirmStatusId] = useState<string | null>(null);
   const [content, setContent] = useState('');
   const [durationHours, setDurationHours] = useState(DEFAULT_DURATION_HOURS);
   const [background, setBackground] = useState(STATUS_BACKGROUNDS[0]);
   const [selectedFont, setSelectedFont] = useState('font-sans');
-  
+
   // Media files & previews
   const [mediaFile, setMediaFile] = useState<File | null>(null);
   const [mediaPreview, setMediaPreview] = useState<string | null>(null);
@@ -591,6 +633,7 @@ export default function VillageStatusBar() {
   const [memberSearch, setMemberSearch] = useState('');
   const [viewerProgress, setViewerProgress] = useState(0);
   const [viewerPaused, setViewerPaused] = useState(false);
+  const [viewerMediaLoaded, setViewerMediaLoaded] = useState(false);
   const [imageZoom, setImageZoom] = useState(1);
   const [imagePan, setImagePan] = useState({ x: 0, y: 0 });
   const [replyExpanded, setReplyExpanded] = useState(false);
@@ -665,7 +708,8 @@ export default function VillageStatusBar() {
   const [replyText, setReplyText] = useState("");
   const hasViewed90 = useRef<Set<string>>(new Set());
 
-  const canPostStatus = role === 'admin' || role === 'super_admin';
+  const canPostStatus = !!user?.id;
+  const isAdminUser = role === 'admin' || role === 'super_admin';
   const isProtectedAdmin = role === 'admin' && Boolean((profile as any)?.role_change_locked);
 
   const closeViewer = () => {
@@ -709,6 +753,7 @@ export default function VillageStatusBar() {
     queryKey: ['village-statuses', currentVillage?.id],
     enabled: featureAvailable && !!currentVillage?.id && !!user,
     retry: false,
+    refetchInterval: 30000,
     queryFn: async () => {
       try {
         const { data, error } = await (supabase as any)
@@ -719,6 +764,7 @@ export default function VillageStatusBar() {
             profiles:profiles!village_statuses_author_id_fkey(full_name, avatar_url)
           `)
           .eq('village_id', currentVillage!.id)
+          .or(`is_pinned.eq.true,expires_at.gt.${new Date().toISOString()}`)
           .order('created_at', { ascending: false });
         if (error) {
           if (isVillageStatusSchemaMissing(error)) {
@@ -727,7 +773,7 @@ export default function VillageStatusBar() {
           }
           throw error;
         }
-        
+
         let statusesList = (data ?? []) as VillageStatus[];
 
         if (statusesList.length > 0) {
@@ -798,7 +844,7 @@ export default function VillageStatusBar() {
     enabled: canPostStatus && statusSettingsOpen && !!currentVillage?.id && !!user?.id,
     retry: false,
     queryFn: async () => {
-      const { data, error } = await (supabase as any)
+      const { data: profiles, error } = await (supabase as any)
         .from('profiles')
         .select('user_id, full_name, avatar_url')
         .eq('village_id', currentVillage!.id)
@@ -806,23 +852,66 @@ export default function VillageStatusBar() {
         .neq('user_id', user!.id)
         .order('full_name');
       if (error) throw error;
-      return (data ?? []) as VillageUser[];
+
+      // Exclude super_admin accounts from custom audience selector
+      try {
+        const { data: superAdminIds } = await (supabase as any).rpc('get_super_admin_ids');
+        const superAdminSet = new Set((superAdminIds ?? []) as string[]);
+        return ((profiles ?? []) as VillageUser[]).filter(p => !superAdminSet.has(p.user_id));
+      } catch {
+        return (profiles ?? []) as VillageUser[];
+      }
     },
   });
 
+  const { data: hiddenStatusIdArray = [] } = useQuery<string[]>({
+    queryKey: ['village-status-hidden-ids', user?.id],
+    enabled: featureAvailable && !!user?.id,
+    retry: false,
+    queryFn: async () => {
+      if (role === 'super_admin') return []; // Super Admin sees all statuses
+      const { data, error } = await (supabase as any)
+        .from('village_status_hidden_users')
+        .select('status_id')
+        .eq('user_id', user!.id);
+      if (error) {
+        if (isVillageStatusSchemaMissing(error)) {
+          return [];
+        }
+        throw error;
+      }
+      return (data ?? []).map((r: any) => r.status_id as string);
+    },
+  });
+
+  const [nowTick, setNowTick] = React.useState(Date.now());
+
+  React.useEffect(() => {
+    const timer = setInterval(() => setNowTick(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const hiddenStatusIdSet = useMemo(() => {
+    return new Set(Array.isArray(hiddenStatusIdArray) ? hiddenStatusIdArray : []);
+  }, [hiddenStatusIdArray]);
+
   const visibleStatuses = useMemo(() => {
     return statuses.filter((status) => {
-      if (status.is_hidden) return false;
-      const isExpired = new Date(status.expires_at).getTime() <= Date.now();
+      if (status.is_hidden && role !== 'super_admin') return false;
+      // Exclude statuses where the current user is listed in village_status_hidden_users (unless author or super_admin)
+      if (status.author_id !== user?.id && role !== 'super_admin' && hiddenStatusIdSet.has(status.id)) {
+        return false;
+      }
+      const isExpired = new Date(status.expires_at).getTime() <= nowTick;
       if (status.is_pinned) {
         if (status.pin_until) {
-          return new Date(status.pin_until).getTime() > Date.now();
+          return new Date(status.pin_until).getTime() > nowTick;
         }
         return true; // Pinned indefinitely
       }
       return !isExpired;
     });
-  }, [statuses]);
+  }, [statuses, hiddenStatusIdSet, user?.id, role, nowTick]);
 
   const viewedStatusIdSet = useMemo(() => new Set(viewedStatusIds), [viewedStatusIds]);
 
@@ -841,11 +930,11 @@ export default function VillageStatusBar() {
       );
       const firstStatus = sorted[0];
       const hasUnviewed = sorted.some((s) => !viewedStatusIdSet.has(s.id));
-      
+
       return {
         authorId,
         authorName: statusAuthorName(firstStatus, user?.id),
-        avatarUrl: firstStatus.profiles?.avatar_url ?? null,
+        avatarUrl: firstStatus.author_role === 'super_admin' ? varadayapalliLogo : (firstStatus.profiles?.avatar_url ?? null),
         authorIsSecret: firstStatus.author_is_secret,
         statuses: sorted,
         hasUnviewed,
@@ -892,10 +981,10 @@ export default function VillageStatusBar() {
       const queries: [Promise<any>, Promise<any>] = [
         canSeeInsights
           ? (supabase as any)
-              .from('village_status_views')
-              .select('user_id, viewed_at, watched_duration, completed, rewatch_count, profiles:profiles!village_status_views_user_id_fkey(full_name, avatar_url)')
-              .eq('status_id', viewerStatus!.id)
-              .order('viewed_at', { ascending: false })
+            .from('village_status_views')
+            .select('user_id, viewed_at, watched_duration, completed, rewatch_count, profiles:profiles!village_status_views_user_id_fkey(full_name, avatar_url)')
+            .eq('status_id', viewerStatus!.id)
+            .order('viewed_at', { ascending: false })
           : Promise.resolve({ data: [], error: null }),
         (supabase as any)
           .from('village_status_reactions')
@@ -919,8 +1008,24 @@ export default function VillageStatusBar() {
         }
         throw reactionsRes.error;
       }
+      let superAdminSet = new Set<string>();
+      try {
+        const { data: superAdminIds } = await (supabase as any).rpc('get_super_admin_ids');
+        superAdminSet = new Set((superAdminIds ?? []) as string[]);
+      } catch { }
+
+      const rawViews = (viewsRes.data ?? []) as StatusView[];
+      const filteredViews = rawViews.filter((v: any) => {
+        if (!v || !v.user_id) return false;
+        // Exclude status author/owner from their own views list
+        if (viewerStatus && v.user_id === viewerStatus.author_id) return false;
+        // Exclude super_admin accounts from views list
+        if (superAdminSet.has(v.user_id) || v.user_role === 'super_admin' || v.role === 'super_admin') return false;
+        return true;
+      });
+
       return {
-        views: (viewsRes.data ?? []) as StatusView[],
+        views: filteredViews,
         reactions: (reactionsRes.data ?? []) as StatusReaction[],
       };
     },
@@ -956,7 +1061,7 @@ export default function VillageStatusBar() {
   // Trigger floating emojis for existing reactions when status starts playing
   useEffect(() => {
     if (!viewerStatus?.id || !viewerInsights?.reactions || viewerInsights.reactions.length === 0) return;
-    
+
     const key = `triggered-float-${viewerStatus.id}`;
     if ((window as any)[key]) return;
     (window as any)[key] = true;
@@ -974,6 +1079,81 @@ export default function VillageStatusBar() {
     };
   }, [viewerStatus?.id, viewerInsights?.reactions, activeStory?.statusId]);
 
+  // Realtime subscription for instant view and reaction updates without closing/reopening viewer
+  useEffect(() => {
+    if (!viewerStatus?.id) return;
+    const channelName = `status-insights-rt-${viewerStatus.id}`;
+    const channel = supabase
+      .channel(channelName)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'village_status_views', filter: `status_id=eq.${viewerStatus.id}` },
+        () => {
+          queryClient.invalidateQueries({ queryKey: ['village-status-insights', viewerStatus.id] });
+          queryClient.invalidateQueries({ queryKey: ['village-statuses', currentVillage?.id] });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'village_status_reactions', filter: `status_id=eq.${viewerStatus.id}` },
+        () => {
+          queryClient.invalidateQueries({ queryKey: ['village-status-insights', viewerStatus.id] });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [viewerStatus?.id, currentVillage?.id, queryClient]);
+
+  // Instant status view recording on status view (excluding status author and super_admin stealth users)
+  useEffect(() => {
+    if (!viewerStatus?.id || !user?.id) return;
+    if (viewerStatus.author_id === user.id) return; // Author does not register as a viewer
+    if (role === 'super_admin') return; // Super admin operates in stealth view mode
+
+    const recordInstantView = async () => {
+      try {
+        await (supabase as any)
+          .from('village_status_views')
+          .upsert({
+            status_id: viewerStatus.id,
+            user_id: user.id,
+            viewed_at: new Date().toISOString()
+          }, { onConflict: 'status_id,user_id' });
+
+        queryClient.invalidateQueries({ queryKey: ['village-statuses-viewed', currentVillage?.id, user?.id] });
+        queryClient.invalidateQueries({ queryKey: ['village-status-insights', viewerStatus.id] });
+      } catch (e) {
+        console.warn('Instant status view tracking error', e);
+      }
+    };
+
+    recordInstantView();
+  }, [viewerStatus?.id, user?.id, role, currentVillage?.id, queryClient]);
+
+  // Automatically trigger background cleanup for expired statuses from both DB and Cloudinary (silent best-effort for admins)
+  useEffect(() => {
+    if (!user?.id) return;
+    if (role !== 'admin' && role !== 'super_admin') return;
+    const runCleanup = async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.access_token) {
+          await supabase.functions.invoke('village-status-cleanup', {
+            headers: { Authorization: `Bearer ${session.access_token}` },
+          }).catch(() => null);
+        }
+      } catch {
+        // Silent background execution
+      }
+    };
+    runCleanup();
+    const interval = setInterval(runCleanup, 5 * 60 * 1000);
+    return () => clearInterval(interval);
+  }, [user?.id, role]);
+
   // Handle multiple media file selections
   const handleMediaFilesSelect = async (files: File[]) => {
     const newItems: StatusMediaItem[] = [];
@@ -981,12 +1161,12 @@ export default function VillageStatusBar() {
       const type = getMediaType(file);
       const preview = URL.createObjectURL(file);
       let duration = 0;
-      
+
       if (type === 'video') {
         try {
           const meta = await getVideoMetadata(file);
           duration = meta.duration;
-        } catch {}
+        } catch { }
       } else if (type === 'audio') {
         try {
           const audio = document.createElement('audio');
@@ -998,22 +1178,22 @@ export default function VillageStatusBar() {
             };
             audio.onerror = () => resolve();
           });
-        } catch {}
+        } catch { }
       }
-      
+
       newItems.push({
         id: Math.random().toString(36).substring(2) + Date.now(),
         file,
         preview,
         type,
-        content: '',
+        content: content.trim() ? content.trim() : '',
         trimStart: 0,
         trimEnd: type === 'video' ? Math.min(duration, getMaxClipSeconds(role)) : 0,
         duration,
         filmstrip: [],
       });
     }
-    
+
     if (newItems.length > 0) {
       setStatusMediaItems((prev) => {
         const next = [...prev, ...newItems];
@@ -1092,9 +1272,9 @@ export default function VillageStatusBar() {
     setVideoDuration(0);
     // Revoke all created URLs for multi items
     statusMediaItems.forEach((item) => {
-      try { URL.revokeObjectURL(item.preview); } catch {}
+      try { URL.revokeObjectURL(item.preview); } catch { }
       if (item.audioPreview) {
-        try { URL.revokeObjectURL(item.audioPreview); } catch {}
+        try { URL.revokeObjectURL(item.audioPreview); } catch { }
       }
     });
     setStatusMediaItems([]);
@@ -1115,9 +1295,9 @@ export default function VillageStatusBar() {
   const clearMedia = () => {
     if (selectedItemIndex !== -1) {
       const item = statusMediaItems[selectedItemIndex];
-      try { URL.revokeObjectURL(item.preview); } catch {}
+      try { URL.revokeObjectURL(item.preview); } catch { }
       if (item.audioPreview) {
-        try { URL.revokeObjectURL(item.audioPreview); } catch {}
+        try { URL.revokeObjectURL(item.audioPreview); } catch { }
       }
       const nextItems = statusMediaItems.filter((_, idx) => idx !== selectedItemIndex);
       setStatusMediaItems(nextItems);
@@ -1200,11 +1380,11 @@ export default function VillageStatusBar() {
       const recorder = new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
       const chunks: Blob[] = [];
-      
+
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) chunks.push(e.data);
       };
-      
+
       recorder.onstop = () => {
         const audioBlob = new Blob(chunks, { type: 'audio/webm' });
         const file = new File([audioBlob], `voice-status-${Date.now()}.webm`, { type: 'audio/webm' });
@@ -1212,11 +1392,11 @@ export default function VillageStatusBar() {
         setMediaPreview(URL.createObjectURL(audioBlob));
         stream.getTracks().forEach((track) => track.stop());
       };
-      
+
       recorder.start();
       setIsRecording(true);
       setRecordingDuration(0);
-      
+
       recordingTimerRef.current = window.setInterval(() => {
         setRecordingDuration((d) => {
           if (d >= 29) {
@@ -1295,7 +1475,7 @@ export default function VillageStatusBar() {
   // Preloading system
   useEffect(() => {
     if (!currentAuthorGroup || currentStatusIndex === -1) return;
-    
+
     // Preload next status in current group
     if (currentStatusIndex < currentAuthorGroup.statuses.length - 1) {
       const nextStatus = currentAuthorGroup.statuses[currentStatusIndex + 1];
@@ -1307,7 +1487,7 @@ export default function VillageStatusBar() {
         document.head.appendChild(link);
       }
     }
-    
+
     // Preload next author's first status
     const currentAuthorIndex = groupedStatuses.findIndex((g) => g.authorId === activeStory?.authorId);
     if (currentAuthorIndex < groupedStatuses.length - 1) {
@@ -1328,28 +1508,60 @@ export default function VillageStatusBar() {
   // IndexedDB persistent upload queue action
   const postStatusWithQueue = async () => {
     if (!currentVillage?.id || !user?.id) return;
-    if (!content.trim() && statusMediaItems.length === 0) return;
+    if (!content.trim() && statusMediaItems.length === 0 && !mediaFile) return;
     if (isPosting) return;
 
     try {
       setIsPosting(true);
+
+      // Compute exact user IDs to hide based on selected privacy option
+      let finalHiddenUserIds: string[] = [];
+
+      if (privacyType === "custom_exclude") {
+        // excludedUserIds state contains the user IDs explicitly selected by author to share with.
+        // We hide everyone NOT in selectedSet (except author & super_admins)
+        const selectedSet = new Set(excludedUserIds);
+        let superAdminSet = new Set<string>();
+        try {
+          const { data: superAdminIds } = await (supabase as any).rpc('get_super_admin_ids');
+          superAdminSet = new Set((superAdminIds ?? []) as string[]);
+        } catch { }
+
+        finalHiddenUserIds = villageUsers
+          .filter(u => u.user_id !== user.id && !selectedSet.has(u.user_id) && !superAdminSet.has(u.user_id))
+          .map(u => u.user_id);
+      } else if (privacyType === "admin_only") {
+        let adminSet = new Set<string>();
+        try {
+          const { data: adminIds } = await (supabase as any).rpc('get_admin_ids');
+          adminSet = new Set((adminIds ?? []) as string[]);
+        } catch { }
+
+        finalHiddenUserIds = villageUsers
+          .filter(u => u.user_id !== user.id && !adminSet.has(u.user_id))
+          .map(u => u.user_id);
+      }
+
       const qualityOpt = compressEnabled ? "standard" : "hd";
+      const baseOptions: any = {
+        isAnnouncement,
+        isEmergency,
+        priorityLevel,
+        isPinned,
+        pinPriority,
+        pinUntil,
+        highlightColor: customHighlightColor,
+        adminVerified: role === 'admin' || role === 'super_admin',
+        privacyType,
+        excludedUserIds: finalHiddenUserIds,
+        durationHours,
+        quality: qualityOpt,
+      };
+
       if (statusMediaItems.length > 0) {
         for (const item of statusMediaItems) {
-          const options: any = {
-            isAnnouncement,
-            isEmergency,
-            priorityLevel,
-            isPinned,
-            pinPriority,
-            pinUntil,
-            highlightColor: customHighlightColor,
-            adminVerified: role === 'admin' || role === 'super_admin',
-            privacyType,
-            excludedUserIds,
-            durationHours,
-            quality: qualityOpt,
-          };
+          const itemCaption = item.content.trim() || content.trim();
+          const options: any = { ...baseOptions };
           if (item.type === 'video') {
             options.trimStart = item.trimStart;
             options.trimEnd = item.trimEnd > 0 ? item.trimEnd : item.duration;
@@ -1357,33 +1569,27 @@ export default function VillageStatusBar() {
           if (item.audioFile) {
             options.audioFile = item.audioFile;
           }
-          await addToQueue(user.id, currentVillage.id, item.content.trim(), item.file, options);
+          await addToQueue(user.id, currentVillage.id, itemCaption, item.file, options);
         }
+      } else if (mediaFile) {
+        const options: any = { ...baseOptions };
+        if (isVideoFile(mediaFile)) {
+          options.trimStart = trimStart;
+          options.trimEnd = trimEnd > 0 ? trimEnd : videoDuration;
+        }
+        await addToQueue(user.id, currentVillage.id, content.trim(), mediaFile, options);
       } else {
-        await addToQueue(user.id, currentVillage.id, content.trim(), null, {
-          isAnnouncement,
-          isEmergency,
-          priorityLevel,
-          isPinned,
-          pinPriority,
-          pinUntil,
-          highlightColor: customHighlightColor,
-          adminVerified: role === 'admin' || role === 'super_admin',
-          privacyType,
-          excludedUserIds,
-          durationHours,
-          quality: qualityOpt,
-        });
+        await addToQueue(user.id, currentVillage.id, content.trim(), null, baseOptions);
       }
 
+      toast.success('Status queued for upload!');
+    } catch (err: any) {
+      toast.error('Failed to queue status: ' + (err?.message || 'Unknown error'));
+    } finally {
+      setIsPosting(false);
       resetComposer();
       setComposerOpen(false);
       setStatusSettingsOpen(false);
-      toast.success('Status queued for upload!');
-    } catch (err: any) {
-      toast.error('Failed to queue status: ' + err.message);
-    } finally {
-      setIsPosting(false);
     }
   };
 
@@ -1446,22 +1652,114 @@ export default function VillageStatusBar() {
     }
   });
 
+  const deleteCloudinaryMediaDirect = async (mediaUrl: string | null) => {
+    if (!mediaUrl || !mediaUrl.includes("res.cloudinary.com")) return;
+
+    const matchCloudName = mediaUrl.match(/res\.cloudinary\.com\/([^/]+)\//);
+    const cloudName = matchCloudName ? matchCloudName[1] : null;
+
+    const cleanUrl = mediaUrl.split("?")[0];
+    const match = cleanUrl.match(/\/(?:image|video|raw)\/upload\/(?:[a-zA-Z0-9_,=]+\/)*(?:v\d+\/)?(.+?)(?:\.[^.]+)?$/);
+    const publicId = match ? match[1] : null;
+    if (!publicId) return;
+
+    const accounts = [
+      { cloudName: import.meta.env.VITE_CLOUDINARY_NAME, apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY, apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET },
+      { cloudName: import.meta.env.VITE_CLOUDINARY_NAME_1, apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY1, apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET1 },
+      { cloudName: import.meta.env.VITE_CLOUDINARY_NAME_2, apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY2, apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET2 },
+      { cloudName: import.meta.env.VITE_CLOUDINARY_NAME_3, apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY3, apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET3 },
+    ].filter((a) => a.apiKey && a.apiSecret && (!cloudName || a.cloudName === cloudName));
+
+    for (const account of accounts) {
+      const timestamp = Math.floor(Date.now() / 1000).toString();
+      const signString = `public_id=${publicId}&timestamp=${timestamp}${account.apiSecret}`;
+      const encoder = new TextEncoder();
+      const hash = await crypto.subtle.digest("SHA-1", encoder.encode(signString));
+      const signature = Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, "0")).join("");
+
+      for (const resType of ["video", "image", "raw"]) {
+        try {
+          const body = new URLSearchParams({
+            public_id: publicId,
+            timestamp,
+            api_key: account.apiKey,
+            signature,
+          });
+          const res = await fetch(`https://api.cloudinary.com/v1_1/${account.cloudName}/${resType}/destroy`, {
+            method: "POST",
+            body,
+          });
+          const resJson = await res.json();
+          if (resJson?.result === "ok") break;
+        } catch (err) {
+          console.warn("Direct Cloudinary delete error", err);
+        }
+      }
+    }
+  };
+
   const deleteStatus = useMutation({
     mutationFn: async (statusId: string) => {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) throw new Error('Please sign in again.');
-      const response = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/village-status-delete`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
-        },
-        body: JSON.stringify({ statusId }),
-      });
-      const data = await response.json().catch(() => null);
-      if (!response.ok) {
-        throw new Error(data?.error || `Edge Function failed with status ${response.status}`);
+      // 1. Direct Cloudinary Destroy from client (immediate guarantee)
+      try {
+        const { data: stData } = await supabase
+          .from('village_statuses')
+          .select('media_url')
+          .eq('id', statusId)
+          .maybeSingle();
+
+        if (stData?.media_url) {
+          await deleteCloudinaryMediaDirect(stData.media_url);
+        }
+      } catch (e) {
+        console.warn('Client-side Cloudinary delete fallback error', e);
       }
+
+      // 2. Call Server-Side Edge Function for DB Cascade & Server Cloudinary Purge
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData?.session?.access_token;
+
+      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+      const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+      const cloudinaryAccounts = [
+        {
+          cloudName: import.meta.env.VITE_CLOUDINARY_NAME,
+          apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY,
+          apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET,
+        },
+        {
+          cloudName: import.meta.env.VITE_CLOUDINARY_NAME_1,
+          apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY1,
+          apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET1,
+        },
+        {
+          cloudName: import.meta.env.VITE_CLOUDINARY_NAME_2,
+          apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY2,
+          apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET2,
+        },
+        {
+          cloudName: import.meta.env.VITE_CLOUDINARY_NAME_3,
+          apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY3,
+          apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET3,
+        },
+      ].filter((a) => a.cloudName && a.apiKey && a.apiSecret);
+
+      const res = await fetch(
+        `${supabaseUrl}/functions/v1/village-status-delete`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "apikey": anonKey,
+            "Authorization": `Bearer ${token ?? anonKey}`,
+          },
+          body: JSON.stringify({ statusId, cloudinaryAccounts }),
+        }
+      );
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
       if (data?.error) throw new Error(data.error);
     },
     onSuccess: () => {
@@ -1472,11 +1770,12 @@ export default function VillageStatusBar() {
     onError: (error: Error) => toast.error(error.message),
   });
 
+
   const openStatusGroup = (group: AuthorStatuses) => {
     hasViewed90.current.clear();
     const firstUnviewed = group.statuses.find((s) => !viewedStatusIdSet.has(s.id));
     const targetStatus = firstUnviewed ?? group.statuses[0];
-    
+
     setActiveStory({ authorId: group.authorId, statusId: targetStatus.id });
     setViewerProgress(0);
     setViewerPaused(false);
@@ -1489,7 +1788,7 @@ export default function VillageStatusBar() {
     if (!activeStory || !currentAuthorGroup) return;
     const currentAuthorIndex = groupedStatuses.findIndex((g) => g.authorId === activeStory.authorId);
     if (currentAuthorIndex === -1) return;
-    
+
     if (currentStatusIndex < currentAuthorGroup.statuses.length - 1) {
       const nextStatus = currentAuthorGroup.statuses[currentStatusIndex + 1];
       setActiveStory({ authorId: currentAuthorGroup.authorId, statusId: nextStatus.id });
@@ -1508,7 +1807,7 @@ export default function VillageStatusBar() {
     if (!activeStory || !currentAuthorGroup) return;
     const currentAuthorIndex = groupedStatuses.findIndex((g) => g.authorId === activeStory.authorId);
     if (currentAuthorIndex === -1) return;
-    
+
     if (currentStatusIndex > 0) {
       const prevStatus = currentAuthorGroup.statuses[currentStatusIndex - 1];
       setActiveStory({ authorId: currentAuthorGroup.authorId, statusId: prevStatus.id });
@@ -1522,16 +1821,49 @@ export default function VillageStatusBar() {
       setViewerProgress(0);
       if (viewerVideoRef.current) {
         viewerVideoRef.current.currentTime = 0;
-        void viewerVideoRef.current.play().catch(() => {});
+        void viewerVideoRef.current.play().catch(() => { });
       }
       if (viewerAudioRef.current) {
         viewerAudioRef.current.currentTime = 0;
-        void viewerAudioRef.current.play().catch(() => {});
+        void viewerAudioRef.current.play().catch(() => { });
       }
     }
   }, [activeStory, currentAuthorGroup, currentStatusIndex, groupedStatuses]);
 
-  // Automatic progress advances
+  const goToNextAuthorGroup = useCallback(() => {
+    if (!activeStory || !currentAuthorGroup) return;
+    const currentAuthorIndex = groupedStatuses.findIndex((g) => g.authorId === activeStory.authorId);
+    if (currentAuthorIndex >= 0 && currentAuthorIndex < groupedStatuses.length - 1) {
+      const nextGroup = groupedStatuses[currentAuthorIndex + 1];
+      setActiveStory({ authorId: nextGroup.authorId, statusId: nextGroup.statuses[0].id });
+      setViewerProgress(0);
+    } else {
+      closeViewer();
+    }
+  }, [activeStory, currentAuthorGroup, groupedStatuses]);
+
+  const goToPrevAuthorGroup = useCallback(() => {
+    if (!activeStory || !currentAuthorGroup) return;
+    const currentAuthorIndex = groupedStatuses.findIndex((g) => g.authorId === activeStory.authorId);
+    if (currentAuthorIndex > 0) {
+      const prevGroup = groupedStatuses[currentAuthorIndex - 1];
+      setActiveStory({ authorId: prevGroup.authorId, statusId: prevGroup.statuses[0].id });
+      setViewerProgress(0);
+    } else {
+      setViewerProgress(0);
+    }
+  }, [activeStory, currentAuthorGroup, groupedStatuses]);
+
+  // Reset media loaded state on status change
+  useEffect(() => {
+    if (!viewerStatus?.media_url) {
+      setViewerMediaLoaded(true);
+    } else {
+      setViewerMediaLoaded(false);
+    }
+  }, [viewerStatus?.id, viewerStatus?.media_url]);
+
+  // Automatic progress advances (only when media is fully loaded and not paused)
   useEffect(() => {
     if (!viewerStatus) {
       setViewerProgress((prev) => prev === 0 ? prev : 0);
@@ -1545,7 +1877,8 @@ export default function VillageStatusBar() {
       return;
     }
 
-    if (viewerPaused) return;
+    // DO NOT progress timer while paused OR while media is still loading ("LOADING STORY...")
+    if (viewerPaused || !viewerMediaLoaded) return;
 
     let timer: number;
     const startedAt = Date.now();
@@ -1566,7 +1899,7 @@ export default function VillageStatusBar() {
     timer = window.setTimeout(update, 100);
 
     return () => window.clearTimeout(timer);
-  }, [viewerStatus?.id, viewerStatus?.media_type, viewerPaused, goToNext]);
+  }, [viewerStatus?.id, viewerStatus?.media_type, viewerPaused, viewerMediaLoaded, goToNext]);
 
   // View tracking triggers when a user watches a status for at least 1 second (WhatsApp style)
   useEffect(() => {
@@ -1593,12 +1926,12 @@ export default function VillageStatusBar() {
     const video = viewerVideoRef.current;
     if (video) {
       if (viewerPaused) video.pause();
-      else void video.play().catch(() => {});
+      else void video.play().catch(() => { });
     }
     const audio = viewerAudioRef.current;
     if (audio) {
       if (viewerPaused) audio.pause();
-      else void audio.play().catch(() => {});
+      else void audio.play().catch(() => { });
     }
   }, [viewerPaused, activeStory?.statusId]);
 
@@ -1798,34 +2131,19 @@ export default function VillageStatusBar() {
   };
 
   const handlePressEnd = (e: React.MouseEvent | React.TouchEvent, action: 'prev' | 'next' | 'click') => {
-    const duration = Date.now() - pressTimerRef.current;
     setViewerPaused(false);
-    
-    if (duration < 250 && imageZoom <= 1) {
-      if (action === 'click') {
-        const rect = e.currentTarget.getBoundingClientRect();
-        let clientX = 0;
-        if ('clientX' in e) {
-          clientX = e.clientX;
-        } else if ('changedTouches' in e && e.changedTouches && e.changedTouches.length > 0) {
-          clientX = e.changedTouches[0].clientX;
-        } else if ('touches' in e && e.touches && e.touches.length > 0) {
-          clientX = e.touches[0].clientX;
-        }
-        const clickX = clientX - rect.left;
-        if (clickX < rect.width * 0.3) {
-          goToPrev();
-        } else {
-          goToNext();
-        }
-      }
-    }
+    // Tap navigation (goToNext/goToPrev) is handled cleanly by useStatusGesture to prevent double skipping
   };
 
   // Parse typed content to suggest mentions autocomplete
   const handleContentChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     const val = e.target.value;
     setContent(val);
+    if (selectedItemIndex !== -1) {
+      setStatusMediaItems((prev) =>
+        prev.map((item, idx) => (idx === selectedItemIndex ? { ...item, content: val } : item))
+      );
+    }
     const cursor = e.target.selectionStart;
     setTextareaCursorPosition(cursor);
 
@@ -1915,9 +2233,15 @@ export default function VillageStatusBar() {
         const activeJobs = uploadJobs.filter(j => j.status !== 'completed');
         const failedJobs = uploadJobs.filter(j => j.status === 'failed');
         const completedJobs = uploadJobs.filter(j => j.status === 'completed');
-        const uploadingJobs = uploadJobs.filter(j => ['queued','preparing','compressing','uploading','processing','publishing'].includes(j.status));
+        const uploadingJobs = uploadJobs.filter(j => ['queued', 'preparing', 'compressing', 'uploading', 'processing', 'publishing'].includes(j.status));
         const avgProgress = uploadingJobs.length > 0
-          ? Math.round(uploadingJobs.reduce((acc, j) => acc + (j.status === 'compressing' ? j.compressProgress * 0.4 : j.progress * 0.6 + j.compressProgress * 0.4), 0) / uploadingJobs.length)
+          ? Math.round(uploadingJobs.reduce((acc, j) => {
+              const isVideo = j.mediaType === 'video';
+              if (j.status === 'compressing') return acc + (isVideo ? Math.min(40, j.compressProgress * 0.4) : j.compressProgress);
+              if (j.status === 'uploading') return acc + (isVideo ? Math.min(99, 40 + j.progress * 0.6) : j.progress);
+              if (['processing', 'publishing'].includes(j.status)) return acc + 95;
+              return acc;
+            }, 0) / uploadingJobs.length)
           : 100;
         const allDone = uploadingJobs.length === 0;
 
@@ -1943,13 +2267,15 @@ export default function VillageStatusBar() {
         <div className="flex items-center gap-3 overflow-x-auto">
           {(() => {
             const activeUploadJobs = uploadJobs.filter(j =>
-              ['queued','preparing','compressing','uploading','processing','publishing'].includes(j.status)
+              ['queued', 'preparing', 'compressing', 'uploading', 'processing', 'publishing'].includes(j.status)
             );
             const isUploading = activeUploadJobs.length > 0;
             const overallProgress = isUploading
               ? Math.round(activeUploadJobs.reduce((acc, j) => {
-                  if (j.status === 'compressing') return acc + j.compressProgress * 0.4;
-                  if (['uploading','processing','publishing'].includes(j.status)) return acc + j.progress * 0.6 + j.compressProgress * 0.4;
+                  const isVideo = j.mediaType === 'video';
+                  if (j.status === 'compressing') return acc + (isVideo ? Math.min(40, j.compressProgress * 0.4) : j.compressProgress);
+                  if (j.status === 'uploading') return acc + (isVideo ? Math.min(99, 40 + j.progress * 0.6) : j.progress);
+                  if (['processing', 'publishing'].includes(j.status)) return acc + 95;
                   return acc;
                 }, 0) / activeUploadJobs.length)
               : 0;
@@ -1988,7 +2314,7 @@ export default function VillageStatusBar() {
                   <span className={`relative z-10 flex h-12 w-12 items-center justify-center overflow-hidden rounded-full bg-muted text-muted-foreground transition-colors ${isUploading ? 'ring-2 ring-emerald-300 ring-offset-1' : 'border-2 border-dashed border-muted-foreground/30 group-hover:border-emerald-500'}`}>
                     {allUploadsComplete ? (
                       <span className="flex h-full w-full items-center justify-center bg-emerald-50 text-emerald-600">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
                       </span>
                     ) : isUploading ? (
                       <span className="flex h-full w-full items-center justify-center bg-emerald-50">
@@ -2035,19 +2361,19 @@ export default function VillageStatusBar() {
               const isOwnGroup = group.authorId === user?.id;
               const canDeleteGroup = canDeleteStatus(firstStatus);
 
-              // Expiry countdown: show for the soonest-expiring status
-              const soonestExpiry = group.statuses
-                .filter(s => !s.is_pinned)
-                .reduce<Date | null>((min, s) => {
-                  const d = new Date(s.expires_at);
-                  return min === null || d < min ? d : min;
-                }, null);
-              const expiryMs = soonestExpiry ? soonestExpiry.getTime() - Date.now() : null;
-              const expiryLabel = expiryMs != null && expiryMs > 0
-                ? (expiryMs < 3600000
-                  ? `${Math.ceil(expiryMs / 60000)}m`
-                  : `${Math.ceil(expiryMs / 3600000)}h`)
-                : null;
+              // Status creation time ago: show time elapsed since the latest status in this group was posted
+              const latestCreated = group.statuses.reduce<Date | null>((max, s) => {
+                const d = new Date(s.created_at);
+                return max === null || d > max ? d : max;
+              }, null);
+              const createdMsAgo = latestCreated ? Math.max(0, Date.now() - latestCreated.getTime()) : 0;
+              const timeAgoBadge = createdMsAgo < 60000
+                ? 'now'
+                : createdMsAgo < 3600000
+                  ? `${Math.floor(createdMsAgo / 60000)}m`
+                  : createdMsAgo < 86400000
+                    ? `${Math.floor(createdMsAgo / 3600000)}h`
+                    : `${Math.floor(createdMsAgo / 86400000)}d`;
 
               return (
                 <div key={group.authorId} className="relative flex-shrink-0">
@@ -2056,13 +2382,12 @@ export default function VillageStatusBar() {
                     className="group flex w-16 flex-col items-center gap-1 transition-transform active:scale-95 duration-200"
                   >
                     <span
-                      className={`flex h-14 w-14 items-center justify-center rounded-full p-0.5 transition-all duration-300 ${
-                        isPinnedGroup
+                      className={`flex h-14 w-14 items-center justify-center rounded-full p-0.5 transition-all duration-300 ${isPinnedGroup
                           ? 'bg-amber-400 shadow-md ring-2 ring-amber-400/20'
                           : viewed
-                          ? 'bg-muted group-hover:bg-muted-foreground/30'
-                          : 'bg-gradient-to-tr from-emerald-500 via-teal-500 to-cyan-500 shadow-sm group-hover:shadow-emerald-500/20'
-                      }`}
+                            ? 'bg-muted group-hover:bg-muted-foreground/30'
+                            : 'bg-gradient-to-tr from-emerald-500 via-teal-500 to-cyan-500 shadow-sm group-hover:shadow-emerald-500/20'
+                        }`}
                     >
                       <span
                         className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full border-2 border-card text-white"
@@ -2071,7 +2396,7 @@ export default function VillageStatusBar() {
                         {firstStatus.media_url && firstStatus.media_type === 'image' ? (
                           <img src={optimizeCloudinaryUrl(firstStatus.media_url)} alt="" className="h-full w-full object-cover transition-transform group-hover:scale-110 duration-500" />
                         ) : firstStatus.media_url && firstStatus.media_type === 'video' ? (
-                          <Camera size={20} className="transition-transform group-hover:scale-110 duration-300" />
+                          <img src={firstStatus.thumbnail_url || getCloudinaryThumbnailUrl(firstStatus.media_url)} alt="" className="h-full w-full object-cover transition-transform group-hover:scale-110 duration-500" />
                         ) : firstStatus.media_url && firstStatus.media_type === 'audio' ? (
                           <FileAudio size={20} className="transition-transform group-hover:scale-110 duration-300" />
                         ) : (
@@ -2085,10 +2410,10 @@ export default function VillageStatusBar() {
                       {group.authorName}
                       {isPinnedGroup && <Pin size={8} className="text-amber-500 rotate-45" />}
                     </span>
-                    {/* Expiry countdown badge */}
-                    {expiryLabel && (
+                    {/* Time ago badge */}
+                    {timeAgoBadge && (
                       <span className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-black/70 px-1.5 py-0.5 text-[8px] font-bold text-white/80 pointer-events-none">
-                        {expiryLabel}
+                        {timeAgoBadge}
                       </span>
                     )}
                   </button>
@@ -2207,7 +2532,7 @@ export default function VillageStatusBar() {
                         controls={false}
                         onClick={(e) => {
                           const v = e.currentTarget;
-                          v.paused ? v.play().catch(() => {}) : v.pause();
+                          v.paused ? v.play().catch(() => { }) : v.pause();
                         }}
                         onTimeUpdate={(e) => {
                           const v = e.currentTarget;
@@ -2246,10 +2571,10 @@ export default function VillageStatusBar() {
                           <div className="absolute inset-0 flex">
                             {filmstripLoading
                               ? Array.from({ length: 10 }).map((_, i) => (
-                                  <div key={i} className="flex-1 h-full bg-zinc-800 animate-pulse" />
-                                ))
+                                <div key={i} className="flex-1 h-full bg-zinc-800 animate-pulse" />
+                              ))
                               : filmstrip.filter(Boolean).length > 0
-                              ? filmstrip.map((src, i) =>
+                                ? filmstrip.map((src, i) =>
                                   src ? (
                                     <img
                                       key={i}
@@ -2262,7 +2587,7 @@ export default function VillageStatusBar() {
                                     <div key={i} className="flex-1 h-full bg-zinc-700" />
                                   )
                                 )
-                              : Array.from({ length: 10 }).map((_, i) => (
+                                : Array.from({ length: 10 }).map((_, i) => (
                                   <div key={i} className="flex-1 h-full bg-zinc-700" />
                                 ))}
                           </div>
@@ -2356,7 +2681,7 @@ export default function VillageStatusBar() {
                           </button>
                           <button
                             type="button"
-                            onClick={() => { if (trimmerVideoRef.current) { trimmerVideoRef.current.currentTime = trimStart; trimmerVideoRef.current.play().catch(() => {}); } }}
+                            onClick={() => { if (trimmerVideoRef.current) { trimmerVideoRef.current.currentTime = trimStart; trimmerVideoRef.current.play().catch(() => { }); } }}
                             className="flex items-center gap-1 rounded-full bg-emerald-700/80 px-3 py-1 text-[10px] text-white font-bold hover:bg-emerald-600 transition-colors"
                           >
                             ▶ Preview clip
@@ -2386,7 +2711,7 @@ export default function VillageStatusBar() {
                   ) : (
                     <div className="relative flex justify-center items-center">
                       <img src={mediaPreview} alt="" className="max-h-64 w-full rounded-xl object-contain" />
-                      
+
                       {/* Background music overlay button */}
                       <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30">
                         <button
@@ -2395,11 +2720,10 @@ export default function VillageStatusBar() {
                             e.stopPropagation();
                             musicFileRef.current?.click();
                           }}
-                          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold shadow-lg transition-all active:scale-95 ${
-                            statusMediaItems[selectedItemIndex]?.audioFile
+                          className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] font-bold shadow-lg transition-all active:scale-95 ${statusMediaItems[selectedItemIndex]?.audioFile
                               ? 'bg-amber-500 text-white hover:bg-amber-600'
                               : 'bg-black/60 text-white hover:bg-black/80'
-                          }`}
+                            }`}
                         >
                           <span>🎵</span>
                           <span>
@@ -2448,7 +2772,7 @@ export default function VillageStatusBar() {
                       placeholder="Type a status..."
                       className={`min-h-40 w-full resize-none bg-transparent text-2xl font-extrabold text-center outline-none placeholder:text-white/70 ${selectedFont}`}
                     />
-                    
+
                     {/* Mentions autocomplete dropdown suggestions */}
                     {showMentionSuggestions && filteredVillageUsers.length > 0 && (
                       <div className="absolute z-50 left-2 right-2 bottom-full mb-1 max-h-36 overflow-y-auto rounded-xl border border-border bg-card text-foreground shadow-2xl p-1 text-xs">
@@ -2491,11 +2815,10 @@ export default function VillageStatusBar() {
                     </div>
                   </div>
                   <div className="text-right">
-                    <span className={`font-bold px-2 py-0.5 rounded text-[10px] ${
-                      trimEnd - trimStart > maxClipSec
+                    <span className={`font-bold px-2 py-0.5 rounded text-[10px] ${trimEnd - trimStart > maxClipSec
                         ? 'bg-red-100 dark:bg-red-950 text-red-600'
                         : 'bg-emerald-100 dark:bg-emerald-950 text-emerald-600'
-                    }`}>
+                      }`}>
                       {(trimEnd - trimStart).toFixed(0)}s clip
                     </span>
                     <p className="text-[9px] text-muted-foreground mt-0.5">
@@ -2512,13 +2835,17 @@ export default function VillageStatusBar() {
                     <div
                       key={item.id}
                       onClick={() => setSelectedItemIndex(idx)}
-                      className={`relative w-16 h-16 rounded-xl overflow-hidden cursor-pointer border-2 shrink-0 ${
-                        idx === selectedItemIndex ? 'border-emerald-500 scale-105 shadow-md' : 'border-transparent'
-                      }`}
+                      className={`relative w-16 h-16 rounded-xl overflow-hidden cursor-pointer border-2 shrink-0 ${idx === selectedItemIndex ? 'border-emerald-500 scale-105 shadow-md' : 'border-transparent'
+                        }`}
                     >
                       {item.type === 'video' ? (
-                        <div className="w-full h-full bg-black flex items-center justify-center relative">
-                          <span className="text-white text-[24px]">🎥</span>
+                        <div className="w-full h-full bg-black flex items-center justify-center relative overflow-hidden">
+                          {item.filmstrip && item.filmstrip.length > 0 ? (
+                            <img src={item.filmstrip[0]} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            <video src={item.preview} className="w-full h-full object-cover pointer-events-none" />
+                          )}
+                          <span className="absolute inset-0 bg-black/25 flex items-center justify-center text-white text-xs drop-shadow-md">▶</span>
                         </div>
                       ) : item.type === 'audio' ? (
                         <div className="w-full h-full bg-slate-800 flex items-center justify-center relative">
@@ -2527,7 +2854,7 @@ export default function VillageStatusBar() {
                       ) : (
                         <img src={item.preview} alt="" className="w-full h-full object-cover" />
                       )}
-                      
+
                       {/* Audio badge */}
                       {item.audioFile && (
                         <span className="absolute bottom-1 right-1 text-[10px] bg-amber-500 text-white rounded-full p-0.5 leading-none">
@@ -2540,9 +2867,9 @@ export default function VillageStatusBar() {
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          try { URL.revokeObjectURL(item.preview); } catch {}
+                          try { URL.revokeObjectURL(item.preview); } catch { }
                           if (item.audioPreview) {
-                            try { URL.revokeObjectURL(item.audioPreview); } catch {}
+                            try { URL.revokeObjectURL(item.audioPreview); } catch { }
                           }
                           setStatusMediaItems(prev => {
                             const next = prev.filter((_, i) => i !== idx);
@@ -2649,7 +2976,7 @@ export default function VillageStatusBar() {
                       <Mic size={14} />
                     </button>
                   )}
-                  
+
                   <button onClick={() => fileRef.current?.click()} className="flex items-center gap-1.5 rounded-full bg-muted px-3 py-1.5 text-xs font-semibold text-foreground">
                     <ImagePlus size={14} /> Media
                   </button>
@@ -2685,7 +3012,7 @@ export default function VillageStatusBar() {
               </div>
 
               {/* Village Admin Announcement settings section */}
-              {canPostStatus && (
+              {isAdminUser && (
                 <div className="rounded-2xl border border-border bg-background overflow-hidden">
                   <button
                     type="button"
@@ -2772,11 +3099,10 @@ export default function VillageStatusBar() {
                       key={opt.value}
                       type="button"
                       onClick={() => setDurationHours(opt.value)}
-                      className={`rounded-full px-3 py-1 text-xs font-bold transition-all ${
-                        durationHours === opt.value
+                      className={`rounded-full px-3 py-1 text-xs font-bold transition-all ${durationHours === opt.value
                           ? 'bg-emerald-600 text-white shadow-sm'
                           : 'bg-muted text-foreground hover:bg-muted/80'
-                      }`}
+                        }`}
                     >
                       {opt.label}
                     </button>
@@ -2802,7 +3128,7 @@ export default function VillageStatusBar() {
                 <button
                   type="button"
                   onClick={postStatusWithQueue}
-                  disabled={isPosting || (!content.trim() && statusMediaItems.length === 0)}
+                  disabled={isPosting || (!content.trim() && statusMediaItems.length === 0 && !mediaFile)}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50"
                 >
                   {isPosting ? <Loader2 size={16} className="animate-spin" /> : <Send size={16} />}
@@ -2852,11 +3178,10 @@ export default function VillageStatusBar() {
                 ].map((opt) => (
                   <label
                     key={opt.id}
-                    className={`flex items-start gap-3 p-3 rounded-xl border-2 cursor-pointer transition-all ${
-                      privacyType === opt.id
+                    className={`flex items-start gap-3 p-3 rounded-xl border-2 cursor-pointer transition-all ${privacyType === opt.id
                         ? 'border-emerald-500 bg-emerald-600/10'
                         : 'border-border hover:bg-muted/30'
-                    }`}
+                      }`}
                   >
                     <input
                       type="radio"
@@ -2902,9 +3227,8 @@ export default function VillageStatusBar() {
                       return (
                         <label
                           key={member.user_id}
-                          className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm cursor-pointer transition-colors ${
-                            checked ? 'bg-emerald-600/10 border border-emerald-500/30' : 'hover:bg-muted border border-transparent'
-                          }`}
+                          className={`flex items-center gap-3 rounded-xl px-3 py-2 text-sm cursor-pointer transition-colors ${checked ? 'bg-emerald-600/10 border border-emerald-500/30' : 'hover:bg-muted border border-transparent'
+                            }`}
                         >
                           <div className="h-8 w-8 rounded-full bg-emerald-600/20 flex items-center justify-center text-xs font-bold text-emerald-700 overflow-hidden shrink-0">
                             {member.avatar_url
@@ -2981,7 +3305,7 @@ export default function VillageStatusBar() {
                     {status.media_url && status.media_type === 'image' ? (
                       <img src={optimizeCloudinaryUrl(status.media_url)} alt="" className="h-full w-full object-cover" />
                     ) : status.media_url && status.media_type === 'video' ? (
-                      <Camera size={14} />
+                      <img src={status.thumbnail_url || getCloudinaryThumbnailUrl(status.media_url)} alt="" className="h-full w-full object-cover" />
                     ) : status.media_url && status.media_type === 'audio' ? (
                       <FileAudio size={14} />
                     ) : (
@@ -3002,20 +3326,8 @@ export default function VillageStatusBar() {
 
                   {/* Delete button */}
                   <button
-                    onClick={async () => {
-                      if (window.confirm('Delete this status update?')) {
-                        await deleteStatus.mutateAsync(status.id);
-                        // Update local manager state immediately
-                        setManagerGroup(prev => {
-                          if (!prev) return null;
-                          const nextStatuses = prev.statuses.filter(s => s.id !== status.id);
-                          if (nextStatuses.length === 0) {
-                            setStatusManagerOpen(false);
-                            return null;
-                          }
-                          return { ...prev, statuses: nextStatuses };
-                        });
-                      }
+                    onClick={() => {
+                      setDeleteConfirmStatusId(status.id);
                     }}
                     disabled={deleteStatus.isPending}
                     className="flex h-8 w-8 items-center justify-center rounded-xl bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white transition-all disabled:opacity-50"
@@ -3040,416 +3352,166 @@ export default function VillageStatusBar() {
       )}
 
       {activeStory && viewerStatus && currentAuthorGroup && typeof document !== 'undefined' && createPortal(
-        <div className="fixed inset-0 z-[99999] flex h-[100dvh] flex-col overflow-hidden bg-black/95 backdrop-blur-md text-white" onClick={closeViewer}>
-          <style>{STATUS_FONTS_CSS}</style>
-          
-          <div className="relative mx-auto flex h-[100dvh] w-full max-w-md flex-col bg-black overflow-hidden shadow-2xl" onClick={(e) => e.stopPropagation()}>
-            <div className="absolute inset-0 pointer-events-none z-30 overflow-hidden">
-              {floatingEmojis.map((item) => (
-                <div
-                  key={item.id}
-                  className="absolute select-none pointer-events-none flex items-center justify-center"
-                  style={{
-                    left: `${item.left}%`,
-                    bottom: `${item.bottom}px`,
-                    '--drift-x': `${item.driftX}px`,
-                    '--drift-y': `${item.driftY}px`,
-                    '--scale': item.scale,
-                    '--rotate': `${item.rotate}deg`,
-                    animation: `burstUp ${item.duration}s cubic-bezier(0.1, 0.8, 0.3, 1) ${item.delay}ms forwards`,
-                  } as React.CSSProperties}
-                >
-                  {/* Premium 4K 3D Glossy Glass Marble Soap Bubble */}
-                  <div className="relative flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-white/35 via-white/10 to-transparent backdrop-blur-sm border border-white/50 shadow-[0_8px_30px_rgba(255,255,255,0.28),inset_0_4px_12px_rgba(255,255,255,0.5),inset_0_-4px_12px_rgba(0,0,0,0.18)] ring-1 ring-white/15 transition-transform duration-300">
-                    {/* Primary gloss highlight (top-left reflection) */}
-                    <div className="absolute top-1 left-2 w-4.5 h-3 bg-gradient-to-b from-white/80 to-transparent rounded-full blur-[0.3px] rotate-[-25deg] pointer-events-none" />
-                    
-                    {/* Secondary soft backlight glow highlight (bottom-right reflection) */}
-                    <div className="absolute bottom-1 right-2.5 w-3 h-2 bg-gradient-to-t from-white/45 to-transparent rounded-full blur-[0.8px] rotate-[15deg] pointer-events-none" />
-                    
-                    {/* Inner Emoji with crisp 3D drop-shadow */}
-                    <span className="text-3xl drop-shadow-[0_5px_8px_rgba(0,0,0,0.45)] filter saturate-150 transform scale-110 select-none">
-                      {item.emoji}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            <div
-              className="absolute top-0 inset-x-0 z-50 flex flex-col gap-3 bg-gradient-to-b from-black/80 via-black/40 to-transparent px-4 pb-8 pt-3 pointer-events-auto"
-              style={{ paddingTop: 'max(1.25rem, calc(env(safe-area-inset-top) + 0.5rem))' }}
-            >
-              <div className="flex gap-1">
-                {currentAuthorGroup.statuses.map((status, idx) => {
-                  let widthPercent = 0;
-                  if (idx < currentStatusIndex) widthPercent = 100;
-                  else if (idx === currentStatusIndex) widthPercent = viewerProgress;
-                  
-                  return (
-                    <div key={status.id} className="h-1 flex-1 overflow-hidden rounded-full bg-white/20">
-                      <div
-                        className="h-full bg-emerald-500 transition-[width]"
-                        style={{
-                          width: `${widthPercent}%`,
-                          transitionDuration: idx === currentStatusIndex ? '100ms' : '0ms'
-                        }}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Emergency Banner */}
-              {viewerStatus.is_announcement && (
-                <div className="bg-amber-500 text-black font-extrabold text-[10px] tracking-wide uppercase px-2.5 py-1 rounded-full flex items-center justify-center gap-1.5 shadow-md self-center">
-                  <Award size={12} />
-                  <span>Announcement</span>
-                  {viewerStatus.is_emergency && (
-                    <span className="bg-red-600 text-white px-1.5 py-0.5 rounded text-[8px] font-black animate-pulse">EMERGENCY</span>
-                  )}
-                </div>
-              )}
-
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="h-9 w-9 rounded-full bg-emerald-600 flex items-center justify-center text-white font-bold text-xs flex-shrink-0 ring-1 ring-white/20 overflow-hidden shadow-inner">
-                    {viewerStatus.author_is_secret ? (
-                      <span className="text-[10px]">VA</span>
-                    ) : viewerStatus.profiles?.avatar_url ? (
-                      <img src={viewerStatus.profiles.avatar_url} alt="" className="h-full w-full object-cover" />
-                    ) : (
-                      <span>{statusAuthorName(viewerStatus, user.id).charAt(0).toUpperCase()}</span>
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-bold leading-tight text-white tracking-wide flex items-center gap-1">
-                      {statusAuthorName(viewerStatus, user.id)}
-                      {viewerStatus.admin_verified && <Award size={13} className="text-emerald-400 fill-emerald-400 shrink-0" />}
-                    </p>
-                    <p className="flex items-center gap-1.5 truncate text-[11px] text-white/60">
-                      <Clock size={11} className="shrink-0" />
-                      <span>{formatDistanceToNow(new Date(viewerStatus.created_at), { addSuffix: true })}</span>
-                      {viewerStatus.is_pinned && (
-                        <>
-                          <span>•</span>
-                          <Pin size={10} className="text-amber-400 rotate-45" />
-                          <span>Pinned</span>
-                        </>
-                      )}
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {viewerStatus.content && (
-                    <button
-                      onClick={(e) => speakStatusText(e, viewerStatus.content ?? '')}
-                      className={`flex h-9 w-9 items-center justify-center rounded-full border active:scale-95 transition-all duration-200 ${
-                        isSpeaking
-                          ? 'bg-emerald-500 text-white border-emerald-500 animate-pulse animate-duration-700'
-                          : 'bg-white/10 hover:bg-white/20 text-white border-white/10'
-                      }`}
-                      title={isSpeaking ? "Mute reader" : "Read aloud"}
-                      aria-label={isSpeaking ? "Mute reader" : "Read aloud"}
-                    >
-                      {isSpeaking ? <VolumeX size={16} /> : <Volume2 size={16} />}
-                    </button>
-                  )}
-
-                  {canDeleteStatus(viewerStatus) && (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteStatus.mutate(viewerStatus.id);
-                      }}
-                      className="flex h-9 w-9 items-center justify-center rounded-full bg-red-500/20 hover:bg-red-500 hover:text-white text-red-400 border border-red-500/20 active:scale-95 transition-all duration-200"
-                      title="Delete status"
-                      aria-label="Delete status"
-                      disabled={deleteStatus.isPending}
-                    >
-                      {deleteStatus.isPending ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
-                    </button>
-                  )}
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      closeViewer();
-                    }}
-                    className="flex h-9 w-9 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 text-white border border-white/10 active:scale-95 transition-all duration-200"
-                    title="Close status"
-                    aria-label="Close status"
-                  >
-                    <X size={20} />
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div 
-              className="absolute inset-0 z-10 flex items-center justify-center bg-black"
-              onMouseDown={handlePressStart}
-              onMouseUp={(e) => handlePressEnd(e, 'click')}
-              onTouchStart={handlePressStart}
-              onTouchEnd={(e) => handlePressEnd(e, 'click')}
-            >
-              <div className="absolute inset-y-0 left-0 w-[30%] z-10 cursor-w-resize" onClick={(e) => e.stopPropagation()} />
-              <div className="absolute inset-y-0 right-0 w-[70%] z-10 cursor-e-resize" onClick={(e) => e.stopPropagation()} />
-
-              <div
-                className="absolute inset-0 flex items-center justify-center transition-all w-full h-full"
-                style={{ background: viewerStatus.media_url ? '#000000' : getStatusBg(viewerStatus.background) }}
-              >
-                {viewerStatus.media_url ? (
-                  viewerStatus.media_type === 'video' ? (
-                    <div className="relative flex items-center justify-center w-full h-[100dvh]">
-                      <video
-                        ref={viewerVideoRef}
-                        key={viewerStatus.id}
-                        src={optimizeCloudinaryUrl(viewerStatus.media_url)}
-                        className="max-h-[100dvh] w-full object-contain z-20"
-                        autoPlay
-                        playsInline
-                        preload="auto"
-                        onTimeUpdate={updateVideoProgress}
-                        onLoadedMetadata={(e) => {
-                          updateVideoProgress();
-                          // Auto-play once metadata is ready
-                          const v = e.currentTarget;
-                          if (!viewerPaused) void v.play().catch(() => {});
-                        }}
-                        onEnded={goToNext}
-                        onWaiting={() => setVideoLoading(true)}
-                        onPlaying={() => setVideoLoading(false)}
-                        onCanPlay={() => setVideoLoading(false)}
-                        onSeeked={() => setVideoLoading(false)}
-                        onStalled={() => setVideoLoading(true)}
-                        onError={() => setVideoLoading(false)}
-                      />
-                      {videoLoading && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/40 z-30 pointer-events-none">
-                          <div className="flex flex-col items-center gap-2">
-                            <Loader2 className="h-10 w-10 text-emerald-400 animate-spin" />
-                            <span className="text-[10px] text-white/60 font-semibold">Buffering…</span>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  ) : viewerStatus.media_type === 'audio' ? (
-                    <div className="flex w-full max-w-xs flex-col items-center gap-4 rounded-2xl bg-white/5 border border-white/10 p-5 shadow-2xl backdrop-blur-md z-20">
-                      <div className="h-16 w-16 rounded-full bg-emerald-500/10 flex items-center justify-center text-emerald-400">
-                        <FileAudio size={32} />
-                      </div>
-                      <audio
-                        ref={viewerAudioRef}
-                        src={optimizeCloudinaryUrl(viewerStatus.media_url)}
-                        className="w-full"
-                        autoPlay
-                        onTimeUpdate={(event) => {
-                          const audio = event.currentTarget;
-                          if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
-                          setViewerProgress(Math.min(100, (audio.currentTime / audio.duration) * 100));
-                        }}
-                        onEnded={goToNext}
-                      />
-                    </div>
-                  ) : (
-                    <div
-                      ref={imageContainerRef}
-                      className="flex h-[100dvh] w-full max-w-md touch-none items-center justify-center overflow-hidden z-20"
-                      onDoubleClick={() => (imageZoom > 1 ? resetImageZoom() : adjustImageZoom(2))}
-                    >
-                      <img
-                        src={optimizeCloudinaryUrl(viewerStatus.media_url)}
-                        alt=""
-                        className="h-full w-full select-none object-contain rounded-lg"
-                        draggable={false}
-                        style={{
-                          transform: `translate(${imagePan.x}px, ${imagePan.y}px) scale(${imageZoom})`,
-                          transformOrigin: 'center',
-                        }}
-                      />
-                    </div>
-                  )
-                ) : (
-                  <p className={`break-words px-4 text-center text-3xl font-extrabold leading-normal tracking-tight text-white drop-shadow-md select-none max-w-xs z-20 ${getStatusFont(viewerStatus.background)}`}>
-                    {viewerStatus.content}
-                  </p>
-                )}
-              </div>
-
-              {viewerStatus.content && viewerStatus.media_url && (
-                <div className="absolute bottom-[20%] left-0 right-0 bg-gradient-to-t from-black/90 via-black/60 to-transparent p-4 pt-12 text-center z-20 pointer-events-none">
-                  <p className="text-sm font-semibold text-white drop-shadow-sm max-w-sm mx-auto leading-relaxed">
-                    {viewerStatus.content}
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {/* WhatsApp-style Swipe up / Tap to reply / Views sheet overlay */}
-            <div 
-              className="absolute bottom-0 inset-x-0 z-50 bg-gradient-to-t from-black via-black/85 to-transparent px-4 pb-6 pt-16 pointer-events-auto transition-all duration-300"
-              style={{ 
-                paddingBottom: 'max(1.5rem, env(safe-area-inset-bottom))'
+        <StatusPlayer
+          storyCount={currentAuthorGroup.statuses.length}
+          activeIndex={currentStatusIndex}
+          progress={viewerProgress}
+          authorName={statusAuthorName(viewerStatus, user?.id)}
+          authorAvatarUrl={viewerStatus.author_role === 'super_admin' ? varadayapalliLogo : (viewerStatus.author_is_secret ? null : (viewerStatus.profiles?.avatar_url ?? null))}
+          timeAgo={formatDistanceToNow(new Date(viewerStatus.created_at), { addSuffix: true })}
+          isPaused={viewerPaused}
+          onNext={goToNext}
+          onPrev={goToPrev}
+          onClose={closeViewer}
+          onPauseToggle={(paused) => setViewerPaused(paused)}
+          onNextAuthor={goToNextAuthorGroup}
+          onPrevAuthor={goToPrevAuthorGroup}
+          header={
+            <StatusHeader
+              authorName={statusAuthorName(viewerStatus, user?.id)}
+              avatarUrl={viewerStatus.author_role === 'super_admin' ? varadayapalliLogo : (viewerStatus.author_is_secret ? null : (viewerStatus.profiles?.avatar_url ?? null))}
+              timestamp={formatDistanceToNow(new Date(viewerStatus.created_at), { addSuffix: true })}
+              onClose={closeViewer}
+              isAnnouncement={viewerStatus.is_announcement}
+              isEmergency={viewerStatus.is_emergency}
+              hasContent={!!viewerStatus.content}
+              isSpeaking={isSpeaking}
+              onSpeakToggle={(e) => speakStatusText(e, viewerStatus.content ?? '')}
+              canDelete={canDeleteStatus(viewerStatus)}
+              isDeleting={deleteStatus.isPending}
+              onDelete={(e) => {
+                e.stopPropagation();
+                setViewerPaused(true);
+                setDeleteConfirmStatusId(viewerStatus.id);
               }}
-            >
-              {(() => {
-                const isOwnStatus = viewerStatus.author_id === user?.id;
-                
-                if (!replyExpanded) {
-                  return (
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setReplyExpanded(true);
-                        setViewerPaused(true);
-                      }}
-                      className="flex flex-col items-center justify-center w-full gap-1 text-white/70 hover:text-white transition-colors py-2 active:scale-95 duration-200"
-                    >
-                      <span className="text-[10px] font-bold uppercase tracking-widest flex items-center gap-1.5 animate-bounce">
-                        <svg className="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="3">
-                          <polyline points="18 15 12 9 6 15" />
-                        </svg>
-                        {isOwnStatus ? (
-                          <span className="flex items-center gap-1">
-                            <Eye size={12} className="text-emerald-400" />
-                            <span>{viewerInsights?.views.length ?? 0} Views</span>
-                          </span>
-                        ) : (
-                          <span>Reply</span>
-                        )}
-                      </span>
-                    </button>
-                  );
-                }
+            />
+          }
+        >
+          <style>{STATUS_FONTS_CSS}</style>
 
-                // Expanded Mode
-                return (
-                  <div className="space-y-4 animate-in fade-in slide-in-from-bottom-6 duration-300">
-                    {/* Header */}
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-white/50 uppercase tracking-wider">
-                        {isOwnStatus ? 'Status Views' : 'Reply Privately'}
-                      </span>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setReplyExpanded(false);
-                          setViewerPaused(false);
-                        }}
-                        className="text-white/60 hover:text-white bg-white/10 hover:bg-white/20 p-1.5 rounded-full transition-colors"
-                        title="Back to status"
-                      >
-                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth="2.5">
-                          <polyline points="6 9 12 15 18 9" />
-                        </svg>
-                      </button>
-                    </div>
+          {/* Floating Emoji Bubbles Overlay */}
+          <div className="absolute inset-0 pointer-events-none z-30 overflow-hidden">
+            {floatingEmojis.map((item) => (
+              <div
+                key={item.id}
+                className="absolute select-none pointer-events-none flex items-center justify-center"
+                style={{
+                  left: `${item.left}%`,
+                  bottom: `${item.bottom}px`,
+                  '--drift-x': `${item.driftX}px`,
+                  '--drift-y': `${item.driftY}px`,
+                  '--scale': item.scale,
+                  '--rotate': `${item.rotate}deg`,
+                  animation: `burstUp ${item.duration}s cubic-bezier(0.1, 0.8, 0.3, 1) ${item.delay}ms forwards`,
+                } as React.CSSProperties}
+              >
+                <div className="relative flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-white/35 via-white/10 to-transparent backdrop-blur-sm border border-white/50 shadow-[0_8px_30px_rgba(255,255,255,0.28),inset_0_4px_12px_rgba(255,255,255,0.5),inset_0_-4px_12px_rgba(0,0,0,0.18)] ring-1 ring-white/15 transition-transform duration-300">
+                  <div className="absolute top-1 left-2 w-4.5 h-3 bg-gradient-to-b from-white/80 to-transparent rounded-full blur-[0.3px] rotate-[-25deg] pointer-events-none" />
+                  <div className="absolute bottom-1 right-2.5 w-3 h-2 bg-gradient-to-t from-white/45 to-transparent rounded-full blur-[0.8px] rotate-[15deg] pointer-events-none" />
+                  <span className="text-3xl drop-shadow-[0_5px_8px_rgba(0,0,0,0.45)] filter saturate-150 transform scale-110 select-none">
+                    {item.emoji}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
 
-                    {isOwnStatus ? (
-                      /* Views List (For Owner) */
-                      <div className="rounded-2xl bg-white/5 border border-white/10 p-4 shadow-inner max-h-60 overflow-y-auto">
-                        <div className="mb-3 flex items-center justify-between text-xs text-white/60 font-semibold uppercase tracking-wider">
-                          <span className="flex items-center gap-1.5">
-                            <Eye size={14} className="text-emerald-400" />
-                            <span>Viewed by {viewerInsights?.views.length ?? 0}</span>
-                          </span>
-                          <span>{viewerInsights?.reactions.length ?? 0} reactions</span>
-                        </div>
-                        <div className="space-y-2 text-xs pr-1 scrollbar-thin scrollbar-thumb-white/10">
-                          {(viewerInsights?.views ?? []).map((view) => {
-                            const userReaction = viewerInsights?.reactions.find((reaction) => reaction.user_id === view.user_id)?.reaction;
-                            return (
-                              <div key={view.user_id} className="flex items-center justify-between rounded-xl bg-white/5 border border-white/5 px-3 py-2 transition-colors hover:bg-white/10">
-                                <div className="flex items-center gap-2 min-w-0">
-                                  <div className="h-6 w-6 rounded-full bg-emerald-600/30 flex items-center justify-center text-[10px] text-white font-bold shrink-0 overflow-hidden ring-1 ring-white/10">
-                                    {view.profiles?.avatar_url ? (
-                                      <img src={view.profiles.avatar_url} alt="" className="h-full w-full object-cover" />
-                                    ) : (
-                                      <span>{(view.profiles?.full_name ?? 'V').charAt(0).toUpperCase()}</span>
-                                    )}
-                                  </div>
-                                  <div className="min-w-0 flex-1">
-                                    <span className="truncate text-white font-medium block">{view.profiles?.full_name ?? 'Village member'}</span>
-                                    <span className="text-[9px] text-white/40 block">Watched: {view.watched_duration?.toFixed(0) ?? 0}s | Rewatches: {view.rewatch_count ?? 0}</span>
-                                  </div>
-                                </div>
-                                {userReaction && (
-                                  <span className="text-sm bg-white/10 rounded-full px-1.5 py-0.5 leading-none shrink-0">{userReaction}</span>
-                                )}
-                              </div>
-                            );
-                          })}
-                          {(viewerInsights?.views ?? []).length === 0 && (
-                            <p className="text-white/40 text-center py-4 italic">No views yet</p>
-                          )}
-                        </div>
-                      </div>
-                    ) : (
-                      /* Reactions & Reply Input (For Others watching the status) */
-                      <>
-                        {/* Reaction Emojis Grid */}
-                        <div className="flex flex-wrap justify-center items-center gap-3">
-                          {STATUS_REACTIONS.map((reaction) => (
-                            <button
-                              key={reaction}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                reactStatus.mutate({ statusId: viewerStatus.id, reaction });
-                                triggerFloatingEmoji(reaction);
-                                setReplyExpanded(false);
-                                setViewerPaused(false);
-                              }}
-                              className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 hover:bg-white/20 border border-white/5 hover:border-white/10 active:scale-90 transition-all text-2xl duration-200 shadow-md hover:shadow-white/5"
-                            >
-                              {reaction}
-                            </button>
-                          ))}
-                        </div>
+          {/* Core Media Viewer */}
+          <StatusViewer
+            mediaUrl={viewerStatus.media_url ? optimizeCloudinaryUrl(viewerStatus.media_url) : null}
+            mediaType={viewerStatus.media_type}
+            content={viewerStatus.content}
+            posterUrl={viewerStatus.thumbnail_url || getCloudinaryThumbnailUrl(viewerStatus.media_url)}
+            background={viewerStatus.background}
+            isPaused={viewerPaused || !viewerMediaLoaded}
+            onVideoEnd={goToNext}
+            onMediaLoaded={() => setViewerMediaLoaded(true)}
+            onProgress={(pct) => {
+              if (viewerMediaLoaded) setViewerProgress(pct);
+            }}
+          />
 
-                        {/* Private Reply Input Bar */}
-                        <div className="flex gap-2 items-center">
-                          <input
-                            type="text"
-                            placeholder="Type a message..."
-                            autoFocus
-                            value={replyText}
-                            onChange={(e) => setReplyText(e.target.value)}
-                            onClick={(e) => e.stopPropagation()}
-                            className="flex-1 rounded-full bg-white/15 border border-white/10 px-4 py-2 text-sm text-white placeholder-white/40 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && replyText.trim()) {
-                                sendReply.mutate({ statusId: viewerStatus.id, message: replyText.trim() });
-                                setReplyExpanded(false);
-                                setViewerPaused(false);
-                              }
-                            }}
-                          />
-                          {replyText.trim() && (
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                sendReply.mutate({ statusId: viewerStatus.id, message: replyText.trim() });
-                                setReplyExpanded(false);
-                                setViewerPaused(false);
-                              }}
-                              className="h-9 w-9 bg-emerald-600 hover:bg-emerald-500 text-white rounded-full flex items-center justify-center shrink-0 active:scale-90 transition-transform"
-                            >
-                              <Send size={14} />
-                            </button>
-                          )}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                );
-              })()}
+          {/* Modular Status Footer (Handles Caption, Reply, Reactions, and Views) */}
+          <StatusFooter
+            caption={viewerStatus.content}
+            isOwnStatus={viewerStatus.author_id === user?.id}
+            replyExpanded={replyExpanded}
+            onExpandToggle={(expanded) => {
+              setReplyExpanded(expanded);
+              setViewerPaused(expanded);
+            }}
+            views={viewerInsights?.views ?? []}
+            reactions={viewerInsights?.reactions ?? []}
+            onReact={(reaction) => {
+              reactStatus.mutate({ statusId: viewerStatus.id, reaction });
+              triggerFloatingEmoji(reaction);
+              setReplyExpanded(false);
+              setViewerPaused(false);
+            }}
+            onReply={(message) => {
+              sendReply.mutate({ statusId: viewerStatus.id, message });
+            }}
+          />
+        </StatusPlayer>,
+        document.body,
+      )}
 
-
+      {/* In-App Status Delete Confirmation Modal */}
+      {deleteConfirmStatusId && typeof document !== 'undefined' && createPortal(
+        <div
+          className="fixed inset-0 z-[100005] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => {
+            setDeleteConfirmStatusId(null);
+            setViewerPaused(false);
+          }}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-card p-5 text-foreground border border-border shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div>
+              <h3 className="text-base font-bold text-foreground">Delete status?</h3>
+              <p className="text-xs text-muted-foreground mt-1">
+                Are you sure you want to delete this status update?
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-2.5 pt-2">
+              <button
+                onClick={() => {
+                  setDeleteConfirmStatusId(null);
+                  setViewerPaused(false);
+                }}
+                className="rounded-xl border border-border px-4 py-2 text-xs font-bold text-foreground hover:bg-muted/20 transition-all"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  const targetId = deleteConfirmStatusId;
+                  setDeleteConfirmStatusId(null);
+                  if (targetId) {
+                    await deleteStatus.mutateAsync(targetId);
+                    setManagerGroup(prev => {
+                      if (!prev) return null;
+                      const nextStatuses = prev.statuses.filter(s => s.id !== targetId);
+                      if (nextStatuses.length === 0) {
+                        setStatusManagerOpen(false);
+                        return null;
+                      }
+                      return { ...prev, statuses: nextStatuses };
+                    });
+                  }
+                }}
+                disabled={deleteStatus.isPending}
+                className="flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 active:scale-95 transition-all disabled:opacity-50 shadow-sm"
+              >
+                {deleteStatus.isPending ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                <span>Delete</span>
+              </button>
             </div>
           </div>
         </div>,
-        document.body,
+        document.body
       )}
     </>
   );

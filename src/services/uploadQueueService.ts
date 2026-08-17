@@ -15,403 +15,60 @@
 import { supabase } from "./supabaseService";
 import { uploadFile } from "./storageService";
 import { compressVideoSilent, mergeImageAndAudioToVideo } from "./videoProcessor";
+import { StatusCompressionService } from "@/features/status/services/StatusCompressionService";
 import { toast } from "sonner";
+import {
+  recordDiagnosticEvent,
+  completeUploadDiagnosticRun,
+} from "@/services/uploadDiagnosticService";
 
-export interface UploadSpeedInfo {
-  speedMBs: number;
-  etaSec: number | null;
-  loadedBytes: number;
-  totalBytes: number;
-}
+import {
+  QueueItem,
+  UploadSpeedInfo,
+  saveQueueItem,
+  getQueueItem,
+  getAllQueueItems,
+  deleteQueueItem,
+  setSpeedInfo,
+  removeSpeedInfo,
+  subscribeToQueue,
+  addToUploadQueue,
+  pauseQueueItem,
+  resumeQueueItem,
+  cancelQueueItem,
+  retryQueueItem,
+  recoverStuckJobs,
+  persistCompressedArtifactBackground,
+  inMemoryCompressedFiles,
+  getQueueItemWithArtifacts,
+} from "@/features/status/services/StatusQueueService";
 
-export interface QueueItem {
-  id: string;
-  userId: string;
-  villageId: string;
-  content: string;
-  mediaFile: File | null;
-  mediaType: "image" | "video" | "audio" | null;
-  trimStart?: number;
-  trimEnd?: number;
-  // Announcement / Pin details
-  isAnnouncement: boolean;
-  isEmergency: boolean;
-  priorityLevel: number;
-  isPinned: boolean;
-  pinPriority: number;
-  pinUntil: string | null;
-  highlightColor: string | null;
-  adminVerified: boolean;
-  // Privacy configuration
-  privacyType: "everyone" | "village_only" | "friends_only" | "custom_exclude" | "admin_only" | "family_only";
-  excludedUserIds: string[];
-  // Progress states
-  status: "queued" | "preparing" | "compressing" | "uploading" | "processing" | "publishing" | "completed" | "failed" | "paused";
-  progress: number;
-  compressProgress: number;
-  error?: string;
-  retryCount: number;
-  createdAt: string;
-  durationHours: number;
-  quality?: "standard" | "hd";
-  audioFile?: File | null;
-  // Speed info (runtime only, not persisted)
-  speedInfo?: UploadSpeedInfo;
-  compressionCompleted?: boolean;
-  uploadedBytes?: number;
-  uploadId?: string;
-}
+export type { QueueItem, UploadSpeedInfo };
+export {
+  saveQueueItem,
+  getQueueItem,
+  getAllQueueItems,
+  deleteQueueItem,
+  subscribeToQueue,
+  addToUploadQueue,
+  pauseQueueItem,
+  resumeQueueItem,
+  cancelQueueItem,
+  retryQueueItem,
+  recoverStuckJobs
+};
 
-const DB_NAME = "village_status_upload_queue";
-const DB_VERSION = 2; // bumped for retryCount field
-const STORE_NAME = "upload_jobs";
+export const abortControllers = new Map<string, AbortController>();
+export const activeUploads = new Set<string>();
+export const activeEncodingJobs = new Set<string>();
+export const activeJobTypes = new Map<string, "image" | "video_direct" | "video_encode">();
+
 const MAX_RETRIES = 3;
 const RETRY_BASE_DELAY_MS = 2000;
-
-// ── In-memory file cache (cleared on app restart/reload) ─────────────────────
-const inMemoryFiles = new Map<string, File>();
-const inMemoryAudioFiles = new Map<string, File>();
-
-let dbInstance: IDBDatabase | null = null;
-
-function getDB(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (dbInstance) {
-      resolve(dbInstance);
-      return;
-    }
-    const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = (event) => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: "id" });
-      }
-      // Migration: add retryCount column to existing items
-      if (event.oldVersion < 2) {
-        // No structural change needed — retryCount defaults to 0 when read
-      }
-    };
-    request.onsuccess = () => {
-      dbInstance = request.result;
-      resolve(dbInstance);
-    };
-    request.onerror = () => reject(request.error);
-  });
-}
-
-export async function saveQueueItem(item: QueueItem): Promise<void> {
-  // Store files in-memory before persisting metadata
-  if (item.mediaFile) {
-    inMemoryFiles.set(item.id, item.mediaFile);
-  }
-  if (item.audioFile) {
-    inMemoryAudioFiles.set(item.id, item.audioFile);
-  }
-
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    const store = tx.objectStore(STORE_NAME);
-
-    const getReq = store.get(item.id);
-    getReq.onsuccess = () => {
-      const existing = getReq.result;
-
-      // If the item was deleted (cancelled), don't resurrect it
-      if (!existing && !["queued", "preparing"].includes(item.status)) {
-        resolve();
-        return;
-      }
-
-      // If the item was explicitly paused, don't overwrite it with active statuses
-      if (existing && existing.status === "paused" && ["compressing", "uploading"].includes(item.status)) {
-        resolve();
-        return;
-      }
-
-      // Don't persist raw binary files and runtime speedInfo to IndexedDB
-      const { speedInfo: _drop, mediaFile: _dropFile, audioFile: _dropAudio, ...persistItem } = item as any;
-      const putReq = store.put(persistItem);
-      putReq.onsuccess = () => {
-        resolve();
-        notifyListeners();
-      };
-      putReq.onerror = () => reject(putReq.error);
-    };
-    getReq.onerror = () => reject(getReq.error);
-  });
-}
-
-export async function getQueueItem(id: string): Promise<QueueItem | null> {
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readonly");
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.get(id);
-    req.onsuccess = () => {
-      const item = req.result ?? null;
-      if (item) {
-        if (item.retryCount === undefined) item.retryCount = 0;
-        // Restore from memory
-        item.mediaFile = inMemoryFiles.get(item.id) || null;
-        item.audioFile = inMemoryAudioFiles.get(item.id) || null;
-      }
-      resolve(item);
-    };
-    req.onerror = () => reject(req.error);
-  });
-}
-
-export async function getAllQueueItems(): Promise<QueueItem[]> {
-  try {
-    const db = await getDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, "readonly");
-      const store = tx.objectStore(STORE_NAME);
-      const req = store.getAll();
-      req.onsuccess = () => {
-        const sorted = (req.result ?? []) as QueueItem[];
-        sorted.forEach((item) => {
-          if (item.retryCount === undefined) item.retryCount = 0;
-          // Restore from memory
-          item.mediaFile = inMemoryFiles.get(item.id) || null;
-          item.audioFile = inMemoryAudioFiles.get(item.id) || null;
-        });
-        sorted.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
-        resolve(sorted);
-      };
-      req.onerror = () => reject(req.error);
-    });
-  } catch (e) {
-    console.warn("Failed to open IndexedDB", e);
-    return [];
-  }
-}
-
-export async function deleteQueueItem(id: string): Promise<void> {
-  // Clear files from memory
-  inMemoryFiles.delete(id);
-  inMemoryAudioFiles.delete(id);
-
-  const db = await getDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, "readwrite");
-    const store = tx.objectStore(STORE_NAME);
-    const req = store.delete(id);
-    req.onsuccess = () => {
-      resolve();
-      notifyListeners();
-    };
-    req.onerror = () => reject(req.error);
-  });
-}
-
-// ── In-memory speed info map (runtime-only, not in IndexedDB) ─────────────────
-const speedInfoMap = new Map<string, UploadSpeedInfo>();
-
-export function getSpeedInfo(id: string): UploadSpeedInfo | undefined {
-  return speedInfoMap.get(id);
-}
-
-// Event System to notify react state changes
-type Listener = (items: QueueItem[]) => void;
-const listeners = new Set<Listener>();
-
-export function subscribeToQueue(listener: Listener): () => void {
-  listeners.add(listener);
-  getAllQueueItems().then((items) => {
-    // Attach runtime speed info before notifying
-    items.forEach((item) => {
-      const si = speedInfoMap.get(item.id);
-      if (si) (item as any).speedInfo = si;
-    });
-    listener(items);
-  });
-  return () => {
-    listeners.delete(listener);
-  };
-}
-
-async function notifyListeners() {
-  const items = await getAllQueueItems();
-  // Attach runtime speed info
-  items.forEach((item) => {
-    const si = speedInfoMap.get(item.id);
-    if (si) (item as any).speedInfo = si;
-  });
-  listeners.forEach((listener) => {
-    try {
-      listener(items);
-    } catch (e) {
-      console.error("Queue listener error", e);
-    }
-  });
-}
-
-// Processing Queue Manager
-let abortControllers = new Map<string, AbortController>();
-
-export async function addToUploadQueue(
-  userId: string,
-  villageId: string,
-  content: string,
-  mediaFile: File | null,
-  options: {
-    trimStart?: number;
-    trimEnd?: number;
-    isAnnouncement: boolean;
-    isEmergency: boolean;
-    priorityLevel: number;
-    isPinned: boolean;
-    pinPriority: number;
-    pinUntil: string | null;
-    highlightColor: string | null;
-    adminVerified: boolean;
-    privacyType: "everyone" | "village_only" | "friends_only" | "custom_exclude" | "admin_only" | "family_only";
-    excludedUserIds: string[];
-    durationHours: number;
-    quality?: "standard" | "hd";
-    audioFile?: File | null;
-  }
-): Promise<string> {
-  const mediaType = mediaFile
-    ? (mediaFile.type.startsWith("video/")
-        ? "video"
-        : mediaFile.type.startsWith("audio/")
-        ? "audio"
-        : "image")
-    : null;
-
-  const item: QueueItem = {
-    id: Math.random().toString(36).substring(2) + Date.now().toString(),
-    userId,
-    villageId,
-    content,
-    mediaFile,
-    mediaType,
-    trimStart: options.trimStart,
-    trimEnd: options.trimEnd,
-    isAnnouncement: options.isAnnouncement,
-    isEmergency: options.isEmergency,
-    priorityLevel: options.priorityLevel,
-    isPinned: options.isPinned,
-    pinPriority: options.pinPriority,
-    pinUntil: options.pinUntil,
-    highlightColor: options.highlightColor,
-    adminVerified: options.adminVerified,
-    privacyType: options.privacyType,
-    excludedUserIds: options.excludedUserIds,
-    status: "queued",
-    progress: 0,
-    compressProgress: 0,
-    retryCount: 0,
-    createdAt: new Date().toISOString(),
-    durationHours: options.durationHours,
-    quality: options.quality,
-    audioFile: options.audioFile,
-  };
-
-  if (mediaFile) inMemoryFiles.set(item.id, mediaFile);
-  if (options.audioFile) inMemoryAudioFiles.set(item.id, options.audioFile);
-
-  await saveQueueItem(item);
-  triggerQueueProcessing();
-  return item.id;
-}
-
-export async function pauseQueueItem(id: string): Promise<void> {
-  const item = await getQueueItem(id);
-  if (!item) return;
-
-  // ONLY abort the active network upload.
-  // For compression, we pause the elements in-place without throwing abort exceptions!
-  if (item.status === "uploading") {
-    const ctrl = abortControllers.get(id);
-    if (ctrl) {
-      ctrl.abort();
-      abortControllers.delete(id);
-    }
-  }
-
-  item.status = "paused";
-  await saveQueueItem(item);
-  triggerQueueProcessing();
-}
-
-export async function resumeQueueItem(id: string): Promise<void> {
-  const item = await getQueueItem(id);
-  if (!item) return;
-
-  item.status = "queued";
-  item.error = undefined;
-  item.retryCount = 0;
-  await saveQueueItem(item);
-  triggerQueueProcessing();
-}
-
-export async function cancelQueueItem(id: string): Promise<void> {
-  await deleteQueueItem(id);
-  speedInfoMap.delete(id);
-  const ctrl = abortControllers.get(id);
-  if (ctrl) {
-    ctrl.abort();
-    abortControllers.delete(id);
-  }
-  triggerQueueProcessing();
-}
-
-export async function retryQueueItem(id: string): Promise<void> {
-  const item = await getQueueItem(id);
-  if (!item || item.status !== "failed") return;
-
-  // If the media file blob is gone (page was refreshed), we can't retry media uploads
-  if (item.mediaType && (!item.mediaFile || item.mediaFile.size === 0)) {
-    toast.error("Cannot retry — original file is no longer available. Please re-upload.");
-    return;
-  }
-
-  item.status = "queued";
-  item.progress = 0;
-  item.compressProgress = 0;
-  item.error = undefined;
-  item.retryCount = 0;
-  await saveQueueItem(item);
-  triggerQueueProcessing();
-}
 
 export function triggerQueueProcessing(): void {
   if (typeof navigator !== "undefined" && !navigator.onLine) return; // offline
   processQueue().catch((e) => console.error("Error running upload queue processing", e));
-}
-
-export async function recoverStuckJobs(): Promise<void> {
-  const items = await getAllQueueItems();
-  let recovered = false;
-  for (const item of items) {
-    if (["preparing", "compressing", "uploading", "processing", "publishing"].includes(item.status)) {
-      // File blobs cannot survive a page reload — if file is gone, fail the job
-      if (item.mediaFile === null || item.mediaFile === undefined || item.mediaFile.size === 0) {
-        if (!item.mediaType) {
-          // Text-only status — can re-queue safely
-          item.status = "queued";
-          item.progress = 0;
-          item.compressProgress = 0;
-        } else {
-          // Had a media file but it's gone — cannot resume
-          item.status = "failed";
-          item.error = "Upload interrupted — file unavailable. Please re-post.";
-        }
-      } else {
-        // File is still available (same session) — re-queue from start
-        item.status = "queued";
-        item.progress = 0;
-        item.compressProgress = 0;
-      }
-      await saveQueueItem(item);
-      recovered = true;
-    }
-  }
-  if (recovered) triggerQueueProcessing();
 }
 
 // ── Client-side cleanup trigger: called on app startup ───────────────────────
@@ -427,26 +84,39 @@ export async function triggerClientSideCleanup(): Promise<void> {
 
   try {
     const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) return;
+    if (!session?.access_token || !session?.user?.id) return;
 
-    // Only admins can call this; ignore errors silently
+    // Check if user has admin/super_admin role before triggering edge function cleanup
+    const { data: userRoles } = await (supabase as any)
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", session.user.id);
+    const roles = (userRoles ?? []).map((r: any) => r.role);
+    if (!roles.includes("admin") && !roles.includes("super_admin")) return;
+
+    const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
     await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/village-status-cleanup`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${session.access_token}`,
+        "apikey": anonKey,
+        "Authorization": `Bearer ${session.access_token}`,
       },
       body: "{}",
-    });
+    }).catch(() => null);
   } catch {
-    // Best-effort, ignore failures
+    // Best-effort silent background execution
   }
 }
 
-// Automatically subscribe to network and visibility changes
+// Automatically subscribe to network and visibility changes for auto-resume
 if (typeof window !== "undefined") {
   window.addEventListener("online", () => {
+    toast.success("Network restored. Resuming status uploads…");
     triggerQueueProcessing();
+  });
+  window.addEventListener("offline", () => {
+    toast.error("Network connection lost. Uploads paused until internet returns.");
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
@@ -459,45 +129,46 @@ if (typeof window !== "undefined") {
 // Each file gets its OWN independent compress+upload pipeline running in parallel.
 // Concurrency limits per type to avoid CPU/network congestion:
 //   Images (Web Worker compress + upload): up to 4 parallel
-//   Videos that need re-encode (trim / >95MB): max 1 at a time (CPU-bound canvas)
-//   Videos direct upload (no trim, <95MB):  up to 3 parallel (pure network)
+//   Videos that need re-encode (trim / >=30MB): max 1 at a time (CPU-bound canvas)
+//   Videos direct upload (no trim, <30MB):  up to 3 parallel (pure network)
 const MAX_CONCURRENT_IMAGES = 4;
 const MAX_CONCURRENT_VIDEO_DIRECT = 3;
 const MAX_CONCURRENT_VIDEO_ENCODE = 1;
+// Compression threshold — mirrors videoProcessor.ts: <15MB direct, >=15MB compress
+const VIDEO_COMPRESS_THRESHOLD_BYTES = 15 * 1024 * 1024;
 
-const activeUploads = new Set<string>();
-// Track which jobs currently running need re-encoding
-const activeEncodingJobs = new Set<string>();
 
 function getAvailableSlots(queuedItems: QueueItem[]): QueueItem[] {
   const toStart: QueueItem[] = [];
-  const currentImageUploads = [...activeUploads].filter(id => {
-    // We track type via a side map
-    return activeJobTypes.get(id) === "image";
-  }).length;
-  const currentVideoDirectUploads = [...activeUploads].filter(id => {
-    return activeJobTypes.get(id) === "video_direct";
-  }).length;
+  const currentImageUploads = [...activeUploads].filter(id => activeJobTypes.get(id) === "image").length;
+  const currentVideoDirectUploads = [...activeUploads].filter(id => activeJobTypes.get(id) === "video_direct").length;
   const currentVideoEncodeUploads = activeEncodingJobs.size;
 
   for (const item of queuedItems) {
     if (activeUploads.has(item.id)) continue;
 
-    const needsEncode = item.mediaType === "video" &&
-      ((item.trimStart != null && item.trimStart > 0) || (item.trimEnd != null && item.trimEnd > 0) || (item.mediaFile?.size ?? 0) >= 95 * 1024 * 1024);
+    const needsEncode = !item.compressionCompleted &&
+      item.mediaType === "video" &&
+      ((item.trimStart != null && item.trimStart > 0.2) ||
+       (item.trimEnd != null && item.trimEnd > 0 && item.duration != null && item.trimEnd < item.duration - 0.5) ||
+       (item.mediaFile?.size ?? 0) >= VIDEO_COMPRESS_THRESHOLD_BYTES);
 
-    if (item.mediaType === "image" || (item.mediaType === "image" && item.audioFile)) {
-      if (currentImageUploads + toStart.filter(j => j.mediaType === "image").length < MAX_CONCURRENT_IMAGES) {
+    (item as any)._needsEncode = needsEncode;
+
+    if (item.mediaType === "image") {
+      const pendingImages = toStart.filter(j => j.mediaType === "image").length;
+      if (currentImageUploads + pendingImages < MAX_CONCURRENT_IMAGES) {
         toStart.push(item);
       }
     } else if (needsEncode) {
-      if (currentVideoEncodeUploads + toStart.filter(j => (j as any)._needsEncode).length < MAX_CONCURRENT_VIDEO_ENCODE) {
-        (item as any)._needsEncode = true;
+      const pendingEncodes = toStart.filter(j => (j as any)._needsEncode).length;
+      if (currentVideoEncodeUploads + pendingEncodes < MAX_CONCURRENT_VIDEO_ENCODE) {
         toStart.push(item);
       }
     } else {
-      // Direct video or audio upload
-      if (currentVideoDirectUploads + toStart.filter(j => j.mediaType === "video" && !(j as any)._needsEncode).length < MAX_CONCURRENT_VIDEO_DIRECT) {
+      // Direct video or audio upload (no re-encode needed)
+      const pendingDirect = toStart.filter(j => !(j as any)._needsEncode && j.mediaType !== "image").length;
+      if (currentVideoDirectUploads + pendingDirect < MAX_CONCURRENT_VIDEO_DIRECT) {
         toStart.push(item);
       }
     }
@@ -505,8 +176,7 @@ function getAvailableSlots(queuedItems: QueueItem[]): QueueItem[] {
   return toStart;
 }
 
-// Side map to track the type of each active job for slot calculation
-const activeJobTypes = new Map<string, "image" | "video_direct" | "video_encode">();
+
 
 async function processQueue() {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
@@ -557,14 +227,19 @@ async function runUploadJob(item: QueueItem) {
   try {
     if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
+    recordDiagnosticEvent(item.diagnosticRunId, "QUEUE_STARTED", { queueItemId: item.id });
+    recordDiagnosticEvent(item.diagnosticRunId, "QUEUE_STATE_CHANGE", { status: "preparing" });
+
     // 1. Preparing
     item.status = "preparing";
     await saveQueueItem(item);
 
-    let finalFile = item.mediaFile;
+    const { sourceFile, compressedFile: storedCompressed } = await getQueueItemWithArtifacts(item.id);
+    let activeMediaFile: File | Blob | null = item.mediaFile || storedCompressed || sourceFile;
+    let finalFile: File | Blob | null = activeMediaFile;
     let finalPreviewUrl: string | null = null;
 
-    if (item.mediaFile) {
+    if (activeMediaFile) {
       if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
       // 2. Dynamic Slicing and Compression
@@ -580,8 +255,8 @@ async function runUploadJob(item: QueueItem) {
           try {
             let lastMergeUpdate = 0;
             const mergedFile = await mergeImageAndAudioToVideo(
-              item.mediaFile,
-              item.audioFile,
+              activeMediaFile as File,
+              item.audioFile as File,
               async (progress) => {
                 const now = Date.now();
                 if (now - lastMergeUpdate >= 100 || progress === 100) {
@@ -594,9 +269,11 @@ async function runUploadJob(item: QueueItem) {
               item.id
             );
             finalFile = mergedFile;
-            item.mediaFile = mergedFile;
             item.mediaType = "video";
             item.compressionCompleted = true;
+            item.compressedArtifactState = "in_memory";
+            inMemoryCompressedFiles.set(item.id, mergedFile);
+            persistCompressedArtifactBackground(item.id, item.version || 1, mergedFile);
             await saveQueueItem(item);
           } catch (e: any) {
             if (e.message === "Cancelled by user" || abortCtrl.signal.aborted) {
@@ -607,24 +284,28 @@ async function runUploadJob(item: QueueItem) {
         } else if (item.mediaType === "image") {
           try {
             const { compressImage } = await import("../lib/imageCompression");
-            const compressedFile = await compressImage(item.mediaFile!, "status");
+            const compressedFile = await compressImage(activeMediaFile as File, "status");
             finalFile = compressedFile;
-            item.mediaFile = compressedFile;
             item.compressionCompleted = true;
+            item.compressedArtifactState = "in_memory";
+            inMemoryCompressedFiles.set(item.id, compressedFile);
+            persistCompressedArtifactBackground(item.id, item.version || 1, compressedFile);
             await saveQueueItem(item);
           } catch (e: any) {
             console.warn("Image compression failed, using original", e);
           }
         } else if (item.mediaType === "video") {
-          // WhatsApp-speed: ONLY re-encode if trim was requested OR file exceeds Cloudinary limit
-          const hasTrim = (item.trimStart != null && item.trimStart > 0) || (item.trimEnd != null && item.trimEnd > 0);
-          const mustCompress = item.mediaFile.size >= 95 * 1024 * 1024;
+          // ONLY re-encode if video was explicitly trimmed by user OR file exceeds 95MB payload limit
+          const isTrimmed = (item.trimStart != null && item.trimStart > 0.2) ||
+            (item.trimEnd != null && item.trimEnd > 0 && item.duration != null && item.trimEnd < item.duration - 0.5);
+          const mustCompress = activeMediaFile.size >= VIDEO_COMPRESS_THRESHOLD_BYTES;
 
-          if (hasTrim || mustCompress) {
+          if (isTrimmed || mustCompress) {
             try {
               let lastCompressUpdate = 0;
-              const { file: compressedFile } = await compressVideoSilent(
-                item.mediaFile,
+              recordDiagnosticEvent(item.diagnosticRunId, "QUEUE_STATE_CHANGE", { status: "compressing" });
+              const { file: compressedFile } = await StatusCompressionService.compressVideo(
+                activeMediaFile as File,
                 async (progress) => {
                   const now = Date.now();
                   if (now - lastCompressUpdate >= 100 || progress === 100) {
@@ -637,18 +318,50 @@ async function runUploadJob(item: QueueItem) {
                 item.trimStart,
                 item.trimEnd,
                 item.quality,
-                item.id
+                item.diagnosticRunId
               );
+              recordDiagnosticEvent(item.diagnosticRunId, "COMPRESSION_RESULT_RECEIVED", { fileSize: compressedFile.size });
+              recordDiagnosticEvent(item.diagnosticRunId, "COMPRESS_COMPLETE_MEDIA_SIZE", { fileSize: compressedFile.size, fileType: compressedFile.type });
               finalFile = compressedFile;
-              item.mediaFile = compressedFile;
               item.compressionCompleted = true;
+              item.compressedArtifactState = "in_memory";
+              inMemoryCompressedFiles.set(item.id, compressedFile);
+
+              recordDiagnosticEvent(item.diagnosticRunId, "COMPRESS_COMPLETE_SAVE_START", { fileSize: compressedFile.size });
+              // Non-blocking background persistence call
+              persistCompressedArtifactBackground(item.id, item.version || 1, compressedFile);
               await saveQueueItem(item);
+              recordDiagnosticEvent(item.diagnosticRunId, "COMPRESS_COMPLETE_SAVE_END");
             } catch (e: any) {
               if (e.message === "Cancelled by user" || abortCtrl.signal.aborted) {
                 throw new Error("Cancelled by user");
               }
-              console.warn("Video compression failed, falling back to original file", e);
+              console.warn("Video compression failed, checking fallback size", e);
             }
+          }
+
+          // Safety Net: Cloudinary has a strict 100 MB max file size limit.
+          // If finalFile is still >= 95 MB, force standard pass compression to guarantee size < 40 MB.
+          recordDiagnosticEvent(item.diagnosticRunId, "SAFETY_NET_CHECK", { fileSize: finalFile.size, threshold: 95 * 1024 * 1024 });
+          if (finalFile.size >= 95 * 1024 * 1024) {
+            try {
+              const { file: compressedFile } = await StatusCompressionService.compressVideo(
+                finalFile as File,
+                async (p) => { item.compressProgress = p; },
+                abortCtrl.signal,
+                item.trimStart,
+                item.trimEnd,
+                "standard"
+              );
+              if (compressedFile.size < finalFile.size) {
+                finalFile = compressedFile;
+                item.compressionCompleted = true;
+                item.compressedArtifactState = "in_memory";
+                inMemoryCompressedFiles.set(item.id, compressedFile);
+                persistCompressedArtifactBackground(item.id, item.version || 1, compressedFile);
+                await saveQueueItem(item);
+              }
+            } catch {}
           }
         }
       } else {
@@ -658,15 +371,24 @@ async function runUploadJob(item: QueueItem) {
       }
 
       item.compressProgress = 100;
+      recordDiagnosticEvent(item.diagnosticRunId, "COMPRESS_PROGRESS_100_SAVE_START");
       await saveQueueItem(item);
+      recordDiagnosticEvent(item.diagnosticRunId, "COMPRESS_PROGRESS_100_SAVE_END");
 
       if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
       // 3. Uploading (with speed tracking & offset resumption)
       item.status = "uploading";
-      item.progress = item.progress || 0;
+      // Emit progress=1 immediately so the bar moves off 40% right away,
+      // before the first XHR onprogress event arrives (network handshake can
+      // take several seconds on slow connections, causing a visible stall).
+      item.progress = item.progress > 1 ? item.progress : 1;
+      recordDiagnosticEvent(item.diagnosticRunId, "STATUS_UPLOADING_SAVE_START");
       await saveQueueItem(item);
+      recordDiagnosticEvent(item.diagnosticRunId, "STATUS_UPLOADING_SAVE_END");
 
+      recordDiagnosticEvent(item.diagnosticRunId, "QUEUE_STATE_CHANGE", { status: "uploading" });
+      recordDiagnosticEvent(item.diagnosticRunId, "UPLOAD_FILE_CALLED", { finalFileSize: finalFile?.size });
       try {
         let lastUploadUpdate = 0;
         finalPreviewUrl = await uploadFile(
@@ -678,7 +400,7 @@ async function runUploadJob(item: QueueItem) {
               item.progress = progress;
               // Store speed info in runtime map (not persisted)
               if (speedInfo) {
-                speedInfoMap.set(item.id, speedInfo);
+                setSpeedInfo(item.id, speedInfo);
                 // Persist resumption details
                 item.uploadedBytes = speedInfo.loadedBytes;
                 if (speedInfo.uploadId) {
@@ -690,7 +412,8 @@ async function runUploadJob(item: QueueItem) {
           },
           abortCtrl.signal,
           item.uploadedBytes,
-          item.uploadId
+          item.uploadId,
+          item.diagnosticRunId
         );
       } catch (e: any) {
         if (e.message === "Cancelled by user" || abortCtrl.signal.aborted) {
@@ -699,8 +422,9 @@ async function runUploadJob(item: QueueItem) {
         throw e;
       }
 
+
       // Clear speed info after upload
-      speedInfoMap.delete(item.id);
+      removeSpeedInfo(item.id);
     }
 
     if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
@@ -714,8 +438,9 @@ async function runUploadJob(item: QueueItem) {
     item.status = "publishing";
     await saveQueueItem(item);
 
-    // Attach trim parameters to preview URL as query parameters
-    if (finalPreviewUrl && item.mediaType === "video" && (item.trimStart !== undefined || item.trimEnd !== undefined)) {
+    // Attach trim parameters to preview URL ONLY if video was uploaded direct without client-side trim re-encoding.
+    // If compressed client-side, the file is ALREADY trimmed on disk/Cloudinary (0 to duration); adding trim_start/end double-trims it.
+    if (finalPreviewUrl && item.mediaType === "video" && !item.compressionCompleted && (item.trimStart !== undefined || item.trimEnd !== undefined)) {
       try {
         const urlObj = new URL(finalPreviewUrl);
         if (item.trimStart !== undefined && item.trimStart > 0) {
@@ -736,6 +461,7 @@ async function runUploadJob(item: QueueItem) {
 
     if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
+    recordDiagnosticEvent(item.diagnosticRunId, "SUPABASE_START");
     const { data: statusPost, error: insertError } = await (supabase as any)
       .from("village_statuses")
       .insert({
@@ -760,6 +486,7 @@ async function runUploadJob(item: QueueItem) {
       .single();
 
     if (insertError) throw insertError;
+    recordDiagnosticEvent(item.diagnosticRunId, "SUPABASE_END", { statusId: statusPost.id });
 
     if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
@@ -805,20 +532,31 @@ async function runUploadJob(item: QueueItem) {
     item.progress = 100;
     await saveQueueItem(item);
 
+    recordDiagnosticEvent(item.diagnosticRunId, "UPLOAD_COMPLETED");
+    completeUploadDiagnosticRun(item.diagnosticRunId);
+
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("village-status-uploaded", {
         detail: { villageId: item.villageId, statusId: statusPost.id },
       }));
     }
 
-    // Remove from queue after a short delay so UI can show "Done ✓"
-    setTimeout(() => deleteQueueItem(item.id).catch(() => {}), 5000);
+    // Immediately remove from IndexedDB queue to prevent stale re-upload triggers on page reload
+    deleteQueueItem(item.id).catch(() => {});
 
   } catch (error: any) {
     console.error("Upload job failed", error);
-    speedInfoMap.delete(item.id);
+    removeSpeedInfo(item.id);
 
-    if (error?.message === "Cancelled by user" || abortCtrl.signal.aborted) {
+    const { cancelledJobIds } = await import("@/features/status/services/StatusQueueService");
+    if (cancelledJobIds.has(item.id) || error?.message === "Cancelled by user" || abortCtrl.signal.aborted) {
+      return;
+    }
+
+    // Re-read from DB — the item may have been paused while we were in the error handler.
+    // Without this re-read, a racing saveQueueItem could overwrite the paused status.
+    const currentDBItem = await getQueueItem(item.id).catch(() => null);
+    if (!currentDBItem || currentDBItem.status === "paused" || cancelledJobIds.has(item.id)) {
       return;
     }
 

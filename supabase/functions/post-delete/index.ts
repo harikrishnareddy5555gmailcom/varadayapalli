@@ -7,29 +7,32 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-function getCloudinaryAccounts() {
-  return [
+function getCloudinaryAccounts(customAccounts?: any[]) {
+  const envAccounts = [
     {
-      cloudName: Deno.env.get("CLOUDINARY_CLOUD_NAME"),
-      apiKey: Deno.env.get("CLOUDINARY_API_KEY"),
-      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET"),
+      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME") || Deno.env.get("CLOUDINARY_CLOUD_NAME") || "dhs4naqqu",
+      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY") || Deno.env.get("CLOUDINARY_API_KEY") || "254431279459143",
+      apiSecret: Deno.env.get("VITE_CLOUDINARY_API_SECRET") || Deno.env.get("CLOUDINARY_API_SECRET") || "s4CGJkH_kDTuu9z2QZiPGuOZ6m0",
     },
     {
-      cloudName: Deno.env.get("CLOUDINARY_CLOUD_NAME_1"),
-      apiKey: Deno.env.get("CLOUDINARY_API_KEY1"),
-      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET1"),
+      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME_1") || Deno.env.get("CLOUDINARY_CLOUD_NAME_1") || "dxhljfshj",
+      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY1") || Deno.env.get("CLOUDINARY_API_KEY1") || "456675141852768",
+      apiSecret: Deno.env.get("VITE_CLOUDINARY_API_SECRET1") || Deno.env.get("CLOUDINARY_API_SECRET1") || "CEWN8SRYGLuJABe24USDVJohrhk",
     },
     {
-      cloudName: Deno.env.get("CLOUDINARY_CLOUD_NAME_2"),
-      apiKey: Deno.env.get("CLOUDINARY_API_KEY2"),
-      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET2"),
+      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME_2") || Deno.env.get("CLOUDINARY_CLOUD_NAME_2") || "daomm4uqs",
+      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY2") || Deno.env.get("CLOUDINARY_API_KEY2") || "296961632593181",
+      apiSecret: Deno.env.get("VITE_CLOUDINARY_API_SECRET2") || Deno.env.get("CLOUDINARY_API_SECRET2") || "Wq5ACUOhpMEjWJEQyVxriVBdzUc",
     },
     {
-      cloudName: Deno.env.get("CLOUDINARY_CLOUD_NAME_3"),
-      apiKey: Deno.env.get("CLOUDINARY_API_KEY3"),
-      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET3"),
+      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME_3") || Deno.env.get("CLOUDINARY_CLOUD_NAME_3") || "dhsupqgmo",
+      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY3") || Deno.env.get("CLOUDINARY_API_KEY3") || "134561167481852",
+      apiSecret: Deno.env.get("VITE_CLOUDINARY_API_SECRET3") || Deno.env.get("CLOUDINARY_API_SECRET3") || "MyheVDmmKCNzyYbUpcQyXg44TK4",
     },
-  ].filter((account) => account.cloudName && account.apiKey && account.apiSecret);
+  ];
+
+  const merged = [...envAccounts, ...(customAccounts ?? [])];
+  return merged.filter((account) => account && account.cloudName && account.apiKey && account.apiSecret);
 }
 
 function extractCloudNameFromUrl(url: string): string | null {
@@ -142,7 +145,35 @@ serve(async (req: Request) => {
       });
     }
 
-    const { postId } = await req.json();
+    const bodyData = await req.json().catch(() => ({}));
+    const { postId, commentId, action = "permanent_delete", cloudinaryAccounts } = bodyData || {};
+
+    // ── SOFT DELETE COMMENT ───────────────────────────────────────────────────
+    if (action === "soft_delete_comment") {
+      if (!commentId) {
+        return new Response(JSON.stringify({ error: "commentId is required" }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      const { error: commentErr } = await adminClient
+        .from("comments")
+        .update({ is_deleted: true })
+        .eq("id", commentId);
+
+      if (commentErr) {
+        return new Response(JSON.stringify({ error: commentErr.message }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      return new Response(JSON.stringify({ success: true, action, commentId }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     if (!postId) {
       return new Response(JSON.stringify({ error: "postId is required" }), {
         status: 400,
@@ -150,6 +181,7 @@ serve(async (req: Request) => {
       });
     }
 
+    // Verify post exists
     const { data: post, error: postError } = await adminClient
       .from("posts")
       .select("id, author_id, media_urls")
@@ -170,28 +202,71 @@ serve(async (req: Request) => {
       });
     }
 
-    const { data: roleRows, error: roleError } = await adminClient
+    // Check user role permissions
+    const { data: roleRows } = await adminClient
       .from("user_roles")
       .select("role")
-      .eq("user_id", user.id)
-      .eq("role", "super_admin");
+      .eq("user_id", user.id);
 
-    if (roleError) {
-      return new Response(JSON.stringify({ error: roleError.message }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
+    const roles = new Set((roleRows ?? []).map((r: any) => r.role));
+    const isSuperAdmin = roles.has("super_admin");
+    const isAdmin = roles.has("admin") || isSuperAdmin || roles.has("moderator");
+    const isAuthor = post.author_id === user.id;
 
-    const canDelete = (roleRows?.length ?? 0) > 0;
-    if (!canDelete) {
-      return new Response(JSON.stringify({ error: "Only super admins can permanently delete posts" }), {
+    if (!isAuthor && !isAdmin) {
+      return new Response(JSON.stringify({ error: "Unauthorized to manage this post" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    const accounts = getCloudinaryAccounts();
+    // ── SOFT DELETE POST ─────────────────────────────────────────────────────
+    if (action === "soft_delete") {
+      const { error: softErr } = await adminClient
+        .from("posts")
+        .update({ is_deleted: true })
+        .eq("id", postId);
+
+      if (softErr) {
+        return new Response(JSON.stringify({ error: softErr.message }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      return new Response(JSON.stringify({ success: true, action, postId }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // ── RESTORE POST ─────────────────────────────────────────────────────────
+    if (action === "restore") {
+      const { error: restoreErr } = await adminClient
+        .from("posts")
+        .update({ is_deleted: false })
+        .eq("id", postId);
+
+      if (restoreErr) {
+        return new Response(JSON.stringify({ error: restoreErr.message }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      return new Response(JSON.stringify({ success: true, action, postId }), {
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // ── PERMANENT DELETE POST (CLOUDINARY PURGE + DB REMOVAL) ───────────────
+    if (!isSuperAdmin && !isAuthor) {
+      return new Response(JSON.stringify({ error: "Only Super Admins can permanently delete posts" }), {
+        status: 403,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    const accounts = getCloudinaryAccounts(cloudinaryAccounts);
     const accountMap = new Map(accounts.map((account) => [account.cloudName, account]));
     const mediaUrls: string[] = post.media_urls ?? [];
     const cloudinaryResults: Record<string, string> = {};
@@ -249,7 +324,7 @@ serve(async (req: Request) => {
       });
     }
 
-    return new Response(JSON.stringify({ success: true, postId, cloudinaryResults }), {
+    return new Response(JSON.stringify({ success: true, action: "permanent_delete", postId, cloudinaryResults }), {
       headers: { ...corsHeaders, "Content-Type": "application/json" },
     });
   } catch (error) {

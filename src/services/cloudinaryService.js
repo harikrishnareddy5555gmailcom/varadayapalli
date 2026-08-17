@@ -9,6 +9,8 @@
  * - Easy to add more accounts — just add to ACCOUNTS array + .env
  */
 
+import { recordDiagnosticEvent, recordCloudinaryNativeProgress } from "./uploadDiagnosticService";
+
 // ── All 4 accounts — matches your .env exactly ────────────────────────────────
 const ACCOUNTS = [
   {
@@ -107,9 +109,10 @@ function createSpeedTracker(totalBytes) {
 }
 
 // ── Upload to one specific Cloudinary account ─────────────────────────────────
-function uploadToOneAccount(file, account, resourceType, onProgress, signal) {
+function uploadToOneAccount(file, account, resourceType, onProgress, signal, diagnosticRunId) {
   return new Promise((resolve, reject) => {
     const xhr  = new XMLHttpRequest();
+    recordDiagnosticEvent(diagnosticRunId, "UPLOAD_XHR_CREATED", { account: account.label });
     const url  = `https://api.cloudinary.com/v1_1/${account.cloudName}/${resourceType}/upload`;
     const form = new FormData();
     form.append("file", file);
@@ -119,12 +122,17 @@ function uploadToOneAccount(file, account, resourceType, onProgress, signal) {
 
     const tracker = createSpeedTracker(file.size);
     let lastPct = 0;
+    let hasReceivedFirstProgress = false;
 
     xhr.upload.onprogress = (e) => {
-      if (e.lengthComputable && onProgress) {
+      if (e.lengthComputable) {
+        if (!hasReceivedFirstProgress) {
+          hasReceivedFirstProgress = true;
+          recordDiagnosticEvent(diagnosticRunId, "UPLOAD_FIRST_PROGRESS", { loadedBytes: e.loaded, totalBytes: e.total });
+        }
         const pct = Math.round((e.loaded / e.total) * 100);
-        // Emit every 1% or every 500ms worth of data
-        if (pct !== lastPct) {
+        recordCloudinaryNativeProgress(diagnosticRunId, pct, e.loaded, e.total);
+        if (onProgress && pct !== lastPct) {
           lastPct = pct;
           const { speedMBs, etaSec } = tracker.update(e.loaded);
           onProgress(pct, { speedMBs, etaSec, loadedBytes: e.loaded, totalBytes: e.total });
@@ -163,12 +171,16 @@ function uploadToOneAccount(file, account, resourceType, onProgress, signal) {
       signal.addEventListener("abort", onAbort, { once: true });
     }
 
+    // Emit a synthetic 1% immediately so the UI shows activity
+    // before the first real XHR onprogress packet arrives.
+    if (onProgress) onProgress(1, { speedMBs: 0, etaSec: null, loadedBytes: 0, totalBytes: file.size });
+    recordDiagnosticEvent(diagnosticRunId, "UPLOAD_REQUEST_SENT", { account: account.label });
     xhr.send(form);
   });
 }
 
 // ── Chunked upload (50 MB chunks for fewer round-trips on large files) ────────
-function uploadChunked(file, account, resourceType, onProgress, signal, startBytes, uploadId) {
+function uploadChunked(file, account, resourceType, onProgress, signal, startBytes, uploadId, diagnosticRunId) {
   return new Promise(async (resolve, reject) => {
     const CHUNK_SIZE = 15 * 1024 * 1024; // 15 MB chunks (Cloudinary minimum is 5 MB)
     const totalSize = file.size;
@@ -205,6 +217,7 @@ function uploadChunked(file, account, resourceType, onProgress, signal, startByt
 
         const chunkResult = await new Promise((resolveChunk, rejectChunk) => {
           xhr = new XMLHttpRequest();
+          recordDiagnosticEvent(diagnosticRunId, "UPLOAD_XHR_CREATED", { account: account.label, chunkStart: start });
           xhr.open("POST", url);
 
           // Set Cloudinary chunked upload headers
@@ -215,13 +228,21 @@ function uploadChunked(file, account, resourceType, onProgress, signal, startByt
           form.append("file", chunk, file.name || "upload");
           form.append("upload_preset", account.preset);
 
+          let hasReceivedFirstProgress = false;
           xhr.upload.onprogress = (e) => {
-            if (e.lengthComputable && onProgress) {
+            if (e.lengthComputable) {
+              if (!hasReceivedFirstProgress) {
+                hasReceivedFirstProgress = true;
+                recordDiagnosticEvent(diagnosticRunId, "UPLOAD_FIRST_PROGRESS", { loadedBytes: e.loaded, totalBytes: e.total });
+              }
               const chunkProgress = e.loaded / e.total;
               const totalUploadedBytes = chunkLoaded + chunkProgress * (end - start);
               const pct = Math.min(99, Math.round((totalUploadedBytes / totalSize) * 100));
-              const { speedMBs, etaSec } = tracker.update(totalUploadedBytes);
-              onProgress(pct, { speedMBs, etaSec, loadedBytes: totalUploadedBytes, totalBytes: totalSize, uploadId: uniqueUploadId });
+              recordCloudinaryNativeProgress(diagnosticRunId, pct, totalUploadedBytes, totalSize);
+              if (onProgress) {
+                const { speedMBs, etaSec } = tracker.update(totalUploadedBytes);
+                onProgress(pct, { speedMBs, etaSec, loadedBytes: totalUploadedBytes, totalBytes: totalSize, uploadId: uniqueUploadId });
+              }
             }
           };
 
@@ -240,6 +261,7 @@ function uploadChunked(file, account, resourceType, onProgress, signal, startByt
 
           xhr.onerror = () => rejectChunk(new Error(`${account.label}: network error during chunk upload`));
           xhr.onabort = () => rejectChunk(new Error("Cancelled by user"));
+          recordDiagnosticEvent(diagnosticRunId, "UPLOAD_REQUEST_SENT", { account: account.label });
           xhr.send(form);
         });
 
@@ -278,7 +300,8 @@ function uploadChunked(file, account, resourceType, onProgress, signal, startByt
  * @param {AbortSignal} signal   - for cancellation
  * @returns {Promise<string>}    - public URL
  */
-export async function uploadToCloudinary(file, onProgress, signal, startBytes, uploadId) {
+export async function uploadToCloudinary(file, onProgress, signal, startBytes, uploadId, diagnosticRunId) {
+  recordDiagnosticEvent(diagnosticRunId, "UPLOAD_START", { fileSize: file.size, fileType: file.type });
   // Only use accounts that have env vars set
   const validAccounts = ACCOUNTS.filter((a) => a.cloudName && a.preset);
 
@@ -310,10 +333,10 @@ export async function uploadToCloudinary(file, onProgress, signal, startBytes, u
 
     try {
       let url;
-      if (file.size > 20 * 1024 * 1024) {
-        url = await uploadChunked(file, account, resourceType, onProgress, signal, startBytes, uploadId);
+      if (file.size > 50 * 1024 * 1024) {
+        url = await uploadChunked(file, account, resourceType, onProgress, signal, startBytes, uploadId, diagnosticRunId);
       } else {
-        url = await uploadToOneAccount(file, account, resourceType, onProgress, signal);
+        url = await uploadToOneAccount(file, account, resourceType, onProgress, signal, diagnosticRunId);
       }
       return url;
     } catch (err) {

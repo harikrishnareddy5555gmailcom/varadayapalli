@@ -2,3 +2,12 @@ project_id = "vwuwhqchylhghkcjkyou"
 
 [functions.send-reset-email]
 verify_jwt = false
+
+[functions.game-player-delete]
+verify_jwt = true
+
+[functions.game-memory-delete]
+verify_jwt = true
+
+[functions.cloudinary-cleanup-webhook]
+verify_jwt = false

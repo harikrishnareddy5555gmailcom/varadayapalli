@@ -111,7 +111,7 @@ const SettingsPage: React.FC = () => {
   const [pushNotificationsEnabled, setPushNotificationsEnabled] = useState(true);
   const [feedNotificationsEnabled, setFeedNotificationsEnabled] = useState(true);
   const [statusNotificationsEnabled, setStatusNotificationsEnabled] = useState(true);
-  const [feedDisplayName, setFeedDisplayName] = useState('Village Feed');
+  const [feedDisplayName, setFeedDisplayName] = useState('Village Updates');
   const [allowUserCustomization, setAllowUserCustomization] = useState(true);
   const [categoryPreferences, setCategoryPreferences] = useState(defaultCategoryPreferences());
 
@@ -198,7 +198,7 @@ const SettingsPage: React.FC = () => {
     setPushNotificationsEnabled(settings.push_notifications_enabled);
     setFeedNotificationsEnabled(settings.feed_notifications_enabled);
     setStatusNotificationsEnabled(settings.status_notifications_enabled);
-    setFeedDisplayName(settings.feed_display_name || 'Village Feed');
+    setFeedDisplayName(settings.feed_display_name || 'Village Updates');
     setAllowUserCustomization(settings.allow_user_customization ?? true);
     setCategoryPreferences(mergeCategoryPreferences(settings.category_preferences as CategoryPreferences));
   }, [notificationSettingsQuery.data]);
@@ -404,7 +404,7 @@ const SettingsPage: React.FC = () => {
         push_notifications_enabled: pushNotificationsEnabled,
         feed_notifications_enabled: feedNotificationsEnabled,
         status_notifications_enabled: statusNotificationsEnabled,
-        feed_display_name: feedDisplayName.trim() || 'Village Feed',
+        feed_display_name: feedDisplayName.trim() || 'Village Updates',
         allow_user_customization: allowUserCustomization,
         category_preferences: categoryPreferences,
       };

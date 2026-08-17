@@ -64,8 +64,15 @@ const NotificationsBell: React.FC = () => {
   const queryClient = useQueryClient();
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const latestToastIdRef = useRef<string | null>(null);
+  // Refs so the realtime callback always reads latest settings without
+  // needing them as useEffect deps (which caused rapid re-subscriptions).
+  const notificationSettingsRef = useRef<typeof notificationSettings>(undefined);
+  const userNotificationPreferencesRef = useRef<typeof userNotificationPreferences>(undefined);
   const { data: notificationSettings } = useVillageNotificationSettings();
   const { data: userNotificationPreferences } = useUserNotificationPreferences();
+  // Keep refs in sync on every render (no extra re-renders caused).
+  notificationSettingsRef.current = notificationSettings;
+  userNotificationPreferencesRef.current = userNotificationPreferences;
 
   const { data: notifications = [], isLoading } = useQuery<NotificationItem[]>({
     queryKey: ['notifications', user?.id],
@@ -175,11 +182,25 @@ const NotificationsBell: React.FC = () => {
   };
 
   useEffect(() => {
-    if (!user || notificationSettings?.notification_center_enabled === false) return;
+    if (!user) return;
+    // Guard read from ref at effect-run time (not reactive — avoids re-subscription).
+    if (notificationSettingsRef.current?.notification_center_enabled === false) return;
 
-    channelRef.current = supabase
-      .channel(`notifications:${user.id}`)
-      .on(
+    // Clean up any existing notification channels for this user first
+    try {
+      const existingChannels = supabase.getChannels().filter((c) =>
+        c.topic.includes(`notifications:${user.id}`)
+      );
+      existingChannels.forEach((c) => {
+        try { supabase.removeChannel(c); } catch {}
+      });
+    } catch {}
+
+    const channelName = `notifications:${user.id}:${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+    const channel = supabase.channel(channelName);
+
+    try {
+      channel.on(
         'postgres_changes',
         {
           event: '*',
@@ -188,6 +209,10 @@ const NotificationsBell: React.FC = () => {
           filter: `user_id=eq.${user.id}`,
         },
         (payload) => {
+          // Read latest settings from refs — no stale closure values.
+          const settings = notificationSettingsRef.current;
+          const userPrefs = userNotificationPreferencesRef.current;
+
           queryClient.invalidateQueries({ queryKey: ['notifications', user.id] });
 
           if (payload.eventType !== 'INSERT') return;
@@ -195,24 +220,24 @@ const NotificationsBell: React.FC = () => {
           const incoming = payload.new as NotificationItem;
           if (!incoming?.id || latestToastIdRef.current === incoming.id) return;
           const actionUrl = incoming.action_url ?? '';
-          if (actionUrl.includes('status=') && notificationSettings?.status_notifications_enabled === false) return;
-          if (actionUrl.includes('/feed') && !actionUrl.includes('status=') && notificationSettings?.feed_notifications_enabled === false) return;
-          if (userNotificationPreferences?.in_app_notifications_enabled === false) return;
+          if (actionUrl.includes('status=') && settings?.status_notifications_enabled === false) return;
+          if (actionUrl.includes('/feed') && !actionUrl.includes('status=') && settings?.feed_notifications_enabled === false) return;
+          if (userPrefs?.in_app_notifications_enabled === false) return;
           if (!isNotificationAllowed(
             incoming,
-            notificationSettings?.category_preferences as CategoryPreferences | undefined,
-            userNotificationPreferences?.category_preferences as CategoryPreferences | undefined,
+            settings?.category_preferences as CategoryPreferences | undefined,
+            userPrefs?.category_preferences as CategoryPreferences | undefined,
             'inApp',
           )) return;
 
           latestToastIdRef.current = incoming.id;
           if (
-            notificationSettings?.push_notifications_enabled !== false &&
-            userNotificationPreferences?.push_notifications_enabled !== false &&
+            settings?.push_notifications_enabled !== false &&
+            userPrefs?.push_notifications_enabled !== false &&
             isNotificationAllowed(
               incoming,
-              notificationSettings?.category_preferences as CategoryPreferences | undefined,
-              userNotificationPreferences?.category_preferences as CategoryPreferences | undefined,
+              settings?.category_preferences as CategoryPreferences | undefined,
+              userPrefs?.category_preferences as CategoryPreferences | undefined,
               'push',
             )
           ) {
@@ -237,27 +262,24 @@ const NotificationsBell: React.FC = () => {
               : undefined,
           });
         }
-      )
-      .subscribe();
+      );
+
+      channel.subscribe();
+      channelRef.current = channel;
+    } catch (err) {
+      console.warn('Realtime notifications channel setup skipped:', err);
+    }
 
     return () => {
       if (channelRef.current) {
-        supabase.removeChannel(channelRef.current);
+        try { supabase.removeChannel(channelRef.current); } catch {}
+        channelRef.current = null;
       }
     };
-  }, [
-    navigate,
-    notificationSettings?.category_preferences,
-    notificationSettings?.feed_notifications_enabled,
-    notificationSettings?.notification_center_enabled,
-    notificationSettings?.push_notifications_enabled,
-    notificationSettings?.status_notifications_enabled,
-    queryClient,
-    user,
-    userNotificationPreferences?.category_preferences,
-    userNotificationPreferences?.in_app_notifications_enabled,
-    userNotificationPreferences?.push_notifications_enabled,
-  ]);
+  // Only re-subscribe when the authenticated user changes.
+  // Settings changes are handled via refs above — no re-subscription needed.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
 
   if (notificationSettings?.notification_center_enabled === false) {
     return null;

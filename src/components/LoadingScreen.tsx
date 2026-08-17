@@ -19,7 +19,11 @@ export const LoadingScreen: React.FC<LoadingScreenProps> = ({ message, messageTe
     const villageContext = useVillage();
     if (villageContext?.currentVillage) {
       const v = villageContext.currentVillage;
-      if (v.name_te) villageName = v.name_te;
+      if ('name_te' in v && (v as any).name_te) {
+        villageName = (v as any).name_te;
+      } else if (v.name) {
+        villageName = v.name === 'Varadayapalli' ? 'వరదయపల్లి' : v.name;
+      }
       if (v.name) villageNameEn = v.name;
       if (v.logo_url) villageLogo = v.logo_url;
     }

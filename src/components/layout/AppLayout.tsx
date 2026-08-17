@@ -28,7 +28,7 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-  { to: '/feed', icon: <Home size={18} />, label: 'Home Feed', labelTe: 'హోమ్ ఫీడ్' },
+  { to: '/feed', icon: <Home size={18} />, label: 'Village Updates', labelTe: 'గ్రామ అప్‌డేట్లు' },
   { to: '/ai-assistant', icon: <Sparkles size={18} />, label: 'Village AI', labelTe: 'గ్రామ AI' },
   { to: '/donations', icon: <IndianRupee size={18} />, label: 'Donations / Collection', labelTe: 'చందా/విరాళాలు' },
   { to: '/memories', icon: <BookHeart size={18} />, label: 'Memories', labelTe: 'జ్ఞాపకాలు' },
@@ -233,8 +233,8 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
 
   useOverlayBackNavigation(sidebarOpen, () => setSidebarOpen(false), 'mobile-sidebar');
 
-  // Map page needs overflow-hidden so the map can fill the exact remaining height
   const isMapPage = location.pathname === '/map';
+  const showStatusBar = ['/', '/feed', '/discussions', '/memories', '/events'].includes(location.pathname);
 
   return (
     <div className="flex h-screen bg-background overflow-hidden">
@@ -291,7 +291,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         )}
           style={{ position: 'relative', zIndex: 1 }}
         >
-          <VillageStatusBar />
+          {showStatusBar && <VillageStatusBar />}
           {children}
         </main>
       </div>

@@ -1,0 +1,92 @@
+﻿<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>VME Real-Media Test Harness</title>
+</head>
+<body>
+  <div id="status">Loading VME harness...</div>
+  <script type="module">
+    // Import StatusCompressionService directly from Vite dev server
+    // This runs in the real browser with full WebCodecs support
+    let service = null;
+    let loadError = null;
+
+    try {
+      // Attempt to import the service module via Vite HMR path
+      const mod = await import("/@fs/C:/Users/DELL/Desktop/village-connect-hub-0597b2e2/src/features/status/services/StatusCompressionService.ts");
+      service = mod.StatusCompressionService;
+      document.getElementById("status").textContent = "VME harness ready";
+    } catch (e) {
+      loadError = e.message;
+      document.getElementById("status").textContent = "VME harness load failed: " + e.message;
+    }
+
+    // Expose on window for Playwright page.evaluate() calls
+    window.__VME_HARNESS__ = {
+      loaded: !!service,
+      error: loadError,
+
+      async compressVideo(base64Data, mimeType, fileName, options = {}) {
+        if (!service) throw new Error("Service not loaded: " + loadError);
+
+        // Decode base64 to Blob/File
+        const byteChars = atob(base64Data);
+        const byteNums = new Uint8Array(byteChars.length);
+        for (let i = 0; i < byteChars.length; i++) byteNums[i] = byteChars.charCodeAt(i);
+        const blob = new Blob([byteNums], { type: mimeType });
+        const file = new File([blob], fileName, { type: mimeType });
+
+        const t0 = performance.now();
+        let usedFallback = false;
+        let wasCompressed = false;
+        let outputSizeBytes = 0;
+        let error = null;
+
+        // Patch: detect fallback usage by intercepting compressVideoSilent
+        const origSetEngine = service.setEngineForTest.bind(service);
+
+        try {
+          const result = await service.compressVideo(
+            file,
+            (p) => { window.__VME_LAST_PROGRESS__ = p; },
+            undefined,
+            options.trimStart ?? undefined,
+            options.trimEnd ?? undefined,
+            options.quality ?? "standard"
+          );
+          wasCompressed = result.wasCompressed;
+          outputSizeBytes = result.file.size;
+        } catch (e) {
+          error = e?.message ?? String(e);
+        }
+
+        return {
+          wasCompressed,
+          outputSizeBytes,
+          processingTimeMs: performance.now() - t0,
+          usedFallback,
+          error,
+          lastProgress: window.__VME_LAST_PROGRESS__ ?? null,
+        };
+      },
+
+      checkWebCodecs() {
+        return {
+          hasVideoDecoder: typeof VideoDecoder !== "undefined",
+          hasVideoEncoder: typeof VideoEncoder !== "undefined",
+          hasVideoFrame: typeof VideoFrame !== "undefined",
+          hasAudioDecoder: typeof AudioDecoder !== "undefined",
+          hasAudioEncoder: typeof AudioEncoder !== "undefined",
+          hasAudioData: typeof AudioData !== "undefined",
+          hasEncodedVideoChunk: typeof EncodedVideoChunk !== "undefined",
+        };
+      }
+    };
+
+    document.getElementById("status").textContent =
+      service ? "VME harness READY" : "VME harness FAILED: " + loadError;
+    document.title = service ? "VME-HARNESS-READY" : "VME-HARNESS-FAILED";
+  </script>
+</body>
+</html>

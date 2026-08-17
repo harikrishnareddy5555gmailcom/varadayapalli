@@ -1,7 +1,7 @@
 export const translations = {
   en: {
     // Layout & Navigation
-    homeFeed: 'Home Feed',
+    homeFeed: 'Village Updates',
     donations: 'Donations / Collections',
     memories: 'Memories',
     polls: 'Polls',
@@ -74,7 +74,7 @@ export const translations = {
     shareSomething: 'Share something with your village...',
     photos: 'Photos',
     announce: 'Announce',
-    publishToFeed: 'Publish to Feed',
+    publishToFeed: 'Publish to Updates',
     uploading: 'Uploading...',
     posting: 'Posting...',
     postPublished: 'Post published!',
@@ -89,8 +89,8 @@ export const translations = {
     addComment: 'Add Comment',
     noPostsYet: 'No posts yet',
     beFirstShare: 'Be the first to share in your village!',
-    feedOrganizer: 'Feed Organizer',
-    searchFeed: 'Search feed...',
+    feedOrganizer: 'Updates Organizer',
+    searchFeed: 'Search updates...',
     allPosts: 'All Posts',
     pinnedOnly: 'Pinned Only',
     mediaPosts: 'Media Posts',
@@ -518,7 +518,7 @@ export const translations = {
   },
   te: {
     // Layout & Navigation
-    homeFeed: 'హోమ్ ఫీడ్',
+    homeFeed: 'గ్రామ అప్‌డేట్లు',
     donations: 'చందా/విరాళాలు',
     memories: 'జ్ఞాపకాలు',
     polls: 'ఓటింగ్',
@@ -591,7 +591,7 @@ export const translations = {
     shareSomething: 'మీ గ్రామంతో ఏదైనా పంచుకోండి...',
     photos: 'ఫోటోలు',
     announce: 'ప్రకటన',
-    publishToFeed: 'ఫీడ్‌కి పంపండి',
+    publishToFeed: 'అప్‌డేట్స్‌కి పంపండి',
     uploading: 'అప్‌లోడ్ అవుతోంది...',
     posting: 'పోస్ట్ అవుతోంది...',
     postPublished: 'పోస్ట్ ప్రచురించబడింది!',
@@ -606,8 +606,8 @@ export const translations = {
     addComment: 'వ్యాఖ్యను జోడించు',
     noPostsYet: 'ఇంకా పోస్ట్‌లు లేవు',
     beFirstShare: 'మీ గ్రామంలో మొదటి పోస్ట్‌ను పంచుకోండి!',
-    feedOrganizer: 'ఫీడ్ ఆర్గనైజర్',
-    searchFeed: 'ఫీడ్‌ను వెతకండి...',
+    feedOrganizer: 'అప్‌డేట్స్ ఆర్గనైజర్',
+    searchFeed: 'అప్‌డేట్స్‌ను వెతకండి...',
     allPosts: 'అన్ని పోస్ట్‌లు',
     pinnedOnly: 'పిన్ చేసినవి మాత్రమే',
     mediaPosts: 'ఆడియో/వీడియో పోస్ట్‌లు',

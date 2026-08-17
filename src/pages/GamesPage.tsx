@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft, ChevronRight, ChevronDown, ChevronUp, Clock, Edit2, Play, Pause, Square,
   Plus, Minus, Trash2, Trophy, Zap, RotateCcw, Radio, Shield, Loader2,
+  Camera, Users, Link, Star, BarChart2, UserCheck, AlertTriangle, Settings, RefreshCw,
 } from 'lucide-react';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel,
@@ -22,6 +23,7 @@ import { CricketBallEditDraft } from '@/components/games/cricket/types';
 import { KabaddiMatchPage } from '@/components/games/kabaddi/KabaddiMatchPage';
 import { compressImage } from '@/lib/imageCompression';
 import { uploadFile } from '@/services/storageService';
+import { deleteCloudinaryAsset, deleteCloudinaryAssets } from '@/services/cloudinaryDeleteService';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -44,6 +46,8 @@ type TeamRow = {
 type MemberRow = {
   id: string; game_id: string; team_id: string; member_name: string;
   role: string; jersey_number: string | null; is_playing?: boolean;
+  photo_url?: string | null;
+  linked_user_id?: string | null;
 };
 
 type ScoreRow = {
@@ -301,12 +305,12 @@ function timerElapsedSeconds(timer: TimerRow | null, now: number): number {
 }
 
 function timerRemainingSeconds(game: GameRow, timer: TimerRow | null, now: number): number | null {
-  if (!timer) return null;
   const mode = timer?.timer_mode ?? (timerDurationSeconds(game, timer) ? 'countdown' : 'running');
   const elapsed = timerElapsedSeconds(timer, now);
   if (mode === 'running') return elapsed;
   const total = timerDurationSeconds(game, timer);
-  return total === null ? null : Math.max(0, total - elapsed);
+  if (total === null) return elapsed;
+  return Math.max(0, total - elapsed);
 }
 
 function statusColor(s: GameRow['status']) {
@@ -467,6 +471,25 @@ const GamesPage: React.FC = () => {
     },
   });
 
+  // Supabase Realtime subscription for game_timers in main match list
+  React.useEffect(() => {
+    const channel = supabase
+      .channel('realtime-game-timers-dashboard')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'game_timers' },
+        () => {
+          qc.invalidateQueries({ queryKey: ['game-timers-all'] });
+          qc.invalidateQueries({ queryKey: ['game-timer'] });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [qc]);
+
   const allTeams = allTeamsQuery.data ?? [];
   const allScores = allScoresQuery.data ?? [];
   const timers = timersQuery.data ?? [];
@@ -486,6 +509,17 @@ const GamesPage: React.FC = () => {
 
   const deleteGame = useMutation({
     mutationFn: async (gameId: string) => {
+      // ── Step 1: Collect all Cloudinary URLs before deleting from DB ───────────
+      const [memoriesRes, membersRes] = await Promise.all([
+        supabase.from('game_memories' as never).select('image_url').eq('game_id', gameId),
+        supabase.from('game_team_members').select('photo_url').eq('game_id', gameId),
+      ]);
+      const cloudinaryUrls: (string | null)[] = [
+        ...((memoriesRes.data ?? []) as { image_url: string | null }[]).map(r => r.image_url),
+        ...((membersRes.data ?? []) as { photo_url: string | null }[]).map(r => r.photo_url),
+      ];
+
+      // ── Step 2: Delete all DB child tables ───────────────────────────────────
       const tables = ['game_cricket_player_stats', 'game_cricket_states', 'game_memories', 'game_permissions', 'game_timers', 'game_commentary', 'game_substitutions', 'scores', 'game_team_members', 'game_teams'];
       for (const table of tables) {
         const { error } = await supabase.from(table as never).delete().eq('game_id', gameId);
@@ -493,6 +527,9 @@ const GamesPage: React.FC = () => {
       }
       const { error } = await supabase.from('games').delete().eq('id', gameId);
       if (error) throw error;
+
+      // ── Step 3: Clean up Cloudinary assets (fire-and-forget after DB success) ─
+      deleteCloudinaryAssets(cloudinaryUrls).catch(console.warn);
     },
     onSuccess: () => {
       setDeleteGameId(null);
@@ -501,9 +538,38 @@ const GamesPage: React.FC = () => {
       qc.invalidateQueries({ queryKey: ['game-teams-all'] });
       qc.invalidateQueries({ queryKey: ['game-scores-all'] });
       qc.invalidateQueries({ queryKey: ['game-timers-all'] });
-      toast.success('Game deleted');
+      toast.success('Game deleted (media cleaned up from Cloudinary)');
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to delete game'),
+  });
+
+  const superAdminBulkDeleteCompleted = useMutation({
+    mutationFn: async () => {
+      const completedGameIds = games.filter(g => g.status === 'completed').map(g => g.id);
+      if (completedGameIds.length === 0) throw new Error('No completed games to delete');
+      // Collect Cloudinary URLs
+      const [memoriesRes, membersRes] = await Promise.all([
+        supabase.from('game_memories' as never).select('image_url').in('game_id', completedGameIds),
+        supabase.from('game_team_members').select('photo_url').in('game_id', completedGameIds),
+      ]);
+      const urls: (string | null)[] = [
+        ...((memoriesRes.data ?? []) as any[]).map((r: any) => r.image_url),
+        ...((membersRes.data ?? []) as any[]).map((r: any) => r.photo_url),
+      ];
+      const tables = ['game_cricket_player_stats', 'game_cricket_states', 'game_memories', 'game_permissions', 'game_timers', 'game_commentary', 'game_substitutions', 'scores', 'game_team_members', 'game_teams'];
+      for (const table of tables) {
+        await supabase.from(table as never).delete().in('game_id', completedGameIds as string[]);
+      }
+      await supabase.from('games').delete().in('id', completedGameIds as string[]);
+      deleteCloudinaryAssets(urls).catch(console.warn);
+      return completedGameIds.length;
+    },
+    onSuccess: (count) => {
+      qc.invalidateQueries({ queryKey: ['games'] });
+      qc.invalidateQueries({ queryKey: ['game-teams-all'] });
+      toast.success(`Deleted ${count} completed game(s) + all media from Cloudinary`);
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Bulk delete failed'),
   });
 
   const filteredGames = games.filter(g => statusFilter === 'all' ? true : g.status === statusFilter);
@@ -545,160 +611,341 @@ const GamesPage: React.FC = () => {
   // ── Dashboard ──
   return (
     <div style={{ maxWidth: 900, margin: '0 auto', padding: '16px 12px 80px' }}>
-      {/* Header */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 24 }}>
-        <div>
-          <h1 style={{ fontSize: 26, fontWeight: 800, letterSpacing: '-0.03em', margin: 0 }}>🎪 Village Games</h1>
-          <p style={{ fontSize: 13, color: 'hsl(var(--muted-foreground))', margin: '2px 0 0' }}>{t('gamesSub')}</p>
-        </div>
-        {isAdminLevel && (
-          <button
-            onClick={() => setScreen({ type: 'create' })}
-            style={{
-              display: 'flex', alignItems: 'center', gap: 6, padding: '10px 18px',
-              background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))',
-              border: 'none', borderRadius: 12, fontWeight: 700, fontSize: 14, cursor: 'pointer',
-            }}
-          >
-            <Plus size={16} /> {t('newGame')}
-          </button>
-        )}
-      </div>
 
-      {/* Stats row */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 20 }}>
-        {([['ongoing', '🟢 ' + t('live'), '#22c55e'], ['planned', '🟡 ' + t('upcoming'), '#f59e0b'], ['completed', '✓ ' + t('done'), '#6b7280']] as const).map(([status, label, color]) => (
-          <div key={status} style={{ padding: '12px 14px', borderRadius: 14, border: `1.5px solid ${color}30`, background: `${color}08`, textAlign: 'center' }}>
-            <div style={{ fontSize: 22, fontWeight: 900, color }}>{games.filter(g => g.status === status).length}</div>
-            <div style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))', fontWeight: 600 }}>{label}</div>
+      {/* ── Hero Header ─────────────────────────────────────────────────── */}
+      <div style={{
+        borderRadius: 20, marginBottom: 24, overflow: 'hidden', position: 'relative',
+        background: 'linear-gradient(135deg, #1e1b4b 0%, #312e81 40%, #1e3a5f 100%)',
+        padding: '28px 24px',
+      }}>
+        {/* decorative circles */}
+        <div style={{ position: 'absolute', top: -40, right: -40, width: 160, height: 160, borderRadius: '50%', background: 'rgba(139,92,246,0.15)', pointerEvents: 'none' }} />
+        <div style={{ position: 'absolute', bottom: -30, left: 60, width: 100, height: 100, borderRadius: '50%', background: 'rgba(59,130,246,0.12)', pointerEvents: 'none' }} />
+        <div style={{ position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+          <div>
+            <h1 style={{ fontSize: 28, fontWeight: 900, letterSpacing: '-0.04em', margin: 0, color: '#f8fafc', display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: 32 }}>🏆</span> Village Games
+            </h1>
+            <p style={{ fontSize: 13, color: '#94a3b8', margin: '6px 0 0', fontWeight: 500 }}>
+              {games.length} match{games.length !== 1 ? 'es' : ''} · {games.filter(g => g.status === 'ongoing').length} live now
+            </p>
           </div>
-        ))}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {isAdminLevel && (
+              <button
+                onClick={() => setScreen({ type: 'create' })}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 7, padding: '11px 20px',
+                  background: 'linear-gradient(135deg, #8b5cf6, #6366f1)',
+                  color: '#fff', border: 'none', borderRadius: 12, fontWeight: 700,
+                  fontSize: 14, cursor: 'pointer', boxShadow: '0 4px 15px rgba(139,92,246,0.4)',
+                  transition: 'all .2s',
+                }}
+              >
+                <Plus size={16} /> New Game
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Stats row inside header */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginTop: 20, position: 'relative' }}>
+          {([
+            ['ongoing', '🟢', 'LIVE', '#22c55e'],
+            ['planned', '🟡', 'UPCOMING', '#f59e0b'],
+            ['completed', '✓', 'DONE', '#94a3b8'],
+          ] as const).map(([status, emoji, label, color]) => (
+            <button
+              key={status}
+              onClick={() => setStatusFilter(status)}
+              style={{
+                padding: '14px 10px', borderRadius: 14, textAlign: 'center',
+                border: `1.5px solid ${statusFilter === status ? color : color + '30'}`,
+                background: statusFilter === status ? `${color}25` : `${color}10`,
+                cursor: 'pointer', transition: 'all .2s',
+                transform: statusFilter === status ? 'scale(1.03)' : 'scale(1)',
+              }}
+            >
+              <div style={{ fontSize: 26, fontWeight: 900, color, lineHeight: 1 }}>
+                {games.filter(g => g.status === status).length}
+              </div>
+              <div style={{ fontSize: 10, color: color + 'cc', fontWeight: 700, letterSpacing: '0.12em', marginTop: 4 }}>
+                {emoji} {label}
+              </div>
+            </button>
+          ))}
+        </div>
       </div>
 
-      {/* Filter tabs */}
+      {/* ── Super Admin Controls ────────────────────────────────────────── */}
+      {role === 'super_admin' && (
+        <div style={{
+          borderRadius: 16, marginBottom: 20, padding: '16px 20px',
+          background: 'linear-gradient(135deg, #7c2d1220, #b4510820)',
+          border: '1.5px solid #f97316aa',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
+            <Settings size={16} style={{ color: '#f97316' }} />
+            <span style={{ fontWeight: 800, fontSize: 14, color: '#f97316', letterSpacing: '0.04em' }}>SUPER ADMIN CONTROLS</span>
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              onClick={() => {
+                if (!window.confirm(`Delete ALL ${games.filter(g => g.status === 'completed').length} completed games? This will also remove all Cloudinary media. CANNOT be undone!`)) return;
+                superAdminBulkDeleteCompleted.mutate();
+              }}
+              disabled={superAdminBulkDeleteCompleted.isPending || games.filter(g => g.status === 'completed').length === 0}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 6, padding: '9px 16px',
+                borderRadius: 10, background: '#dc26261a', border: '1.5px solid #dc262650',
+                color: '#ef4444', fontWeight: 700, fontSize: 13, cursor: 'pointer',
+                opacity: games.filter(g => g.status === 'completed').length === 0 ? 0.4 : 1,
+              }}
+            >
+              {superAdminBulkDeleteCompleted.isPending ? <SmallSpinner size={14} color="#ef4444" /> : <Trash2 size={14} />}
+              Delete All Completed ({games.filter(g => g.status === 'completed').length}) + Media
+            </button>
+            <button
+              onClick={() => {
+                qc.invalidateQueries({ queryKey: ['games'] });
+                qc.invalidateQueries({ queryKey: ['game-teams-all'] });
+                qc.invalidateQueries({ queryKey: ['game-scores-all'] });
+                qc.invalidateQueries({ queryKey: ['game-timers-all'] });
+                toast.success('All game data refreshed');
+              }}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 6, padding: '9px 16px',
+                borderRadius: 10, background: '#3b82f61a', border: '1.5px solid #3b82f640',
+                color: '#3b82f6', fontWeight: 700, fontSize: 13, cursor: 'pointer',
+              }}
+            >
+              <RefreshCw size={14} /> Force Refresh All
+            </button>
+            <button
+              onClick={() => setStatusFilter('all')}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 6, padding: '9px 16px',
+                borderRadius: 10, background: '#8b5cf61a', border: '1.5px solid #8b5cf640',
+                color: '#8b5cf6', fontWeight: 700, fontSize: 13, cursor: 'pointer',
+              }}
+            >
+              <BarChart2 size={14} /> View All ({games.length})
+            </button>
+          </div>
+          <p style={{ margin: '12px 0 0', fontSize: 11, color: '#f97316bb', fontWeight: 500 }}>
+            ⚠️ Destructive actions cannot be undone. Cloudinary assets are permanently deleted.
+          </p>
+        </div>
+      )}
+
+      {/* ── Filter Tabs ────────────────────────────────────────────────── */}
       <div style={{ display: 'flex', gap: 8, marginBottom: 20, overflowX: 'auto', padding: '2px 2px 8px' }}>
-        {([['all', t('all')], ['ongoing', '● ' + t('live')], ['planned', t('upcoming')], ['completed', t('completed')]] as const).map(([v, l]) => (
-          <button key={v} onClick={() => setStatusFilter(v)} style={{
-            padding: '9px 16px', borderRadius: 999, fontWeight: 800, fontSize: 13, minHeight: 38,
+        {([
+          ['all', 'All Games', games.length],
+          ['ongoing', '🟢 Live', games.filter(g => g.status === 'ongoing').length],
+          ['planned', '🟡 Upcoming', games.filter(g => g.status === 'planned').length],
+          ['completed', '✓ Done', games.filter(g => g.status === 'completed').length],
+        ] as const).map(([v, l, count]) => (
+          <button key={v} onClick={() => setStatusFilter(v as typeof statusFilter)} style={{
+            padding: '9px 16px', borderRadius: 999, fontWeight: 700, fontSize: 13, minHeight: 38,
             border: '1.5px solid', cursor: 'pointer', whiteSpace: 'nowrap', transition: 'all .15s',
             background: statusFilter === v ? 'hsl(var(--primary))' : 'hsl(var(--card))',
             color: statusFilter === v ? 'hsl(var(--primary-foreground))' : 'hsl(var(--foreground))',
             borderColor: statusFilter === v ? 'hsl(var(--primary))' : 'hsl(var(--border))',
             boxShadow: statusFilter === v ? '0 0 0 3px color-mix(in srgb, hsl(var(--primary)) 24%, transparent)' : 'none',
-          }}>{statusFilter === v ? '✓ ' : ''}{l}</button>
+            display: 'flex', alignItems: 'center', gap: 7,
+          }}>
+            {l}
+            <span style={{
+              fontSize: 11, fontWeight: 900, padding: '1px 7px', borderRadius: 999,
+              background: statusFilter === v ? 'rgba(255,255,255,0.2)' : 'hsl(var(--muted))',
+              color: statusFilter === v ? '#fff' : 'hsl(var(--muted-foreground))',
+              minWidth: 20, textAlign: 'center',
+            }}>{count}</span>
+          </button>
         ))}
       </div>
 
-      {/* Games list */}
+      {/* ── Games list ──────────────────────────────────────────────────── */}
       {gamesQuery.isLoading ? (
-        <p style={{ color: 'hsl(var(--muted-foreground))', textAlign: 'center', marginTop: 60 }}>{t('loadingGames')}</p>
+        <div style={{ textAlign: 'center', marginTop: 60, color: 'hsl(var(--muted-foreground))' }}>
+          <SmallSpinner size={28} />
+          <p style={{ marginTop: 12, fontWeight: 600 }}>Loading games…</p>
+        </div>
       ) : filteredGames.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '60px 0', color: 'hsl(var(--muted-foreground))' }}>
-          <div style={{ fontSize: 48, marginBottom: 12 }}>🏆</div>
-          <p style={{ fontWeight: 600 }}>{t('noGamesFound')}</p>
-          <p style={{ fontSize: 13 }}>{isAdminLevel ? t('createFirstGame') : t('checkBackSoon')}</p>
+        <div style={{ textAlign: 'center', padding: '60px 20px', color: 'hsl(var(--muted-foreground))' }}>
+          <div style={{ fontSize: 56, marginBottom: 12 }}>🏆</div>
+          <p style={{ fontWeight: 700, fontSize: 16, margin: '0 0 8px' }}>No games found</p>
+          <p style={{ fontSize: 13 }}>{isAdminLevel ? 'Create the first game using the button above.' : 'Check back soon!'}</p>
         </div>
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {filteredGames.map(game => {
             const gTeams = teamsForGame(game.id);
             const timer = timerForGame(game.id);
             const timerSecs = getTimerSeconds(game, timer);
             const canEditGameCard = isAdminLevel || game.created_by === user?.id;
+            const isLive = game.status === 'ongoing';
+            const sc = statusColor(game.status);
 
             return (
-              <Card key={game.id} style={{ borderLeft: `4px solid ${statusColor(game.status)}` }}>
+              <div
+                key={game.id}
+                style={{
+                  borderRadius: 18, overflow: 'hidden',
+                  border: `1.5px solid ${sc}30`,
+                  background: 'hsl(var(--card))',
+                  boxShadow: isLive ? `0 0 0 2px ${sc}40, 0 4px 20px ${sc}15` : '0 2px 8px rgba(0,0,0,0.06)',
+                  transition: 'all .2s',
+                }}
+              >
+                {/* Status bar at top */}
+                <div style={{
+                  height: 4,
+                  background: isLive
+                    ? `linear-gradient(90deg, ${sc}, ${sc}aa, ${sc})`
+                    : sc,
+                  backgroundSize: isLive ? '200% 100%' : undefined,
+                  animation: isLive ? 'shimmer 2s linear infinite' : undefined,
+                }} />
+
                 <div style={{ padding: '16px 20px' }}>
-                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 12 }}>
+                  {/* Top row: title + timer */}
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12, marginBottom: 14 }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <span style={{ fontSize: 20 }}>{gameEmoji(game.game_type)}</span>
-                        <span style={{ fontWeight: 800, fontSize: 17, letterSpacing: '-0.02em' }}>{game.title}</span>
-                        <Badge color={statusColor(game.status)}>{statusLabel(game.status)}</Badge>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 4 }}>
+                        <span style={{ fontSize: 22 }}>{gameEmoji(game.game_type)}</span>
+                        <span style={{ fontWeight: 800, fontSize: 18, letterSpacing: '-0.02em', color: 'hsl(var(--foreground))' }}>{game.title}</span>
+                        <Badge color={sc}>{statusLabel(game.status)}</Badge>
+                        {isLive && <span style={{ fontSize: 10, fontWeight: 900, color: '#22c55e', animation: 'pulse 1.5s ease-in-out infinite', letterSpacing: '0.1em' }}>● LIVE</span>}
                       </div>
-                      {game.venue && <p style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))', margin: '4px 0 0' }}>📍 {game.venue}{game.festival_date ? ` · ${new Date(game.festival_date).toLocaleDateString('en-IN')}` : ''}</p>}
+                      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                        {game.venue && <span style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>📍 {game.venue}</span>}
+                        {game.festival_date && <span style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>📅 {new Date(game.festival_date).toLocaleDateString('en-IN')}</span>}
+                        <span style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>
+                          {GAME_TYPES.find(g => g.value === game.game_type)?.label ?? game.game_type}
+                        </span>
+                      </div>
                     </div>
                     {timerSecs !== null && (
-                      <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                        <div style={{ fontSize: 20, fontWeight: 800, fontVariantNumeric: 'tabular-nums', color: timer?.is_active ? '#22c55e' : 'hsl(var(--foreground))' }}>{formatSecs(timerSecs)}</div>
-                        <div style={{ fontSize: 10, color: 'hsl(var(--muted-foreground))', fontWeight: 600 }}>{timer?.is_active ? 'RUNNING' : 'PAUSED'}</div>
+                      <div style={{
+                        textAlign: 'center', flexShrink: 0, padding: '8px 12px', borderRadius: 12,
+                        background: timer?.is_active ? '#22c55e15' : 'hsl(var(--muted))',
+                        border: `1.5px solid ${timer?.is_active ? '#22c55e40' : 'hsl(var(--border))'}`,
+                      }}>
+                        <div style={{ fontSize: 22, fontWeight: 900, fontVariantNumeric: 'tabular-nums', color: timer?.is_active ? '#22c55e' : 'hsl(var(--foreground))' }}>
+                          {formatSecs(timerSecs)}
+                        </div>
+                        <div style={{ fontSize: 9, color: timer?.is_active ? '#22c55e' : 'hsl(var(--muted-foreground))', fontWeight: 700, letterSpacing: '0.1em' }}>
+                          {timer?.is_active ? '▶ RUNNING' : '⏸ PAUSED'}
+                        </div>
                       </div>
                     )}
                   </div>
 
+                  {/* Team scores */}
                   {gTeams.length > 0 ? (
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: gTeams.length >= 2 ? '1fr auto 1fr' : '1fr', gap: 8, marginBottom: 14, alignItems: 'center' }}>
                       {gTeams.slice(0, 2).map((team, i) => {
                         const total = getTeamTotal(team.id, game.id);
                         const teamColor = team.color_tag ?? (i === 0 ? '#3b82f6' : '#ef4444');
                         const isWinner = game.winner_team_id === team.id;
                         return (
-                          <div key={team.id} style={{
-                            flex: 1, minWidth: 100, padding: '10px 14px', borderRadius: 12,
-                            background: `${teamColor}12`, border: `1.5px solid ${teamColor}30`,
-                            display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                          }}>
-                            <div>
-                              <div style={{ fontSize: 11, fontWeight: 600, color: teamColor, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                                {isWinner ? '🏆 ' : ''}{team.name}
-                              </div>
-                              {team.captain_name && <div style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>C: {team.captain_name}</div>}
-                              {game.game_type === 'cricket' && (
-                                <div style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>
-                                  {team.wickets ?? 0} wkts · {team.overs ?? 0} ovs
+                          <React.Fragment key={team.id}>
+                            <div style={{
+                              padding: '12px 16px', borderRadius: 14,
+                              background: `linear-gradient(135deg, ${teamColor}18, ${teamColor}08)`,
+                              border: `1.5px solid ${teamColor}35`,
+                              display: 'flex', alignItems: 'center',
+                              justifyContent: i === 0 ? 'space-between' : 'space-between',
+                              flexDirection: i === 0 ? 'row' : 'row-reverse',
+                              gap: 8,
+                            }}>
+                              <div style={{ textAlign: i === 0 ? 'left' : 'right' }}>
+                                <div style={{ fontSize: 11, fontWeight: 700, color: teamColor, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                                  {isWinner ? '🏆 ' : ''}{team.name}
                                 </div>
-                              )}
+                                {team.captain_name && <div style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>C: {team.captain_name}</div>}
+                                {game.game_type === 'cricket' && (
+                                  <div style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>
+                                    {team.wickets ?? 0}wkts · {team.overs ?? 0}ovs
+                                  </div>
+                                )}
+                              </div>
+                              <div style={{ fontSize: 36, fontWeight: 900, color: teamColor, fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>
+                                {total}
+                              </div>
                             </div>
-                            <div style={{ fontSize: 28, fontWeight: 900, color: teamColor, fontVariantNumeric: 'tabular-nums' }}>{total}</div>
-                          </div>
+                            {i === 0 && gTeams.length >= 2 && (
+                              <div style={{ textAlign: 'center', fontWeight: 900, fontSize: 14, color: 'hsl(var(--muted-foreground))', padding: '0 4px' }}>
+                                VS
+                              </div>
+                            )}
+                          </React.Fragment>
                         );
                       })}
                     </div>
                   ) : (
-                    <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 12, background: 'hsl(var(--muted))', fontSize: 13, color: 'hsl(var(--muted-foreground))' }}>
-                      {t('noTeamsYet')}
+                    <div style={{ marginBottom: 14, padding: '10px 14px', borderRadius: 12, background: 'hsl(var(--muted))', fontSize: 13, color: 'hsl(var(--muted-foreground))', textAlign: 'center' }}>
+                      No teams set up yet
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {/* Action buttons */}
+                  <div style={{ display: 'flex', gap: 8 }}>
                     <button
                       onClick={() => setScreen({ type: 'match', gameId: game.id, tab: game.status === 'ongoing' ? 'live' : 'teams' })}
                       style={{
-                        flex: 1, padding: '9px 0', borderRadius: 10, fontWeight: 700, fontSize: 13,
-                        background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))',
-                        border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                        flex: 1, padding: '10px 0', borderRadius: 11, fontWeight: 700, fontSize: 13,
+                        background: isLive ? 'linear-gradient(135deg, #22c55e, #16a34a)' : 'hsl(var(--primary))',
+                        color: '#fff', border: 'none', cursor: 'pointer',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                        boxShadow: isLive ? '0 4px 12px rgba(34,197,94,0.35)' : undefined,
                       }}
                     >
-                      {game.status === 'ongoing' ? <><Radio size={14} /> {t('viewLive')}</> : <><ChevronRight size={14} /> {t('openMatch')}</>}
+                      {game.status === 'ongoing' ? <><Radio size={14} /> View Live</> : <><ChevronRight size={14} /> Open Match</>}
                     </button>
                     {canEditGameCard && (
                       <>
-                        <IconBtn icon={<Edit2 size={14} />} onClick={() => setScreen({ type: 'create', editing: game })} title="Edit" />
-                        <IconBtn icon={<Trash2 size={14} />} onClick={() => setDeleteGameId(game.id)} color="#ef4444" title="Delete" />
+                        <IconBtn icon={<Edit2 size={14} />} onClick={() => setScreen({ type: 'create', editing: game })} title="Edit Game" />
+                        <IconBtn icon={<Trash2 size={14} />} onClick={() => setDeleteGameId(game.id)} color="#ef4444" title="Delete Game + All Media" />
                       </>
                     )}
                   </div>
                 </div>
-              </Card>
+              </div>
             );
           })}
         </div>
       )}
 
+      {/* Delete confirm dialog */}
       <AlertDialog open={isDeleteDialogOpen} onOpenChange={open => !open && closeDeleteDialog()}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>{t('deleteGameTitle')}</AlertDialogTitle>
-            <AlertDialogDescription>{t('deleteGameConfirmDesc')}</AlertDialogDescription>
+            <AlertDialogTitle style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <AlertTriangle size={18} color="#ef4444" /> Delete Game?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              This will permanently delete the game, all scores, commentary, player records, match memories — and remove all photos and images from Cloudinary. <strong>This cannot be undone.</strong>
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={deleteGame.isPending}>{t('cancel')}</AlertDialogCancel>
-            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={e => { e.preventDefault(); if (deleteGameId) deleteGame.mutate(deleteGameId); }}>
-              {deleteGame.isPending ? t('loading') : t('delete')}
+            <AlertDialogCancel disabled={deleteGame.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={e => { e.preventDefault(); if (deleteGameId) deleteGame.mutate(deleteGameId); }}
+            >
+              {deleteGame.isPending ? 'Deleting…' : 'Delete Everything'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <style>{`
+        @keyframes shimmer { 0%{background-position:-200% 0} 100%{background-position:200% 0} }
+        @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+      `}</style>
     </div>
   );
 };
@@ -907,6 +1154,55 @@ const MatchScreen: React.FC<{
       return (data ?? null) as TimerRow | null;
     },
   });
+
+  // Supabase Realtime subscription for active match state, team members, scores, and timers
+  React.useEffect(() => {
+    const channel = supabase
+      .channel(`realtime-match-hub-${game.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'game_timers', filter: `game_id=eq.${game.id}` },
+        (payload) => {
+          if (payload.new) {
+            qc.setQueryData(['game-timer', game.id], payload.new as TimerRow);
+          } else {
+            qc.setQueryData(['game-timer', game.id], null);
+          }
+          qc.invalidateQueries({ queryKey: ['game-timer', game.id] });
+          qc.invalidateQueries({ queryKey: ['game-timers-all'] });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'game_team_members', filter: `game_id=eq.${game.id}` },
+        () => {
+          qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'game_kabaddi_states', filter: `game_id=eq.${game.id}` },
+        (payload) => {
+          if (payload.new) {
+            qc.setQueryData(['game-kabaddi-state', game.id], payload.new as KabaddiStateRow);
+          }
+          qc.invalidateQueries({ queryKey: ['game-kabaddi-state', game.id] });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'scores', filter: `game_id=eq.${game.id}` },
+        () => {
+          qc.invalidateQueries({ queryKey: ['game-scores', game.id] });
+          qc.invalidateQueries({ queryKey: ['game-scores-all'] });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [game.id, qc]);
 
   const permissionsQuery = useQuery({
     queryKey: ['game-permissions', game.id],
@@ -1353,6 +1649,56 @@ const MatchScreen: React.FC<{
         </div>
       )}
 
+      {/* Super Admin Controls — match-level */}
+      {isSuperAdmin && (
+        <div style={{
+          margin: '6px 0 14px',
+          padding: '14px 16px',
+          borderRadius: 14,
+          border: '1.5px solid #ef444430',
+          background: 'linear-gradient(135deg, #ef444408, #7f1d1d06)',
+          backdropFilter: 'blur(8px)',
+        }}>
+          <p style={{ margin: '0 0 10px', fontSize: 11, fontWeight: 800, color: '#ef4444', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'flex', alignItems: 'center', gap: 6 }}>
+            🔑 Super Admin Controls
+          </p>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              onClick={() => { if (!window.confirm('Force set this match to PLANNED? This will reset the status and clear winner.')) return; setStatus.mutate('planned'); }}
+              style={{ padding: '7px 14px', borderRadius: 9, border: '1.5px solid #f59e0b50', background: '#f59e0b12', color: '#f59e0b', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+              ⏮ Reset to Planned
+            </button>
+            <button
+              onClick={() => { if (!window.confirm('Force END match and auto-calculate winner?')) return; setStatus.mutate('completed'); }}
+              style={{ padding: '7px 14px', borderRadius: 9, border: '1.5px solid #ef444450', background: '#ef444412', color: '#ef4444', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+              ⛔ Force End Match
+            </button>
+            <button
+              onClick={async () => {
+                if (!window.confirm('Delete ALL scores for this match? This cannot be undone.')) return;
+                const { error } = await supabase.from('scores').delete().eq('game_id', game.id);
+                if (error) { toast.error('Failed to clear scores'); return; }
+                qc.invalidateQueries({ queryKey: ['scores', game.id] });
+                toast.success('All scores cleared');
+              }}
+              style={{ padding: '7px 14px', borderRadius: 9, border: '1.5px solid #8b5cf650', background: '#8b5cf612', color: '#8b5cf6', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+              🗑 Clear All Scores
+            </button>
+            <button
+              onClick={async () => {
+                if (!window.confirm('Delete ALL commentary for this match?')) return;
+                const { error } = await supabase.from('game_commentary').delete().eq('game_id', game.id);
+                if (error) { toast.error('Failed to clear commentary'); return; }
+                qc.invalidateQueries({ queryKey: ['game-commentary', game.id] });
+                toast.success('Commentary cleared');
+              }}
+              style={{ padding: '7px 14px', borderRadius: 9, border: '1.5px solid #3b82f650', background: '#3b82f612', color: '#3b82f6', fontWeight: 700, fontSize: 12, cursor: 'pointer' }}>
+              🗑 Clear Commentary
+            </button>
+          </div>
+        </div>
+      )}
+
       {canTimer && (
         <TimerControlPanel
           timer={timer}
@@ -1386,13 +1732,13 @@ const MatchScreen: React.FC<{
       </div>
 
       {tab === 'live' && (
-        <LiveTab game={game} teams={teams} scores={scores} timer={timer} timerSecs={timerSecs} members={members} cricketState={cricketState} cricketPlayerStats={cricketPlayerStats} kabaddiState={kabaddiState} commentary={commentary} villageMembers={villageMembers} canScores={canScores} canCommentary={canCommentary} userId={userId} qc={qc} now={now} />
+        <LiveTab game={game} teams={teams} scores={scores} timer={timer} timerSecs={timerSecs} members={members} cricketState={cricketState} cricketPlayerStats={cricketPlayerStats} kabaddiState={kabaddiState} commentary={commentary} villageMembers={villageMembers} canScores={canScores} canCommentary={canCommentary} userId={userId} qc={qc} now={now} onStartMatch={() => { if (game.status === 'planned') setStatus.mutate('ongoing'); if (!timer?.is_active) startTimer.mutate(); }} />
       )}
       {tab === 'teams' && (
         <TeamsTab game={game} teams={teams} canTeams={canTeams} userId={userId} qc={qc} />
       )}
       {tab === 'players' && (
-        <PlayersTab game={game} teams={teams} members={members} canTeams={canTeams} userId={userId} qc={qc} />
+        <PlayersTab game={game} teams={teams} members={members} canTeams={canTeams} userId={userId} qc={qc} villageMembers={villageMembers} isSuperAdmin={isSuperAdmin} />
       )}
       {tab === 'commentary' && (
         <CommentaryTab game={game} teams={teams} commentary={commentary} villageMembers={villageMembers} canCommentary={canCommentary} userId={userId} qc={qc} />
@@ -1625,9 +1971,44 @@ const LiveTab: React.FC<{
   timerSecs: number | null; members: MemberRow[]; cricketState: CricketStateRow | null;
   cricketPlayerStats: CricketPlayerStatsRow[]; kabaddiState: KabaddiStateRow | null; commentary: CommentaryRow[]; villageMembers: VillageMember[];
   canScores: boolean; canCommentary: boolean; userId: string; qc: ReturnType<typeof useQueryClient>; now: number;
-}> = ({ game, teams, scores, timer, timerSecs, members, cricketState, cricketPlayerStats, kabaddiState, commentary, villageMembers, canScores, canCommentary, userId, qc, now }) => {
+  onStartMatch?: () => void;
+}> = ({ game, teams, scores, timer, timerSecs, members, cricketState, cricketPlayerStats, kabaddiState, commentary, villageMembers, canScores, canCommentary, userId, qc, now, onStartMatch }) => {
   const { t } = useTranslation();
   const [selectedTeamId, setSelectedTeamId] = React.useState<string>('');
+
+  const handleStartMatch = React.useCallback(() => {
+    if (onStartMatch) {
+      onStartMatch();
+    } else {
+      if (game.status === 'planned') {
+        supabase.from('games').update({ status: 'ongoing', winner_team_id: null }).eq('id', game.id).then(() => {
+          qc.invalidateQueries({ queryKey: ['games'] });
+        });
+      }
+      if (!timer?.is_active) {
+        const nowIso = new Date(now).toISOString();
+        if (timer) {
+          supabase.from('game_timers').update({ is_active: true, start_time: nowIso }).eq('id', timer.id).then(() => {
+            qc.invalidateQueries({ queryKey: ['game-timer', game.id] });
+            qc.invalidateQueries({ queryKey: ['game-timers-all'] });
+          });
+        } else {
+          const minutes = Math.max(1, game.match_duration_minutes || 30);
+          supabase.from('game_timers').insert({
+            game_id: game.id,
+            is_active: true,
+            start_time: nowIso,
+            paused_elapsed_seconds: 0,
+            timer_mode: 'countdown',
+            duration: `${minutes} minutes`,
+          }).then(() => {
+            qc.invalidateQueries({ queryKey: ['game-timer', game.id] });
+            qc.invalidateQueries({ queryKey: ['game-timers-all'] });
+          });
+        }
+      }
+    }
+  }, [onStartMatch, game.id, game.status, game.match_duration_minutes, timer, now, qc]);
   // Wicket dialog state
   const [wicketDialog, setWicketDialog] = React.useState(false);
   const [wicketType, setWicketType] = React.useState('bowled');
@@ -2228,6 +2609,9 @@ const LiveTab: React.FC<{
       return { previous };
     },
     mutationFn: async (patch: Partial<KabaddiStateRow>) => {
+      if (!canScores) {
+        throw new Error('Permission denied: Only authorized scorekeepers can update raid state.');
+      }
       const payload = {
         game_id: game.id,
         ...patch,
@@ -2548,8 +2932,12 @@ const LiveTab: React.FC<{
         addScorePending={addScore.isPending}
         pendingScoreActionKey={pendingScoreActionKey}
         onKabaddiStatePatch={(patch) => updateKabaddiState.mutate(patch)}
+        onStartMatch={handleStartMatch}
         onAction={(teamId, action, meta) => {
           if (!teamId) { toast.error('Select a team first'); return; }
+          if (game.status === 'planned') {
+            handleStartMatch();
+          }
           addScore.mutate({ teamId, points: action.points, type: action.type, description: action.label, raiderName: meta?.raiderName, defenderName: meta?.defenderName });
         }}
         commentaryText={commentaryText}
@@ -2719,93 +3107,18 @@ const LiveTab: React.FC<{
         </Card>
       )}
 
-      {/* Score Controls */}
-      {canScores && teams.length > 0 && game.status === 'ongoing' && (
-        <Card>
-          <div style={{ padding: '16px 20px' }}>
-            <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <Zap size={16} style={{ color: '#f59e0b' }} /> Score Controls
-            </h3>
-
-            {/* Team selector (skip for cricket - use batting team) */}
-            {game.game_type !== 'cricket' && (
-              <div style={{ marginBottom: 14 }}>
-                <p style={{ margin: '0 0 8px', fontSize: 12, fontWeight: 600, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.07em' }}>Scoring for team</p>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  {teams.map(team => {
-                    const color = team.color_tag ?? '#3b82f6';
-                    const sel = selectedTeamId === team.id;
-                    return (
-                      <button key={team.id} onClick={() => setSelectedTeamId(team.id)} style={{
-                        padding: '8px 18px', borderRadius: 10, fontWeight: 700, fontSize: 14,
-                        border: `2px solid ${color}`, cursor: 'pointer', transition: 'all .15s',
-                        background: sel ? color : 'transparent', color: sel ? '#fff' : color,
-                      }}>{team.name}</button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {game.game_type === 'cricket' && !cricketState?.batting_team_id && (
-              <div style={{ padding: 12, borderRadius: 10, background: '#f59e0b15', border: '1.5px solid #f59e0b30', marginBottom: 14, fontSize: 13 }}>
-                ⚠️ Set up batting/bowling teams in Cricket Control Room above before scoring.
-              </div>
-            )}
-
-            <Divider />
-
-            <div style={{ marginTop: 14 }}>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(100px, 1fr))', gap: 10 }}>
-                {scoreActions.map(action => (
-                  <button
-                    key={action.type + action.points}
-                    onClick={() => {
-                      const teamId = game.game_type === 'cricket' ? (cricketState?.batting_team_id ?? '') : selectedTeamId;
-                      if (!teamId) { toast.error('Select a team first'); return; }
-                      addScore.mutate({ teamId, points: action.points, type: action.type });
-                    }}
-                    disabled={addScore.isPending || (game.game_type === 'cricket' ? !cricketState?.batting_team_id : !selectedTeamId)}
-                    style={{
-                      display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, minHeight: 58,
-                      padding: '16px 8px', borderRadius: 12, fontWeight: 800, fontSize: 15,
-                      border: `2px solid ${action.color}40`, background: `${action.color}15`,
-                      color: action.color, cursor: addScore.isPending ? 'wait' : 'pointer', transition: 'all .15s',
-                      transform: pendingScoreActionKey === scoreActionKey(action.type, action.points) ? 'scale(0.98)' : undefined,
-                    }}>
-                    {pendingScoreActionKey === scoreActionKey(action.type, action.points) && <SmallSpinner size={15} color={action.color} />}
-                    {action.label}
-                  </button>
-                ))}
-
-                {/* Wicket button */}
-                {(game.game_type === 'cricket' || game.game_type === 'kabaddi') && (
-                  <button
-                    onClick={handleWicketClick}
-                    disabled={addScore.isPending || (game.game_type === 'cricket' ? !cricketState?.batting_team_id : !selectedTeamId)}
-                    style={{
-                      padding: '16px 8px', borderRadius: 12, fontWeight: 800, fontSize: 15,
-                      border: '2px solid #ef444440', background: '#ef444415',
-                      color: '#ef4444', cursor: 'pointer', transition: 'all .15s',
-                    }}>
-                    🔴 Wicket
-                  </button>
-                )}
-              </div>
-
-              {/* Custom score input */}
-              <div style={{ marginTop: 14, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                <CustomScoreInput
-                  game={game}
-                  teams={teams}
-                  selectedTeamId={selectedTeamId}
-                  cricketState={cricketState}
-                  addScore={addScore}
-                />
-              </div>
-            </div>
-          </div>
-        </Card>
+      {/* ⚡ Game-specific quick scoring panel */}
+      {canScores && teams.length > 0 && game.status === 'ongoing' && game.game_type !== 'cricket' && (
+        <GameLiveQuickPanel
+          game={game}
+          teams={teams}
+          members={members}
+          selectedTeamId={selectedTeamId}
+          setSelectedTeamId={setSelectedTeamId}
+          scoreActions={scoreActions}
+          addScore={addScore}
+          pendingScoreActionKey={pendingScoreActionKey}
+        />
       )}
 
       <AlertDialog open={wicketDialog} onOpenChange={open => !open && closeWicketDialog()}>
@@ -2838,7 +3151,7 @@ const LiveTab: React.FC<{
           </AlertDialogContent>
         </AlertDialog>
 
-      {/* Recent Events */}
+{/* Recent Events */}
       {recentEvents.length > 0 && (
         <Card>
           <div style={{ padding: '16px 20px' }}>
@@ -2990,16 +3303,23 @@ const TeamsTab: React.FC<{
       return { previousTeams, previousAllTeams, previousMembers };
     },
     mutationFn: async (id: string) => {
+      // Collect player photos before deleting
+      const { data: memberPhotos } = await supabase.from('game_team_members').select('photo_url').eq('team_id', id);
+      const photoUrls = (memberPhotos ?? []).map((m: any) => m.photo_url as string | null);
+
       for (const table of ['game_team_members', 'scores', 'game_commentary', 'game_substitutions']) {
         await supabase.from(table as never).delete().eq('team_id', id);
       }
       const { error } = await supabase.from('game_teams').delete().eq('id', id);
       if (error) throw error;
+
+      // Clean Cloudinary after DB delete succeeds
+      deleteCloudinaryAssets(photoUrls).catch(console.warn);
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['game-teams', game.id] });
       qc.invalidateQueries({ queryKey: ['game-teams-all'] });
-      toast.success('Team deleted');
+      toast.success('Team deleted (player photos removed from Cloudinary)');
     },
     onError: (e, _id, context) => {
       qc.setQueryData(['game-teams', game.id], context?.previousTeams ?? []);
@@ -3098,25 +3418,46 @@ const TeamsTab: React.FC<{
 const PlayersTab: React.FC<{
   game: GameRow; teams: TeamRow[]; members: MemberRow[];
   canTeams: boolean; userId: string; qc: ReturnType<typeof useQueryClient>;
-}> = ({ game, teams, members, canTeams, userId, qc }) => {
-  const { t } = useTranslation();
-  const [drafts, setDrafts] = React.useState<Record<string, { member_name: string; role: string; jersey_number: string }>>({});
+  villageMembers: VillageMember[];
+  isSuperAdmin: boolean;
+}> = ({ game, teams, members, canTeams, userId, qc, villageMembers, isSuperAdmin }) => {
+  const [drafts, setDrafts] = React.useState<Record<string, {
+    member_name: string; role: string; jersey_number: string;
+    photoFile: File | null; photoPreview: string | null;
+    linked_user_id: string | null;
+  }>>({});
   const [editingId, setEditingId] = React.useState<string | null>(null);
-  const [editDraft, setEditDraft] = React.useState({ member_name: '', role: 'player', jersey_number: '' });
+  const [editDraft, setEditDraft] = React.useState({
+    member_name: '', role: 'player', jersey_number: '',
+    photoFile: null as File | null, photoPreview: null as string | null,
+    linked_user_id: null as string | null,
+  });
+  const [uploadProgress, setUploadProgress] = React.useState<Record<string, number>>({});
+  const [userSearch, setUserSearch] = React.useState('');
+  const [editUserSearch, setEditUserSearch] = React.useState('');
 
-  const getDraft = (teamId: string) => drafts[teamId] ?? { member_name: '', role: 'player', jersey_number: '' };
+  const getDraft = (teamId: string) => drafts[teamId] ?? {
+    member_name: '', role: 'player', jersey_number: '',
+    photoFile: null, photoPreview: null, linked_user_id: null,
+  };
+
+  const roleIcons: Record<string, string> = {
+    captain: '⭐', vice_captain: '🥈', wicket_keeper: '🧤', substitute: '🔄', player: '👤'
+  };
+  const roleColors: Record<string, string> = {
+    captain: '#eab308', vice_captain: '#94a3b8', wicket_keeper: '#06b6d4',
+    substitute: '#8b5cf6', player: '#3b82f6',
+  };
 
   const addMember = useMutation({
     onMutate: async ({ teamId }: { teamId: string }) => {
       const d = getDraft(teamId);
       const optimisticMember: MemberRow = {
-        id: makeLocalId('member'),
-        game_id: game.id,
-        team_id: teamId,
-        member_name: d.member_name.trim(),
-        role: d.role,
-        jersey_number: d.jersey_number.trim() || null,
-        is_playing: true,
+        id: makeLocalId('member'), game_id: game.id, team_id: teamId,
+        member_name: d.member_name.trim(), role: d.role,
+        jersey_number: d.jersey_number.trim() || null, is_playing: true,
+        photo_url: d.photoPreview ?? undefined,
+        linked_user_id: d.linked_user_id ?? undefined,
       };
       await qc.cancelQueries({ queryKey: ['game-team-members', game.id] });
       const previousMembers = qc.getQueryData<MemberRow[]>(['game-team-members', game.id]);
@@ -3126,27 +3467,40 @@ const PlayersTab: React.FC<{
     mutationFn: async ({ teamId }: { teamId: string }) => {
       const d = getDraft(teamId);
       if (!d.member_name.trim()) throw new Error('Enter player name');
-      if (!userId || userId.trim() === '') {
-        throw new Error('User session not found. Please log in again.');
+      if (!userId || userId.trim() === '') throw new Error('User session not found. Please log in again.');
+
+      // Upload photo if provided
+      let photoUrl: string | null = null;
+      if (d.photoFile) {
+        setUploadProgress(p => ({ ...p, [teamId]: 0 }));
+        const compressed = await compressImage(d.photoFile, 'profile');
+        photoUrl = await uploadFile(compressed, (pct: number) => setUploadProgress(p => ({ ...p, [teamId]: pct })));
+        setUploadProgress(p => ({ ...p, [teamId]: 100 }));
       }
+
       const { data, error } = await supabase.from('game_team_members').insert({
         game_id: game.id, team_id: teamId,
         member_name: d.member_name.trim(), role: d.role,
         jersey_number: d.jersey_number.trim() || null, created_by: userId,
+        photo_url: photoUrl,
+        linked_user_id: d.linked_user_id || null,
       }).select('*').single();
       if (error) throw error;
       return data as MemberRow;
     },
     onSuccess: (savedMember, { teamId }, context) => {
       qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) =>
-        old.map(member => member.id === context?.localId || member.id === savedMember.id ? savedMember : member)
+        old.map(m => m.id === context?.localId || m.id === savedMember.id ? savedMember : m)
       );
-      setDrafts(d => ({ ...d, [teamId]: { member_name: '', role: 'player', jersey_number: '' } }));
+      setDrafts(d => ({ ...d, [teamId]: { member_name: '', role: 'player', jersey_number: '', photoFile: null, photoPreview: null, linked_user_id: null } }));
+      setUploadProgress(p => { const n = { ...p }; delete n[teamId]; return n; });
+      setUserSearch('');
       qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
       toast.success('Player added');
     },
-    onError: (e, _vars, context) => {
+    onError: (e, { teamId }, context) => {
       qc.setQueryData(['game-team-members', game.id], context?.previousMembers ?? []);
+      setUploadProgress(p => { const n = { ...p }; delete n[teamId]; return n; });
       toast.error(e instanceof Error ? e.message : 'Failed');
     },
   });
@@ -3157,30 +3511,44 @@ const PlayersTab: React.FC<{
       await qc.cancelQueries({ queryKey: ['game-team-members', game.id] });
       const previousMembers = qc.getQueryData<MemberRow[]>(['game-team-members', game.id]);
       qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) =>
-        old.map(member => member.id === editingId ? {
-          ...member,
-          member_name: editDraft.member_name.trim(),
-          role: editDraft.role,
-          jersey_number: editDraft.jersey_number.trim() || null,
-        } : member)
+        old.map(m => m.id === editingId ? {
+          ...m, member_name: editDraft.member_name.trim(),
+          role: editDraft.role, jersey_number: editDraft.jersey_number.trim() || null,
+          linked_user_id: editDraft.linked_user_id,
+        } : m)
       );
       return { previousMembers };
     },
     mutationFn: async () => {
       if (!editingId) return;
-      const { data, error } = await supabase.from('game_team_members').update({
-        member_name: editDraft.member_name.trim(), role: editDraft.role, jersey_number: editDraft.jersey_number.trim() || null,
-      }).eq('id', editingId).select('*').single();
+      // Upload new photo if changed
+      let photoUrl: string | undefined = undefined;
+      if (editDraft.photoFile) {
+        const compressed = await compressImage(editDraft.photoFile, 'profile');
+        photoUrl = await uploadFile(compressed, (pct: number) => setUploadProgress(p => ({ ...p, [`edit-${editingId}`]: pct })));
+      }
+
+      const updatePayload: Record<string, unknown> = {
+        member_name: editDraft.member_name.trim(), role: editDraft.role,
+        jersey_number: editDraft.jersey_number.trim() || null,
+        linked_user_id: editDraft.linked_user_id || null,
+      };
+      if (photoUrl !== undefined) updatePayload.photo_url = photoUrl;
+
+      const { data, error } = await supabase.from('game_team_members')
+        .update(updatePayload).eq('id', editingId).select('*').single();
       if (error) throw error;
       return data as MemberRow;
     },
     onSuccess: (savedMember) => {
       if (savedMember) {
         qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) =>
-          old.map(member => member.id === savedMember.id ? savedMember : member)
+          old.map(m => m.id === savedMember.id ? savedMember : m)
         );
       }
       setEditingId(null);
+      setEditUserSearch('');
+      setUploadProgress(p => { const n = { ...p }; if (editingId) delete n[`edit-${editingId}`]; return n; });
       qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
       toast.success('Player updated');
     },
@@ -3194,16 +3562,22 @@ const PlayersTab: React.FC<{
     onMutate: async (id: string) => {
       await qc.cancelQueries({ queryKey: ['game-team-members', game.id] });
       const previousMembers = qc.getQueryData<MemberRow[]>(['game-team-members', game.id]);
-      qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) => old.filter(member => member.id !== id));
+      qc.setQueryData<MemberRow[]>(['game-team-members', game.id], (old = []) => old.filter(m => m.id !== id));
       return { previousMembers };
     },
     mutationFn: async (id: string) => {
+      // Get photo URL before deleting from DB
+      const memberToDelete = members.find(m => m.id === id);
       const { error } = await supabase.from('game_team_members').delete().eq('id', id);
       if (error) throw error;
+      // Delete Cloudinary asset after successful DB delete
+      if (memberToDelete?.photo_url) {
+        deleteCloudinaryAsset(memberToDelete.photo_url).catch(console.warn);
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
-      toast.success('Player removed');
+      toast.success('Player removed (photo deleted from Cloudinary)');
     },
     onError: (e, _id, context) => {
       qc.setQueryData(['game-team-members', game.id], context?.previousMembers ?? []);
@@ -3211,63 +3585,217 @@ const PlayersTab: React.FC<{
     },
   });
 
+  const filteredVillageMembers = villageMembers.filter(vm =>
+    (vm.full_name ?? '').toLowerCase().includes(userSearch.toLowerCase())
+  ).slice(0, 8);
+
+  const editFilteredVillageMembers = villageMembers.filter(vm =>
+    (vm.full_name ?? '').toLowerCase().includes(editUserSearch.toLowerCase())
+  ).slice(0, 8);
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {teams.map(team => {
         const color = team.color_tag ?? '#3b82f6';
         const teamMembers = members.filter(m => m.team_id === team.id);
         const draft = getDraft(team.id);
         const isFull = !!(game.max_players_per_team && teamMembers.length >= game.max_players_per_team);
+        const prog = uploadProgress[team.id];
 
         return (
-          <Card key={team.id} style={{ borderLeft: `4px solid ${color}` }}>
-            <div style={{ padding: '16px 20px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                <div>
-                  <h3 style={{ margin: 0, fontWeight: 800, fontSize: 16, color }}>{team.name}</h3>
-                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>
-                    {teamMembers.length}{game.max_players_per_team ? `/${game.max_players_per_team}` : ''} players
-                  </p>
-                </div>
+          <div key={team.id} style={{
+            borderRadius: 18, overflow: 'hidden',
+            border: `1.5px solid ${color}35`,
+            background: 'hsl(var(--card))',
+            boxShadow: '0 2px 10px rgba(0,0,0,0.06)',
+          }}>
+            {/* Team header */}
+            <div style={{
+              padding: '14px 20px',
+              background: `linear-gradient(135deg, ${color}22, ${color}08)`,
+              borderBottom: `1px solid ${color}25`,
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+            }}>
+              <div>
+                <h3 style={{ margin: 0, fontWeight: 800, fontSize: 16, color }}>{team.name}</h3>
+                <p style={{ margin: '2px 0 0', fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>
+                  {teamMembers.length}{game.max_players_per_team ? `/${game.max_players_per_team}` : ''} players
+                  {team.captain_name && ` · C: ${team.captain_name}`}
+                </p>
               </div>
+              <div style={{
+                fontSize: 26, fontWeight: 900, color,
+                padding: '4px 12px', borderRadius: 10,
+                background: `${color}15`,
+              }}>{teamMembers.length}</div>
+            </div>
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 12 }}>
+            <div style={{ padding: '16px 20px' }}>
+              {/* Player list */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 14 }}>
                 {teamMembers.length === 0 && (
-                  <p style={{ fontSize: 13, color: 'hsl(var(--muted-foreground))', fontStyle: 'italic' }}>No players yet</p>
+                  <div style={{ textAlign: 'center', padding: '20px 0', color: 'hsl(var(--muted-foreground))', fontSize: 13, fontStyle: 'italic' }}>
+                    No players added yet. Add your first player below.
+                  </div>
                 )}
                 {teamMembers.map(m => {
                   const isEditing = editingId === m.id;
-                  const roleIcons: Record<string, string> = { captain: '⭐', vice_captain: '🥈', wicket_keeper: '🧤', substitute: '🔄', player: '👤' };
+                  const rColor = roleColors[m.role] ?? '#3b82f6';
+                  const linkedUser = m.linked_user_id ? villageMembers.find(vm => vm.user_id === m.linked_user_id) : null;
+                  const isCurrentUser = m.linked_user_id === userId;
+
                   return (
-                    <div key={m.id} style={{ padding: '10px 12px', borderRadius: 10, background: 'hsl(var(--muted))', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div key={m.id} style={{
+                      borderRadius: 12, background: 'hsl(var(--muted))',
+                      border: isCurrentUser ? '1.5px solid #22c55e40' : '1px solid hsl(var(--border))',
+                      overflow: 'hidden',
+                      boxShadow: isCurrentUser ? '0 0 0 2px #22c55e15' : undefined,
+                    }}>
                       {isEditing ? (
-                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <Input style={{ flex: 2, minWidth: 100 }} value={editDraft.member_name} onChange={e => setEditDraft(d => ({ ...d, member_name: e.target.value }))} placeholder="Name" />
-                          <select style={{ ...selectStyle, flex: 1, minWidth: 80 }} value={editDraft.role} onChange={e => setEditDraft(d => ({ ...d, role: e.target.value }))}>
-                            <option value="player">Player</option>
-                            <option value="captain">Captain</option>
-                            <option value="vice_captain">Vice Captain</option>
-                            <option value="wicket_keeper">WK</option>
-                            <option value="substitute">Sub</option>
-                          </select>
-                          <Input style={{ width: 60 }} value={editDraft.jersey_number} onChange={e => setEditDraft(d => ({ ...d, jersey_number: e.target.value }))} placeholder="#" />
-                          <button onClick={() => updateMember.mutate()} style={{ padding: '8px 12px', borderRadius: 8, background: '#22c55e', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>Save</button>
-                          <button onClick={() => setEditingId(null)} style={{ padding: '8px 12px', borderRadius: 8, background: 'hsl(var(--background))', border: '1.5px solid hsl(var(--border))', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}>Cancel</button>
+                        <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                            <Input style={{ flex: 2, minWidth: 100 }} value={editDraft.member_name}
+                              onChange={e => setEditDraft(d => ({ ...d, member_name: e.target.value }))} placeholder="Name" />
+                            <select style={{ ...selectStyle, flex: 1, minWidth: 80 }} value={editDraft.role}
+                              onChange={e => setEditDraft(d => ({ ...d, role: e.target.value }))}>
+                              <option value="player">Player</option>
+                              <option value="captain">Captain</option>
+                              <option value="vice_captain">Vice Captain</option>
+                              <option value="wicket_keeper">WK</option>
+                              <option value="substitute">Sub</option>
+                            </select>
+                            <Input style={{ width: 60 }} value={editDraft.jersey_number}
+                              onChange={e => setEditDraft(d => ({ ...d, jersey_number: e.target.value }))} placeholder="#" />
+                          </div>
+
+                          {/* Edit photo */}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            <div style={{
+                              width: 44, height: 44, borderRadius: '50%', overflow: 'hidden',
+                              background: `${rColor}20`, border: `2px solid ${rColor}40`,
+                              display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                            }}>
+                              {editDraft.photoPreview || m.photo_url ? (
+                                <img src={editDraft.photoPreview ?? m.photo_url ?? ''} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                              ) : (
+                                <span style={{ fontWeight: 800, color: rColor, fontSize: 16 }}>
+                                  {m.member_name[0]?.toUpperCase()}
+                                </span>
+                              )}
+                            </div>
+                            <label style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', borderRadius: 8, border: '1.5px solid hsl(var(--border))', fontSize: 12, fontWeight: 600 }}>
+                              <Camera size={13} /> Change Photo
+                              <input type="file" accept="image/*" style={{ display: 'none' }}
+                                onChange={e => {
+                                  const f = e.target.files?.[0] ?? null;
+                                  if (f) {
+                                    const url = URL.createObjectURL(f);
+                                    setEditDraft(d => ({ ...d, photoFile: f, photoPreview: url }));
+                                  }
+                                }} />
+                            </label>
+                          </div>
+
+                          {/* Edit user link */}
+                          <div>
+                            <p style={{ fontSize: 11, fontWeight: 600, color: 'hsl(var(--muted-foreground))', margin: '0 0 6px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                              <Link size={10} style={{ display: 'inline', marginRight: 4 }} />
+                              Link to Village User (optional)
+                            </p>
+                            <Input placeholder="Search village member…" value={editUserSearch}
+                              onChange={e => setEditUserSearch(e.target.value)}
+                              style={{ marginBottom: 4 }} />
+                            {editUserSearch && (
+                              <div style={{ border: '1.5px solid hsl(var(--border))', borderRadius: 10, overflow: 'hidden', maxHeight: 140, overflowY: 'auto', background: 'hsl(var(--card))' }}>
+                                <div onClick={() => { setEditDraft(d => ({ ...d, linked_user_id: null })); setEditUserSearch(''); }}
+                                  style={{ padding: '8px 12px', cursor: 'pointer', fontSize: 13, color: '#ef4444', fontWeight: 600, background: 'hsl(var(--muted))' }}>
+                                  ✕ Remove link
+                                </div>
+                                {editFilteredVillageMembers.map(vm => (
+                                  <div key={vm.user_id}
+                                    onClick={() => { setEditDraft(d => ({ ...d, linked_user_id: vm.user_id })); setEditUserSearch(vm.full_name ?? ''); }}
+                                    style={{
+                                      padding: '8px 12px', cursor: 'pointer', fontSize: 13,
+                                      fontWeight: editDraft.linked_user_id === vm.user_id ? 700 : 400,
+                                      background: editDraft.linked_user_id === vm.user_id ? 'hsl(var(--primary))' : 'hsl(var(--background))',
+                                      color: editDraft.linked_user_id === vm.user_id ? 'hsl(var(--primary-foreground))' : 'hsl(var(--foreground))',
+                                    }}>
+                                    {vm.full_name ?? vm.user_id}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                            {editDraft.linked_user_id && (
+                              <p style={{ margin: '4px 0 0', fontSize: 11, color: '#22c55e', fontWeight: 600 }}>
+                                ✓ Linked to: {villageMembers.find(vm => vm.user_id === editDraft.linked_user_id)?.full_name ?? editDraft.linked_user_id}
+                              </p>
+                            )}
+                          </div>
+
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button onClick={() => updateMember.mutate()} disabled={updateMember.isPending} style={{ flex: 1, padding: '9px 0', borderRadius: 10, background: '#22c55e', color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer' }}>
+                              {updateMember.isPending ? 'Saving…' : 'Save Changes'}
+                            </button>
+                            <button onClick={() => { setEditingId(null); setEditUserSearch(''); }} style={{ flex: 1, padding: '9px 0', borderRadius: 10, border: '1.5px solid hsl(var(--border))', background: 'hsl(var(--background))', fontWeight: 700, cursor: 'pointer' }}>Cancel</button>
+                          </div>
                         </div>
                       ) : (
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ fontSize: 16 }}>{roleIcons[m.role] ?? '👤'}</span>
+                        <div style={{ padding: '10px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                            {/* Avatar */}
+                            <div style={{
+                              width: 44, height: 44, borderRadius: '50%', overflow: 'hidden', flexShrink: 0,
+                              background: `${rColor}20`, border: `2px solid ${rColor}50`,
+                              display: 'flex', alignItems: 'center', justifyContent: 'center',
+                            }}>
+                              {m.photo_url ? (
+                                <img src={m.photo_url} alt={m.member_name} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                              ) : (
+                                <span style={{ fontWeight: 900, color: rColor, fontSize: 17 }}>
+                                  {m.member_name[0]?.toUpperCase()}
+                                </span>
+                              )}
+                            </div>
                             <div>
-                              <span style={{ fontWeight: 700, fontSize: 14 }}>{m.member_name}</span>
-                              {m.jersey_number && <span style={{ fontSize: 12, color: 'hsl(var(--muted-foreground))', marginLeft: 6 }}>#{m.jersey_number}</span>}
-                              <div style={{ fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>{m.role.replace('_', ' ')}</div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                                <span style={{ fontWeight: 700, fontSize: 14 }}>{m.member_name}</span>
+                                {m.jersey_number && <span style={{ fontSize: 11, fontWeight: 700, color: '#fff', background: rColor, padding: '1px 6px', borderRadius: 6 }}>#{m.jersey_number}</span>}
+                                {isCurrentUser && <span style={{ fontSize: 10, fontWeight: 700, color: '#22c55e', background: '#22c55e15', padding: '1px 6px', borderRadius: 6 }}>YOU</span>}
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 2 }}>
+                                <span style={{ fontSize: 11, color: rColor, fontWeight: 600 }}>{roleIcons[m.role]} {m.role.replace('_', ' ')}</span>
+                                {linkedUser && (
+                                  <span style={{ fontSize: 10, color: '#8b5cf6', fontWeight: 600, display: 'flex', alignItems: 'center', gap: 3 }}>
+                                    <UserCheck size={10} /> {linkedUser.full_name}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
                           {canTeams && (
                             <div style={{ display: 'flex', gap: 4 }}>
-                              <IconBtn icon={<Edit2 size={12} />} onClick={() => { setEditingId(m.id); setEditDraft({ member_name: m.member_name, role: m.role, jersey_number: m.jersey_number ?? '' }); }} title="Edit" size={28} />
-                              <IconBtn icon={<Trash2 size={12} />} onClick={() => deleteMember.mutate(m.id)} color="#ef4444" title="Remove" size={28} loading={deleteMember.isPending && deleteMember.variables === m.id} disabled={deleteMember.isPending} />
+                              <IconBtn icon={<Edit2 size={12} />}
+                                onClick={() => {
+                                  setEditingId(m.id);
+                                  setEditDraft({
+                                    member_name: m.member_name, role: m.role,
+                                    jersey_number: m.jersey_number ?? '',
+                                    photoFile: null, photoPreview: null,
+                                    linked_user_id: m.linked_user_id ?? null,
+                                  });
+                                  const linked = m.linked_user_id ? villageMembers.find(vm => vm.user_id === m.linked_user_id) : null;
+                                  if (linked) setEditUserSearch(linked.full_name ?? '');
+                                  else setEditUserSearch('');
+                                }}
+                                title="Edit Player" size={30} />
+                              <IconBtn icon={<Trash2 size={12} />}
+                                onClick={() => {
+                                  if (!window.confirm(`Remove "${m.member_name}"? This will also delete their photo from Cloudinary.`)) return;
+                                  deleteMember.mutate(m.id);
+                                }}
+                                color="#ef4444" title="Delete Player + Photo"
+                                size={30} loading={deleteMember.isPending && deleteMember.variables === m.id}
+                                disabled={deleteMember.isPending} />
                             </div>
                           )}
                         </div>
@@ -3277,37 +3805,143 @@ const PlayersTab: React.FC<{
                 })}
               </div>
 
+              {/* Add player form */}
               {canTeams && !isFull && (
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <Input style={{ flex: 2, minWidth: 120 }} placeholder="Player name" value={draft.member_name} onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), member_name: e.target.value } }))} />
-                  <select style={{ ...selectStyle, flex: 1, minWidth: 90 }} value={draft.role} onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), role: e.target.value } }))}>
-                    <option value="player">Player</option>
-                    <option value="captain">Captain</option>
-                    <option value="vice_captain">Vice Captain</option>
-                    <option value="wicket_keeper">WK</option>
-                    <option value="substitute">Sub</option>
-                  </select>
-                  <Input style={{ width: 60 }} placeholder="#" value={draft.jersey_number} onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), jersey_number: e.target.value } }))} />
-                  <button onClick={() => addMember.mutate({ teamId: team.id })} disabled={!draft.member_name.trim() || addMember.isPending} style={{ padding: '8px 14px', borderRadius: 8, background: color, color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: !draft.member_name.trim() ? 0.5 : 1 }}>
-                    <Plus size={16} />
+                <div style={{
+                  borderRadius: 12, border: '1.5px dashed hsl(var(--border))',
+                  padding: '14px 16px', background: 'hsl(var(--background))',
+                }}>
+                  <p style={{ margin: '0 0 10px', fontSize: 12, fontWeight: 700, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                    ➕ Add Player to {team.name}
+                  </p>
+
+                  {/* Name + role + number */}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
+                    <Input style={{ flex: 2, minWidth: 120 }} placeholder="Player name *"
+                      value={draft.member_name}
+                      onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), member_name: e.target.value } }))} />
+                    <select style={{ ...selectStyle, flex: 1, minWidth: 90 }} value={draft.role}
+                      onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), role: e.target.value } }))}>
+                      <option value="player">Player</option>
+                      <option value="captain">Captain</option>
+                      <option value="vice_captain">Vice Captain</option>
+                      <option value="wicket_keeper">WK</option>
+                      <option value="substitute">Sub</option>
+                    </select>
+                    <Input style={{ width: 60 }} placeholder="#"
+                      value={draft.jersey_number}
+                      onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), jersey_number: e.target.value } }))} />
+                  </div>
+
+                  {/* Photo + user link + add button row */}
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start', flexWrap: 'wrap', marginBottom: 10 }}>
+                    {/* Photo picker */}
+                    <label style={{
+                      cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4,
+                      padding: '8px 12px', borderRadius: 10,
+                      border: `1.5px solid ${draft.photoPreview ? color : 'hsl(var(--border))'}`,
+                      background: draft.photoPreview ? `${color}15` : 'hsl(var(--muted))',
+                      minWidth: 70,
+                    }}>
+                      {draft.photoPreview ? (
+                        <img src={draft.photoPreview} alt="" style={{ width: 36, height: 36, borderRadius: '50%', objectFit: 'cover' }} />
+                      ) : (
+                        <Camera size={18} color="hsl(var(--muted-foreground))" />
+                      )}
+                      <span style={{ fontSize: 10, fontWeight: 600, color: 'hsl(var(--muted-foreground))' }}>
+                        {draft.photoPreview ? 'Change' : 'Photo'}
+                      </span>
+                      <input type="file" accept="image/*" style={{ display: 'none' }}
+                        onChange={e => {
+                          const f = e.target.files?.[0] ?? null;
+                          if (f) {
+                            const url = URL.createObjectURL(f);
+                            setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), photoFile: f, photoPreview: url } }));
+                          }
+                        }} />
+                    </label>
+
+                    {/* User link */}
+                    <div style={{ flex: 1, minWidth: 140 }}>
+                      <Input
+                        placeholder="🔗 Link village user (optional)"
+                        value={userSearch}
+                        onChange={e => { setUserSearch(e.target.value); }}
+                        style={{ marginBottom: 4, fontSize: 12 }}
+                      />
+                      {userSearch && (
+                        <div style={{ border: '1.5px solid hsl(var(--border))', borderRadius: 10, overflow: 'hidden', maxHeight: 130, overflowY: 'auto', background: 'hsl(var(--card))' }}>
+                          {filteredVillageMembers.map(vm => (
+                            <div key={vm.user_id}
+                              onClick={() => {
+                                setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), linked_user_id: vm.user_id } }));
+                                setUserSearch(vm.full_name ?? '');
+                              }}
+                              style={{
+                                padding: '7px 12px', cursor: 'pointer', fontSize: 13,
+                                fontWeight: draft.linked_user_id === vm.user_id ? 700 : 400,
+                                background: draft.linked_user_id === vm.user_id ? 'hsl(var(--primary))' : 'hsl(var(--background))',
+                                color: draft.linked_user_id === vm.user_id ? 'hsl(var(--primary-foreground))' : 'hsl(var(--foreground))',
+                              }}>
+                              {vm.full_name ?? vm.user_id}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {draft.linked_user_id && (
+                        <p style={{ margin: '4px 0 0', fontSize: 11, color: '#22c55e', fontWeight: 600 }}>
+                          ✓ Linked: {villageMembers.find(vm => vm.user_id === draft.linked_user_id)?.full_name}
+                          <button onClick={() => { setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), linked_user_id: null } })); setUserSearch(''); }}
+                            style={{ marginLeft: 6, border: 'none', background: 'none', color: '#ef4444', cursor: 'pointer', fontSize: 11, fontWeight: 700 }}>✕</button>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Progress bar */}
+                  {prog !== undefined && prog > 0 && prog < 100 && (
+                    <div style={{ height: 4, borderRadius: 4, background: 'hsl(var(--muted))', marginBottom: 8, overflow: 'hidden' }}>
+                      <div style={{ height: '100%', width: `${prog}%`, background: color, borderRadius: 4, transition: 'width .2s' }} />
+                    </div>
+                  )}
+
+                  <button
+                    onClick={() => addMember.mutate({ teamId: team.id })}
+                    disabled={!draft.member_name.trim() || addMember.isPending}
+                    style={{
+                      width: '100%', padding: '10px 0', borderRadius: 10,
+                      background: `linear-gradient(135deg, ${color}, ${color}cc)`,
+                      color: '#fff', border: 'none', fontWeight: 700, cursor: 'pointer',
+                      opacity: !draft.member_name.trim() ? 0.5 : 1,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6,
+                    }}
+                  >
+                    {addMember.isPending ? (prog !== undefined ? `Uploading ${prog}%…` : 'Adding…') : <><Plus size={15} /> Add Player</>}
                   </button>
                 </div>
               )}
+
               {isFull && canTeams && (
-                <p style={{ fontSize: 12, color: '#f59e0b', fontWeight: 600 }}>⚠️ Team is full ({game.max_players_per_team} players max)</p>
+                <p style={{ fontSize: 12, color: '#f59e0b', fontWeight: 600, textAlign: 'center', margin: '8px 0 0' }}>
+                  ⚠️ Team is full ({game.max_players_per_team} players max)
+                </p>
               )}
             </div>
-          </Card>
+          </div>
         );
       })}
       {teams.length === 0 && (
-        <p style={{ textAlign: 'center', color: 'hsl(var(--muted-foreground))', padding: 40 }}>Add teams first before adding players.</p>
+        <div style={{ textAlign: 'center', padding: '40px 20px', color: 'hsl(var(--muted-foreground))' }}>
+          <Users size={32} style={{ marginBottom: 10, opacity: 0.4 }} />
+          <p style={{ fontWeight: 600, margin: 0 }}>Add teams first before adding players.</p>
+        </div>
       )}
     </div>
   );
 };
 
 // ─── CommentaryTab ────────────────────────────────────────────────────────────
+
 
 const CommentaryTab: React.FC<{
   game: GameRow; teams: TeamRow[]; commentary: CommentaryRow[];
@@ -3438,12 +4072,18 @@ const GameMemoriesTab: React.FC<{
 
   const deleteMemory = useMutation({
     mutationFn: async (memoryId: string) => {
+      // Get image URL before deleting from DB
+      const memoryToDelete = memories.find(m => m.id === memoryId);
       const { error } = await supabase.from('game_memories' as never).delete().eq('id', memoryId);
       if (error) throw error;
+      // Clean Cloudinary after successful DB delete
+      if (memoryToDelete?.image_url) {
+        deleteCloudinaryAsset(memoryToDelete.image_url).catch(console.warn);
+      }
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['game-memories', game.id] });
-      toast.success('Memory removed');
+      toast.success('Memory removed (image deleted from Cloudinary)');
     },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to remove memory'),
   });

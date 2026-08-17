@@ -1,0 +1,6 @@
+allowBuilds:
+  '@swc/core': true
+  esbuild: true
+  sharp: true
+minimumReleaseAgeExclude:
+  - '@universal-media-engine/media-engine@1.0.0'

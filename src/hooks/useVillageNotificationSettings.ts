@@ -21,7 +21,7 @@ export const defaultVillageNotificationSettings = (villageId = ''): VillageNotif
   push_notifications_enabled: true,
   feed_notifications_enabled: true,
   status_notifications_enabled: true,
-  feed_display_name: 'Village Feed',
+  feed_display_name: 'Village Updates',
   category_preferences: defaultCategoryPreferences(),
   allow_user_customization: true,
 });

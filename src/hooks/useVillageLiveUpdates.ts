@@ -156,7 +156,7 @@ const LIVE_TABLES: LiveTableConfig[] = [
   },
   {
     table: 'village_status_hidden_users',
-    queryPrefixes: ['village-statuses'],
+    queryPrefixes: ['village-statuses', 'village-status-hidden-ids'],
   },
   {
     table: 'village_notification_settings',

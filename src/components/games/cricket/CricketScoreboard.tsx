@@ -409,11 +409,12 @@ export function CricketScoreboard({
                     <div style={{ fontSize: 16, color: '#60a5fa', fontWeight: 800 }}>📍 {venueName} {locationCity ? `· ${locationCity}` : ''}</div>
                   </div>
 
-                  <div style={{ textAlign: 'right' }}>
-                    <div style={{ fontSize: 14, color: '#94a3b8', fontWeight: 800, letterSpacing: '0.05em' }}>CURRENT OVER HISTORY</div>
-                    <div style={{ display: 'flex', gap: 6, marginTop: 8, justifyContent: 'flex-end' }}>
-                      {/* Show current over balls or format placeholder */}
-                      <span style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', padding: '6px 12px', borderRadius: 8, fontSize: 13, fontWeight: 800 }}>
+                  <div style={{ textAlign: 'right', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+                    <div style={{ background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(96,165,250,0.3)', padding: '6px 14px', borderRadius: 12, fontSize: 13, color: '#fef08a', fontWeight: 900, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      ⏱️ MATCH TIME: <span style={{ fontSize: 18, fontVariantNumeric: 'tabular-nums', color: '#fff' }}>{timerLabel ?? '--:--'}</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                      <span style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', padding: '4px 10px', borderRadius: 8, fontSize: 12, fontWeight: 800, color: '#94a3b8' }}>
                         {game.overs_limit ? `${game.overs_limit} Ov limit` : 'Open Format'}
                       </span>
                     </div>

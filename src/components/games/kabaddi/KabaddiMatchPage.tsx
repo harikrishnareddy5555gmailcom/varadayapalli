@@ -1,8 +1,11 @@
 import React from 'react';
-import { ChevronDown, Loader2, Minus, Pause, Play, Plus, RotateCcw, SlidersHorizontal, Share2, Sun, Award, Calculator, Cloud, CloudRain, Wind, Droplets, RefreshCw, Tv, Maximize2, Minimize2, Radio, MapPin } from 'lucide-react';
+import { ChevronDown, Loader2, Minus, Pause, Play, Plus, RotateCcw, SlidersHorizontal, Share2, Sun, Award, Calculator, Cloud, CloudRain, Wind, Droplets, RefreshCw, Tv, Maximize2, Minimize2, Radio, MapPin, Volume2, VolumeX, Download } from 'lucide-react';
 import { useWeather } from '../../../hooks/useWeather';
 import { toast } from 'sonner';
 import { Textarea } from '@/components/ui/textarea';
+import { supabase } from '@/lib/supabase';
+import { playWarningBeep, playBuzzer, playFanfare, playOutSound, playScoreDing, setSoundEnabled, isSoundEnabled } from '@/lib/gameSoundEngine';
+import { generateMatchShareCard } from '@/lib/shareCardGenerator';
 
 type GameRow = {
   id: string;
@@ -119,6 +122,7 @@ type Props = {
   pendingScoreActionKey: string | null;
   onAction: (teamId: string, action: ScoreAction, meta?: { raiderName?: string | null; defenderName?: string | null }) => void;
   onKabaddiStatePatch: (patch: Partial<KabaddiStateRow>) => void;
+  onStartMatch?: () => void;
   commentaryText: string;
   setCommentaryText: (value: string) => void;
   postCommentaryPending: boolean;
@@ -144,6 +148,7 @@ export function KabaddiMatchPage({
   pendingScoreActionKey,
   onAction,
   onKabaddiStatePatch,
+  onStartMatch,
   commentaryText,
   setCommentaryText,
   postCommentaryPending,
@@ -193,9 +198,17 @@ export function KabaddiMatchPage({
   const latestEventState = React.useMemo(() => {
     const latest = scores[0] ?? null;
     const team = latest ? (teams.find(t => t.id === latest.team_id) ?? null) : null;
-    const label = latest
-      ? `${team?.name ?? 'Match'} ${latest.points >= 0 ? '+' : ''}${latest.points} - ${latest.description || formatEventType(latest.score_type)}`
-      : 'No scoring event yet';
+    if (!latest) return { latest: null, team: null, label: 'No scoring event recorded yet' };
+
+    const teamName = team?.name ?? 'Match';
+    const pts = Number(latest.points || 0);
+    const ptsStr = pts > 0 ? `+${pts}` : `${pts}`;
+    let rawDesc = (latest.description || formatEventType(latest.score_type)).trim();
+    // Strip leading duplicate point strings like "+1 " or "+2 "
+    rawDesc = rawDesc.replace(/^[\+\-]?\d+\s*/i, '').trim();
+    if (!rawDesc) rawDesc = formatEventType(latest.score_type);
+
+    const label = `⚡ ${teamName} (${ptsStr} Pts) · ${rawDesc}`;
     return { latest, team, label };
   }, [scores, teams]);
 
@@ -240,68 +253,229 @@ export function KabaddiMatchPage({
   const topRaiders = mvpStats.raiders;
   const firstOutLabel = mvpStats.outLabel;
 
+  // 🚨 Phase 2: Do-or-Die Raid Auto-Detection (2 consecutive empty raids = 3rd raid is Do-or-Die)
+  const consecutiveEmptyRaids = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    teams.forEach(t => counts.set(t.id, 0));
+    const ordered = [...scores].sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+    for (const score of ordered) {
+      if (!score.team_id) continue;
+      if (score.score_type === 'empty_raid' || (score.score_type === 'points' && Number(score.points) === 0)) {
+        counts.set(score.team_id, (counts.get(score.team_id) ?? 0) + 1);
+      } else if (Number(score.points) > 0) {
+        counts.set(score.team_id, 0);
+      }
+    }
+    return counts;
+  }, [scores, teams]);
+
+  const activeTeamEmptyCount = selectedTeamId ? (consecutiveEmptyRaids.get(selectedTeamId) ?? 0) : 0;
+  const isDoOrDieRaid = activeTeamEmptyCount >= 2;
+
+  // ⏱️ Phase 3: Match Period Switcher (1st Half / Halftime / 2nd Half / Extra Time)
+  const [matchPeriod, setMatchPeriod] = React.useState<'1st_half' | 'halftime' | '2nd_half' | 'extra_time'>('1st_half');
+
+  // Local live clock for real-time high-speed ticking in KabaddiTVPanel and headers
+  const [localClock, setLocalClock] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    if (!kabaddiState?.raid_timer_is_active) return;
+    const intervalId = window.setInterval(() => setLocalClock(Date.now()), 200);
+    return () => window.clearInterval(intervalId);
+  }, [kabaddiState?.raid_timer_is_active, kabaddiState?.raid_timer_started_at]);
+
+  // Calculate 30-second Kabaddi Raid Timer for TV Overlay and Broadcast
+  const currentNow = kabaddiState?.raid_timer_is_active ? Math.max(now || 0, localClock) : (now || Date.now());
+  const raidDuration = kabaddiState?.raid_timer_duration_seconds ?? 30;
+  const raidStartedAt = kabaddiState?.raid_timer_started_at ? new Date(kabaddiState.raid_timer_started_at).getTime() : null;
+  const raidElapsed = kabaddiState?.raid_timer_is_active && raidStartedAt ? Math.max(0, Math.floor((currentNow - raidStartedAt) / 1000)) : 0;
+  const raidSecondsLeft = kabaddiState?.raid_timer_is_active
+    ? Math.max(0, raidDuration - raidElapsed)
+    : (kabaddiState?.raid_timer_paused_remaining_seconds ?? raidDuration);
+  const raidTimerLabel = `0:${String(raidSecondsLeft).padStart(2, '0')}`;
+  const isRaidRunning = !!kabaddiState?.raid_timer_is_active && raidSecondsLeft > 0;
+
+  // Sound cues on timer countdown (5s, 4s, 3s, 2s, 1s) and buzzer (0s)
+  const lastSoundSecRef = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    if (isRaidRunning && raidSecondsLeft <= 5 && raidSecondsLeft > 0) {
+      if (lastSoundSecRef.current !== raidSecondsLeft) {
+        lastSoundSecRef.current = raidSecondsLeft;
+        playWarningBeep(raidSecondsLeft);
+      }
+    } else if (isRaidRunning && raidSecondsLeft === 0) {
+      if (lastSoundSecRef.current !== 0) {
+        lastSoundSecRef.current = 0;
+        playBuzzer();
+      }
+    } else {
+      lastSoundSecRef.current = null;
+    }
+  }, [isRaidRunning, raidSecondsLeft]);
+
+  // WhatsApp Scorecard Export
+  const handleExportShareCard = async () => {
+    try {
+      toast.loading('Generating WhatsApp Match Card...', { id: 'share-card' });
+      const teamA = teams[0] ? { name: teams[0].name, score: getTeamTotal(teams[0].id), color: teams[0].color_tag ?? '#38bdf8' } : { name: 'Team A', score: 0, color: '#38bdf8' };
+      const teamB = teams[1] ? { name: teams[1].name, score: getTeamTotal(teams[1].id), color: teams[1].color_tag ?? '#fb7185' } : undefined;
+      
+      const blob = await generateMatchShareCard({
+        villageName: 'Varadayapalli',
+        gameTitle: game.title,
+        gameType: 'Kabaddi',
+        venue: game.venue || 'Village Ground',
+        status: game.status,
+        teamA,
+        teamB,
+        matchLead: leadLabel,
+        mvp: topRaiders[0]?.name,
+      });
+
+      const file = new File([blob], `${game.title.replace(/\s+/g, '_')}_scorecard.png`, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          files: [file],
+          title: `${game.title} - Live Scorecard`,
+          text: `🔥 ${game.title} Live Scorecard! Check out the current match lead: ${leadLabel}`,
+        });
+        toast.success('Shared successfully!', { id: 'share-card' });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${game.title.replace(/\s+/g, '_')}_scorecard.png`;
+        a.click();
+        URL.revokeObjectURL(url);
+        toast.success('Downloaded WhatsApp Match Card!', { id: 'share-card' });
+      }
+    } catch (e) {
+      toast.error('Failed to generate card', { id: 'share-card' });
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div style={{ padding: '18px', borderRadius: 20, background: 'linear-gradient(135deg, #1f1305 0%, #7c2d12 52%, #111827 100%)', color: '#fff7ed', border: '1px solid #9a3412' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 18 }}>
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 900, letterSpacing: '0.16em', textTransform: 'uppercase', color: '#fdba74' }}>Live Kabaddi Match</div>
-            <h3 style={{ margin: '6px 0 4px', fontSize: 24, fontWeight: 900 }}>{game.title}</h3>
-            <div style={{ color: '#fed7aa', fontWeight: 700, fontSize: 13 }}>{game.venue || 'Village Ground'}</div>
-          </div>
-          <div style={{ textAlign: 'right' }}>
-            <div style={{ display: 'inline-flex', padding: '8px 12px', borderRadius: 999, background: game.status === 'ongoing' ? '#22c55e22' : '#ffffff22', color: game.status === 'ongoing' ? '#86efac' : '#e5e7eb', fontSize: 12, fontWeight: 900, textTransform: 'uppercase' }}>
-              {game.status === 'ongoing' ? 'Live' : game.status}
+      {/* === MOBILE-OPTIMIZED MATCH HEADER === */}
+      <div style={{ padding: '16px', borderRadius: 20, background: 'linear-gradient(135deg, #1f1305 0%, #7c2d12 52%, #111827 100%)', color: '#fff7ed', border: '1px solid #9a3412' }}>
+        {/* Top row: title + status */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontSize: 10, fontWeight: 900, letterSpacing: '0.16em', textTransform: 'uppercase', color: '#fdba74', marginBottom: 4 }}>Live Kabaddi Match</div>
+            <h3 style={{ margin: '0 0 2px', fontSize: 20, fontWeight: 900, lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{game.title}</h3>
+            <div style={{ color: '#fed7aa', fontWeight: 700, fontSize: 12, display: 'flex', alignItems: 'center', gap: 4 }}>
+              <MapPin size={11} style={{ flexShrink: 0 }} />
+              {game.venue || 'Village Ground'}
             </div>
-            {timerLabel && <div style={{ marginTop: 8, fontSize: 24, fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>{timerLabel}</div>}
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6, flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              {canScores && game.status === 'planned' && (
+                <button
+                  onClick={() => onStartMatch?.()}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '4px 10px', borderRadius: 999, background: '#22c55e', color: '#fff', fontSize: 11, fontWeight: 900, border: 'none', cursor: 'pointer', boxShadow: '0 2px 8px rgba(34,197,94,0.4)' }}
+                >
+                  <Play size={12} fill="#fff" /> Start Match
+                </button>
+              )}
+              <div style={{ display: 'inline-flex', padding: '4px 10px', borderRadius: 999, background: game.status === 'ongoing' ? '#22c55e22' : '#ffffff22', color: game.status === 'ongoing' ? '#86efac' : '#e5e7eb', fontSize: 11, fontWeight: 900, textTransform: 'uppercase', alignItems: 'center', gap: 5 }}>
+                {game.status === 'ongoing' && <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', display: 'inline-block', animation: 'pulse 1s infinite' }} />}
+                {game.status === 'ongoing' ? 'Live' : game.status}
+              </div>
+            </div>
+            {/* Timers & Utility Buttons */}
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end', alignItems: 'center' }}>
+              <button
+                onClick={() => {
+                  const next = !isSoundEnabled();
+                  setSoundEnabled(next);
+                  toast.info(next ? '🔊 Sound FX Enabled' : '🔇 Sound FX Muted');
+                }}
+                style={{ padding: '5px 9px', borderRadius: 8, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: '#fff', fontSize: 12, fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}
+                title="Toggle Sound Effects"
+              >
+                {isSoundEnabled() ? <Volume2 size={13} style={{ color: '#22c55e' }} /> : <VolumeX size={13} style={{ color: '#ef4444' }} />}
+              </button>
+              <button
+                onClick={handleExportShareCard}
+                style={{ padding: '5px 9px', borderRadius: 8, background: 'rgba(37,99,235,0.25)', border: '1px solid rgba(59,130,246,0.4)', color: '#93c5fd', fontSize: 11, fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}
+                title="Export WhatsApp Scorecard"
+              >
+                <Share2 size={13} /> Share Card
+              </button>
+              <div style={{ padding: '4px 9px', borderRadius: 8, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', fontSize: 12, fontWeight: 900, fontVariantNumeric: 'tabular-nums', display: 'flex', alignItems: 'center', gap: 4 }}>
+                ⏱️ {timerLabel ?? '--:--'}
+              </div>
+              <div style={{ padding: '4px 9px', borderRadius: 8, background: isRaidRunning ? 'rgba(34, 197, 94, 0.2)' : 'rgba(249, 115, 22, 0.2)', border: isRaidRunning ? '1px solid #22c55e' : '1px solid #f97316', color: isRaidRunning ? '#86efac' : '#fdba74', fontSize: 12, fontWeight: 900, fontVariantNumeric: 'tabular-nums', display: 'flex', alignItems: 'center', gap: 4 }}>
+                ⚡ {raidTimerLabel}
+              </div>
+            </div>
           </div>
         </div>
 
+        {/* Score cards */}
         {teams.length === 0 ? (
           <div style={{ padding: 26, textAlign: 'center', color: '#fed7aa' }}>Add teams before starting the match.</div>
         ) : (
-          <div style={{ display: 'grid', gridTemplateColumns: teams.length === 2 ? '1fr auto 1fr' : 'repeat(auto-fit, minmax(150px, 1fr))', gap: 14, alignItems: 'center' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: teams.length === 2 ? '1fr auto 1fr' : 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10, alignItems: 'center' }}>
             {teams.map((team, index) => {
               const total = getTeamTotal(team.id);
+              const alignRight = teams.length === 2 && index === 1;
               const color = team.color_tag ?? (index === 0 ? '#38bdf8' : '#fb7185');
-              const selected = selectedTeamId === team.id;
-              const leading = leaders.some(leader => leader.id === team.id);
               return (
                 <React.Fragment key={team.id}>
-                  {index === 1 && teams.length === 2 && <div style={{ textAlign: 'center', fontWeight: 900, color: '#fdba74' }}>VS</div>}
-                  <button
-                    onClick={() => setSelectedTeamId(team.id)}
-                    style={{ textAlign: teams.length === 2 && index === 1 ? 'right' : 'left', padding: 16, borderRadius: 16, border: selected ? `2px solid ${color}` : '1px solid #ffffff22', background: selected ? '#ffffff18' : '#02061766', color: '#fff', cursor: 'pointer' }}
-                  >
-                    {leading && <div style={{ marginBottom: 4, color: '#fde68a', fontSize: 11, fontWeight: 900, letterSpacing: '0.12em' }}>LEADING</div>}
-                    <div style={{ color, fontSize: 13, fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.08em' }}>{team.name}</div>
-                    <div style={{ marginTop: 6, fontSize: 52, lineHeight: 0.95, fontWeight: 900, fontVariantNumeric: 'tabular-nums' }}>{total}</div>
-                    {team.captain_name && <div style={{ marginTop: 6, color: '#fed7aa', fontSize: 12 }}>Captain: {team.captain_name}</div>}
-                    <div style={{ marginTop: 10, height: 5, borderRadius: 999, background: '#ffffff1f', overflow: 'hidden' }}>
-                      <div style={{ height: '100%', width: `${Math.round((total / maxScore) * 100)}%`, background: color }} />
-                    </div>
-                  </button>
+                  {index === 1 && teams.length === 2 && (
+                    <div style={{ textAlign: 'center', fontSize: 13, fontWeight: 900, color: '#fdba74' }}>VS</div>
+                  )}
+                  <div style={{ textAlign: alignRight ? 'right' : 'left', padding: '10px 12px', borderRadius: 14, background: 'rgba(0,0,0,0.28)', border: `1px solid ${color}30` }}>
+                    <div style={{ fontSize: 11, fontWeight: 900, color, textTransform: 'uppercase', letterSpacing: '0.06em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{team.name}</div>
+                    <div style={{ marginTop: 2, fontSize: 40, fontWeight: 900, fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>{total}</div>
+                    {team.captain_name && <div style={{ fontSize: 10, color: '#fed7aa80', marginTop: 2 }}>C: {team.captain_name}</div>}
+                  </div>
                 </React.Fragment>
               );
             })}
           </div>
         )}
 
-        {teams.length > 0 && (
-          <div style={{ marginTop: 16, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
-            <KabaddiInfoTile label="Scoring Team" value={selectedTeam?.name ?? 'Select team'} accent={selectedTeam?.color_tag ?? '#fdba74'} />
-            <KabaddiInfoTile label="Lead" value={leadLabel} accent="#fde68a" />
-            <KabaddiInfoTile label="Latest Event" value={latestEventLabel} accent={latestEventTeam?.color_tag ?? '#fdba74'} />
-            <KabaddiInfoTile label="Events" value={String(scores.length)} accent="#86efac" />
+        {/* Info tiles */}
+        {teams.length >= 2 && (
+          <div style={{ marginTop: 12, paddingTop: 12, borderTop: '1px solid rgba(255,255,255,0.08)', display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 8 }}>
+            <KabaddiInfoTile label="🎯 Active Raider" value={currentRaider ? `${currentRaider.member_name}${currentRaider.jersey_number ? ` #${currentRaider.jersey_number}` : ''}` : 'Not set'} accent="#f97316" />
+            <KabaddiInfoTile label="🛡️ Defender" value={currentDefender?.member_name ?? firstOutLabel} accent="#38bdf8" />
+            <KabaddiInfoTile label="🏆 Match Lead" value={leadLabel} accent="#fdba74" />
+            <KabaddiInfoTile label="📊 Events" value={String(scores.length)} accent="#86efac" />
           </div>
         )}
       </div>
+
+      {/* ⚡ QUICK OPERATIONS HUB — Fast live match control */}
+      {canScores && game.status !== 'completed' && (
+        <KabaddiQuickHub
+          game={game}
+          onStartMatch={onStartMatch}
+          teams={teams}
+          members={members}
+          kabaddiState={kabaddiState}
+          selectedTeamId={selectedTeamId}
+          setSelectedTeamId={setSelectedTeamId}
+          actions={actions}
+          pending={addScorePending}
+          pendingScoreActionKey={pendingScoreActionKey}
+          onAction={onAction}
+          onKabaddiStatePatch={onKabaddiStatePatch}
+          now={now}
+          isDoOrDieRaid={isDoOrDieRaid}
+          activeTeamEmptyCount={activeTeamEmptyCount}
+        />
+      )}
 
       <KabaddiTVPanel
         teams={teams}
         members={members}
         scores={scores}
         timerLabel={timerLabel}
+        raidTimerLabel={raidTimerLabel}
+        isRaidRunning={isRaidRunning}
         currentRaider={currentRaider}
         currentDefender={currentDefender}
         latestEventLabel={latestEventLabel}
@@ -321,20 +495,6 @@ export function KabaddiMatchPage({
       />
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
-        <KabaddiControls
-          teams={teams}
-          members={members}
-          kabaddiState={kabaddiState}
-          selectedTeamId={selectedTeamId}
-          setSelectedTeamId={setSelectedTeamId}
-          canScores={canScores && game.status === 'ongoing'}
-          actions={actions}
-          pending={addScorePending}
-          pendingScoreActionKey={pendingScoreActionKey}
-          onAction={onAction}
-          onKabaddiStatePatch={onKabaddiStatePatch}
-        />
-        <KabaddiRaidTimer canControl={canScores && game.status === 'ongoing'} state={kabaddiState} now={now} onPatch={onKabaddiStatePatch} />
         <KabaddiMomentum teams={teams} scores={scores} />
       </div>
 
@@ -590,11 +750,11 @@ function KabaddiMatchUtilities({
   );
 }
 
-function KabaddiInfoTile({ label, value, accent }: { label: string; value: string; accent: string }) {
+function KabaddiInfoTile({ label, value, accent = '#f97316' }: { label: string; value: string; accent?: string }) {
   return (
-    <div style={{ padding: '11px 12px', borderRadius: 12, background: '#02061766', border: `1px solid ${accent}55`, minWidth: 0 }}>
-      <div style={{ fontSize: 10, fontWeight: 900, color: accent, letterSpacing: '0.1em', textTransform: 'uppercase' }}>{label}</div>
-      <div style={{ marginTop: 4, fontSize: 13, fontWeight: 900, color: '#fff7ed', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</div>
+    <div style={{ padding: '10px 12px', borderRadius: 12, background: '#02061766', border: `1px solid ${accent}44`, minWidth: 0 }}>
+      <div style={{ fontSize: 10, fontWeight: 900, color: accent, letterSpacing: '0.08em', marginBottom: 3 }}>{label}</div>
+      <div style={{ fontSize: 13, fontWeight: 900, color: '#fff7ed', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{value}</div>
     </div>
   );
 }
@@ -604,6 +764,8 @@ function KabaddiTVPanel({
   members,
   scores,
   timerLabel,
+  raidTimerLabel,
+  isRaidRunning,
   currentRaider,
   currentDefender,
   latestEventLabel,
@@ -616,6 +778,8 @@ function KabaddiTVPanel({
   members: MemberRow[];
   scores: ScoreRow[];
   timerLabel: string | null;
+  raidTimerLabel: string;
+  isRaidRunning: boolean;
   currentRaider: MemberRow | null;
   currentDefender: MemberRow | null;
   latestEventLabel: string;
@@ -625,92 +789,134 @@ function KabaddiTVPanel({
   game: GameRow;
 }) {
   const [tvMode, setTvMode] = React.useState(false);
-  const teamTotal = (teamId: string) => scores.filter(score => score.team_id === teamId).reduce((sum, score) => sum + Number(score.points || 0), 0);
-  const substitutes = members.filter(member => member.role === 'substitute');
-
-  // Parse location
+  const teamTotal = (teamId: string) => scores.filter(s => s.team_id === teamId).reduce((sum, s) => sum + Number(s.points || 0), 0);
+  const substitutes = members.filter(m => m.role === 'substitute');
   const venueParts = (game.venue ?? '').split('|');
   const venueName = venueParts[0]?.trim() || 'Village Ground';
   const locationCity = venueParts[1]?.trim() || '';
 
+  // ---- Compact broadcast card (visible in page) ----
   return (
     <>
-      <div 
+      {/* === BROADCAST CONSOLE CARD === */}
+      <div
         className="glass-premium"
-        style={{ 
-          borderRadius: 20, 
-          overflow: 'hidden', 
-          background: 'linear-gradient(145deg, #0f0b06 0%, #1c0e03 50%, #0c0703 100%)', 
-          color: '#fff', 
+        style={{
+          borderRadius: 20,
+          overflow: 'hidden',
+          background: 'linear-gradient(145deg, #0f0b06 0%, #1c0e03 50%, #0c0703 100%)',
+          color: '#fff',
           border: '1.5px solid #7c2d12',
           boxShadow: '0 8px 30px rgba(0,0,0,0.5)',
-          position: 'relative'
+          position: 'relative',
         }}
       >
-        {/* Glow effect */}
-        <div style={{ position: 'absolute', top: -30, right: -30, width: 120, height: 120, borderRadius: '50%', background: 'radial-gradient(circle, rgba(249, 115, 22, 0.15) 0%, transparent 70%)', pointerEvents: 'none' }} />
+        {/* decorative glow */}
+        <div style={{ position: 'absolute', top: -30, right: -30, width: 120, height: 120, borderRadius: '50%', background: 'radial-gradient(circle, rgba(249,115,22,0.15) 0%, transparent 70%)', pointerEvents: 'none' }} />
 
-        {/* Score header band */}
-        <div style={{ padding: '16px 20px', display: 'grid', gridTemplateColumns: teams.length === 2 ? '1fr auto 1fr' : 'repeat(auto-fit, minmax(120px, 1fr))', gap: 12, alignItems: 'center', background: 'rgba(255, 255, 255, 0.02)', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-          {teams.map((team, index) => {
-            const color = team.color_tag ?? (index === 0 ? '#38bdf8' : '#fb7185');
-            const alignRight = teams.length === 2 && index === 1;
-            return (
-              <React.Fragment key={team.id}>
-                {index === 1 && teams.length === 2 && (
-                  <div style={{ textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
-                    <span style={{ fontSize: 10, fontWeight: 950, color: '#f97316', letterSpacing: '0.12em' }}>VS</span>
-                    <button 
-                      onClick={() => setTvMode(true)}
-                      title="Launch TV Widescreen Scoreboard"
-                      style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: 8, padding: '4px 8px', color: '#fbbf24', fontSize: 10, fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}
-                    >
-                      <Tv size={12} /> TV MODE
-                    </button>
-                  </div>
-                )}
-                <div style={{ textAlign: alignRight ? 'right' : 'left' }}>
-                  <div style={{ fontSize: 11, color, fontWeight: 950, letterSpacing: '0.12em', textTransform: 'uppercase' }}>{team.name}</div>
-                  <div style={{ marginTop: 2, fontSize: 44, lineHeight: 0.95, fontWeight: 950, fontVariantNumeric: 'tabular-nums', textShadow: '0 2px 4px rgba(0,0,0,0.5)' }}>{teamTotal(team.id)}</div>
-                </div>
-              </React.Fragment>
-            );
-          })}
-        </div>
-
-        {/* Info grids */}
-        <div style={{ padding: '14px 18px', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12, background: 'rgba(0,0,0,0.2)' }}>
-          <BroadcastTile label="Match Time" value={timerLabel ?? '--:--'} />
-          <BroadcastTile label="Current Raider" value={currentRaider ? `${currentRaider.member_name}${currentRaider.jersey_number ? ` #${currentRaider.jersey_number}` : ''}` : 'Select raider'} />
-          <BroadcastTile label="Out / Defender" value={currentDefender?.member_name ?? firstOutLabel} />
-          <BroadcastTile label="Lead" value={leadLabel} />
-        </div>
-
-        {/* bottom ticker */}
-        <div style={{ padding: '12px 18px', display: 'grid', gridTemplateColumns: 'minmax(180px, 1.4fr) minmax(160px, 1fr)', gap: 14, background: 'rgba(0,0,0,0.4)', borderTop: '1px solid rgba(255,255,255,0.04)' }}>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 9, color: '#f97316', fontWeight: 950, letterSpacing: '0.14em', textTransform: 'uppercase' }}>LATEST SCORE EVENT</div>
-            <div style={{ marginTop: 4, fontSize: 13, fontWeight: 900, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#fed7aa' }}>{latestEventLabel}</div>
+        {/* Header band */}
+        <div style={{ padding: '12px 16px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', borderBottom: '1px solid rgba(255,255,255,0.06)', background: 'rgba(0,0,0,0.3)', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <Radio size={14} style={{ color: '#f97316', animation: game.status === 'ongoing' ? 'pulse 1s infinite' : undefined }} />
+            <span style={{ fontSize: 11, fontWeight: 900, letterSpacing: '0.14em', color: '#fdba74', textTransform: 'uppercase' }}>Kabaddi Broadcast Console</span>
           </div>
-          <div style={{ minWidth: 0 }}>
-            <div style={{ fontSize: 9, color: '#38bdf8', fontWeight: 950, letterSpacing: '0.14em', textTransform: 'uppercase' }}>TOP RAID PERFORMANCE</div>
-            <div style={{ marginTop: 4, display: 'flex', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
-              {topRaiders.length > 0 ? topRaiders.map(raider => (
-                <span key={raider.name} style={{ flex: '0 0 auto', padding: '3px 8px', borderRadius: 8, background: 'rgba(255,255,255,0.06)', fontSize: 11, fontWeight: 800, border: '1px solid rgba(255,255,255,0.04)' }}>{raider.name} {raider.points}p</span>
-              )) : <span style={{ color: '#64748b', fontSize: 11 }}>No points yet</span>}
+          <button
+            onClick={() => setTvMode(true)}
+            title="Launch TV Widescreen Scoreboard"
+            style={{ background: 'rgba(251,191,36,0.12)', border: '1px solid rgba(251,191,36,0.4)', borderRadius: 8, padding: '5px 12px', color: '#fbbf24', fontSize: 11, fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6 }}
+          >
+            <Tv size={13} /> Open TV Overlay
+          </button>
+        </div>
+
+        {/* Score band */}
+        {teams.length >= 2 && (
+          <div style={{ padding: '16px', display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 10, alignItems: 'center', background: 'rgba(255,255,255,0.02)' }}>
+            {/* Team A */}
+            <div>
+              <div style={{ fontSize: 11, color: teams[0].color_tag ?? '#38bdf8', fontWeight: 950, letterSpacing: '0.1em', textTransform: 'uppercase', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{teams[0].name}</div>
+              <div style={{ fontSize: 48, fontWeight: 950, fontVariantNumeric: 'tabular-nums', lineHeight: 1, color: '#fff', textShadow: `0 0 20px ${teams[0].color_tag ?? '#38bdf8'}55` }}>{teamTotal(teams[0].id)}</div>
+            </div>
+
+            {/* Center: raid timer */}
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '0 8px' }}>
+              <div style={{ fontSize: 9, color: isRaidRunning ? '#22c55e' : '#f97316', fontWeight: 950, letterSpacing: '0.1em', textTransform: 'uppercase' }}>⚡ RAID</div>
+              <div style={{
+                width: 64, height: 64, borderRadius: '50%',
+                background: isRaidRunning ? 'rgba(34,197,94,0.15)' : 'rgba(249,115,22,0.12)',
+                border: isRaidRunning ? '2.5px solid #22c55e' : '2px dashed #f97316',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: 20, fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: '#fff',
+                boxShadow: isRaidRunning ? '0 0 18px rgba(34,197,94,0.4)' : '0 0 14px rgba(249,115,22,0.25)',
+                transition: 'all .2s'
+              }}>{raidTimerLabel}</div>
+              <div style={{ fontSize: 9, color: '#94a3b8', fontWeight: 800 }}>⏱ {timerLabel ?? '--:--'}</div>
+            </div>
+
+            {/* Team B */}
+            <div style={{ textAlign: 'right' }}>
+              <div style={{ fontSize: 11, color: teams[1].color_tag ?? '#fb7185', fontWeight: 950, letterSpacing: '0.1em', textTransform: 'uppercase', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{teams[1].name}</div>
+              <div style={{ fontSize: 48, fontWeight: 950, fontVariantNumeric: 'tabular-nums', lineHeight: 1, color: '#fff', textShadow: `0 0 20px ${teams[1].color_tag ?? '#fb7185'}55` }}>{teamTotal(teams[1].id)}</div>
             </div>
           </div>
+        )}
+
+        {/* Player cards row */}
+        <div style={{ padding: '10px 14px', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, background: 'rgba(0,0,0,0.2)', borderTop: '1px solid rgba(255,255,255,0.04)' }}>
+          {/* Raider */}
+          <div style={{ background: 'linear-gradient(135deg, rgba(249,115,22,0.18) 0%, rgba(20,10,4,0.8) 100%)', border: '1px solid rgba(249,115,22,0.35)', borderRadius: 12, padding: '10px 12px' }}>
+            <div style={{ fontSize: 9, color: '#fdba74', fontWeight: 950, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 4 }}>🎯 Active Raider</div>
+            <div style={{ fontSize: 14, fontWeight: 900, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {currentRaider ? currentRaider.member_name : 'Not selected'}
+            </div>
+            {currentRaider?.jersey_number && (
+              <div style={{ fontSize: 10, color: '#fdba74', marginTop: 2 }}>Jersey #{currentRaider.jersey_number}</div>
+            )}
+          </div>
+
+          {/* Defender */}
+          <div style={{ background: 'linear-gradient(135deg, rgba(56,189,248,0.14) 0%, rgba(10,20,30,0.8) 100%)', border: '1px solid rgba(56,189,248,0.3)', borderRadius: 12, padding: '10px 12px' }}>
+            <div style={{ fontSize: 9, color: '#7dd3fc', fontWeight: 950, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 4 }}>🛡️ Defender / Out</div>
+            <div style={{ fontSize: 14, fontWeight: 900, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {currentDefender ? currentDefender.member_name : firstOutLabel}
+            </div>
+            {currentDefender?.jersey_number && (
+              <div style={{ fontSize: 10, color: '#bae6fd', marginTop: 2 }}>#{currentDefender.jersey_number}</div>
+            )}
+          </div>
         </div>
 
-        {/* Substitutes footer */}
+        {/* Ticker & top raiders */}
+        <div style={{ padding: '10px 14px', background: 'rgba(0,0,0,0.4)', borderTop: '1px solid rgba(255,255,255,0.04)' }}>
+          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
+            <div style={{ flex: '1 1 160px', minWidth: 0 }}>
+              <div style={{ fontSize: 9, color: '#f97316', fontWeight: 950, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 3 }}>Latest Event</div>
+              <div style={{ fontSize: 12, fontWeight: 800, color: '#fed7aa', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{latestEventLabel}</div>
+            </div>
+            <div style={{ flex: '1 1 120px', minWidth: 0 }}>
+              <div style={{ fontSize: 9, color: '#38bdf8', fontWeight: 950, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 3 }}>Match Lead</div>
+              <div style={{ fontSize: 12, fontWeight: 800, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{leadLabel}</div>
+            </div>
+          </div>
+          {topRaiders.length > 0 && (
+            <div style={{ marginTop: 8, display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 9, color: '#eab308', fontWeight: 950, textTransform: 'uppercase', letterSpacing: '0.1em', alignSelf: 'center' }}>Top Raiders:</span>
+              {topRaiders.slice(0, 3).map(r => (
+                <span key={r.name} style={{ padding: '2px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.06)', fontSize: 10, fontWeight: 800, border: '1px solid rgba(255,255,255,0.08)', color: '#fbbf24' }}>{r.name} · {r.points}p</span>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Substitutes */}
         {substitutes.length > 0 && (
-          <div style={{ padding: '10px 18px', display: 'flex', gap: 8, alignItems: 'center', overflowX: 'auto', background: 'rgba(0,0,0,0.5)', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
-            <span style={{ flex: '0 0 auto', fontSize: 10, color: '#eab308', fontWeight: 950, letterSpacing: '0.12em', textTransform: 'uppercase' }}>Substitutes:</span>
-            {substitutes.map(member => {
-              const team = teams.find(entry => entry.id === member.team_id);
+          <div style={{ padding: '8px 14px', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', background: 'rgba(0,0,0,0.5)', borderTop: '1px solid rgba(255,255,255,0.05)' }}>
+            <span style={{ fontSize: 9, color: '#eab308', fontWeight: 950, letterSpacing: '0.1em', textTransform: 'uppercase' }}>Substitutes:</span>
+            {substitutes.map(m => {
+              const team = teams.find(t => t.id === m.team_id);
               return (
-                <span key={member.id} style={{ flex: '0 0 auto', padding: '3px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', color: team?.color_tag ?? '#e5e7eb', fontSize: 11, fontWeight: 800 }}>
-                  {member.member_name}{member.jersey_number ? ` #${member.jersey_number}` : ''}
+                <span key={m.id} style={{ padding: '2px 8px', borderRadius: 6, background: 'rgba(255,255,255,0.04)', color: team?.color_tag ?? '#e5e7eb', fontSize: 10, fontWeight: 800 }}>
+                  {m.member_name}{m.jersey_number ? ` #${m.jersey_number}` : ''}
                 </span>
               );
             })}
@@ -718,123 +924,295 @@ function KabaddiTVPanel({
         )}
       </div>
 
-      {/* Full-screen overlay cast panel */}
+      {/* ====== FULL-SCREEN TV OVERLAY ====== */}
       {tvMode && (
-        <div 
+        <div
           style={{
-            position: 'fixed',
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: 0,
-            background: 'rgba(3, 2, 1, 0.97)',
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+            background: 'linear-gradient(160deg, #050201 0%, #0d0603 60%, #030202 100%)',
             zIndex: 9999,
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'center',
-            alignItems: 'center',
-            padding: 24,
-            backdropFilter: 'blur(16px)'
+            display: 'flex', flexDirection: 'column',
+            overflow: 'hidden',
           }}
         >
-          {/* Top Bar controls */}
-          <div style={{ width: '100%', maxWidth: 1100, display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 30 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <Radio size={20} className="text-orange-500 animate-pulse" />
-              <span style={{ fontWeight: 900, letterSpacing: '0.12em', color: '#fff', fontSize: 16 }}>KABADDI BROADCAST CONSOLE</span>
+          {/* ── Top control bar ── */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 18px', background: 'rgba(0,0,0,0.6)', borderBottom: '1px solid rgba(255,255,255,0.07)', flexShrink: 0, flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Radio size={16} style={{ color: '#f97316' }} />
+              <span style={{ fontWeight: 900, letterSpacing: '0.12em', color: '#fff', fontSize: 13, textTransform: 'uppercase' }}>Kabaddi Broadcast</span>
+              <span style={{ padding: '2px 7px', borderRadius: 999, background: '#22c55e20', color: '#86efac', fontSize: 9, fontWeight: 900, border: '1px solid #22c55e40' }}>● LIVE</span>
             </div>
-            <button 
-              onClick={() => setTvMode(false)}
-              className="active:scale-95 transition-transform duration-100 bg-slate-800 text-white rounded-10 font-bold p-2 hover:bg-slate-700 cursor-pointer display-flex items-center gap-6"
-              style={{ border: 'none', borderRadius: 10, padding: '8px 16px', fontSize: 13, display: 'flex', alignItems: 'center', gap: 6 }}
-            >
-              <Minimize2 size={16} /> CLOSE OVERLAY
-            </button>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              <button
+                onClick={() => {
+                  if (document.fullscreenElement) {
+                    document.exitFullscreen().catch(() => {});
+                  } else {
+                    document.documentElement.requestFullscreen().catch(() => {});
+                  }
+                }}
+                style={{ border: '1px solid rgba(249,115,22,0.4)', borderRadius: 8, padding: '6px 14px', fontSize: 12, background: 'rgba(249,115,22,0.18)', color: '#fdba74', fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}
+              >
+                <Maximize2 size={13} /> Fullscreen TV
+              </button>
+              <button
+                onClick={() => {
+                  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+                  setTvMode(false);
+                }}
+                style={{ border: '1px solid rgba(255,255,255,0.15)', borderRadius: 8, padding: '6px 14px', fontSize: 12, background: 'rgba(255,255,255,0.07)', color: '#fff', fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 5 }}
+              >
+                <Minimize2 size={13} /> Close
+              </button>
+            </div>
           </div>
 
-          {/* Main TV Graphic Panel */}
-          <div 
-            style={{
-              width: '100%',
-              maxWidth: 1100,
-              aspectRatio: '16/9',
-              background: '#050301',
-              borderRadius: 24,
-              border: '4px solid #7c2d12',
-              boxShadow: '0 25px 60px -15px rgba(0,0,0,0.9)',
-              position: 'relative',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'flex-end',
-              padding: 40,
-              backgroundImage: 'radial-gradient(circle at 50% 30%, #3e1b0d 0%, #050301 80%)',
-              overflow: 'hidden'
-            }}
-          >
-            {/* Ambient scanlines/grid */}
-            <div style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, background: 'linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%)', backgroundSize: '100% 4px', zIndex: 1, pointerEvents: 'none' }} />
+          {/* ── Scrollable content ── */}
+          <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12, padding: '14px 16px 20px' }}>
 
-            <div style={{ zIndex: 2, display: 'flex', flexDirection: 'column', height: '100%', justifyContent: 'space-between' }}>
-              {/* Upper row: Match details */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div>
-                  <span style={{ background: '#f97316', color: '#fff', fontSize: 11, fontWeight: 950, padding: '4px 10px', borderRadius: 6, letterSpacing: '0.12em', display: 'inline-flex', alignItems: 'center', gap: 4, textTransform: 'uppercase', boxShadow: '0 0 12px rgba(249, 115, 22, 0.4)' }}>
-                    <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#fff', animation: 'pulse 1s infinite' }} /> LIVE RAID
-                  </span>
-                  <h1 style={{ margin: '12px 0 4px', fontSize: 38, fontWeight: 950, letterSpacing: '-0.03em', color: '#fff', textShadow: '0 4px 8px rgba(0,0,0,0.6)' }}>{game.title}</h1>
-                  <div style={{ fontSize: 16, color: '#fdba74', fontWeight: 800 }}>📍 {venueName} {locationCity ? `· ${locationCity}` : ''}</div>
+            {/* ── Match title row ── */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#f97316', color: '#fff', fontSize: 9, fontWeight: 950, padding: '3px 8px', borderRadius: 5, letterSpacing: '0.12em', textTransform: 'uppercase', marginBottom: 6 }}>
+                  <span style={{ width: 5, height: 5, borderRadius: '50%', background: '#fff', display: 'inline-block' }} /> LIVE RAID
                 </div>
-
-                <div style={{ textAlign: 'right' }}>
-                  <div style={{ fontSize: 14, color: '#94a3b8', fontWeight: 800, letterSpacing: '0.05em' }}>ARENA CLIMATE</div>
-                  <div style={{ background: 'rgba(255,255,255,0.06)', border: '1px solid rgba(255,255,255,0.1)', padding: '8px 14px', borderRadius: 12, marginTop: 8, fontSize: 13, color: '#fff', fontWeight: 800 }}>
-                    Indoor Synthetic Mat
-                  </div>
+                <div style={{ fontSize: 'clamp(16px, 3vw, 36px)', fontWeight: 950, color: '#fff', lineHeight: 1.1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{game.title}</div>
+                <div style={{ marginTop: 3, fontSize: 'clamp(10px, 1.2vw, 13px)', color: '#fdba74', fontWeight: 800, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <MapPin size={10} /> {venueName}{locationCity ? ` · ${locationCity}` : ''}
                 </div>
               </div>
-
-              {/* Lower row: Score overlay */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                {/* Ticker bar */}
-                <div style={{ display: 'flex', background: 'linear-gradient(90deg, #7c2d12, #1c0a03)', borderLeft: '5px solid #f97316', padding: '12px 20px', borderRadius: 12, justifyContent: 'space-between', alignItems: 'center', boxShadow: '0 4px 15px rgba(0,0,0,0.4)' }}>
-                  <span style={{ fontSize: 15, fontWeight: 900, color: '#fef08a', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                    {latestEventLabel}
-                  </span>
-                  <span style={{ fontSize: 14, fontWeight: 900, color: '#f97316', letterSpacing: '0.05em' }}>
-                    {leadLabel}
-                  </span>
-                </div>
-
-                {/* Score panel */}
-                {teams.length >= 2 ? (
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr auto 1fr', gap: 24, background: 'rgba(15, 10, 5, 0.95)', border: '2px solid rgba(249, 115, 22, 0.15)', borderRadius: 20, padding: '24px 32px', alignItems: 'center', boxShadow: '0 20px 40px rgba(0,0,0,0.8)' }}>
-                    
-                    {/* Left team */}
-                    <div>
-                      <div style={{ fontSize: 14, fontWeight: 950, color: teams[0].color_tag ?? '#38bdf8', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{teams[0].name}</div>
-                      <div style={{ marginTop: 6, fontSize: 62, fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: '#fff' }}>{teamTotal(teams[0].id)}</div>
-                    </div>
-
-                    {/* Timer Circle */}
-                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '0 20px' }}>
-                      <div style={{ fontSize: 11, color: '#f97316', fontWeight: 900, letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 4 }}>RAID TIME</div>
-                      <div style={{ fontSize: 32, fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: '#fff', background: 'rgba(249, 115, 22, 0.12)', border: '2px dashed #f97316', borderRadius: 999, width: 80, height: 80, display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 20px rgba(249, 115, 22, 0.2)' }}>
-                        {timerLabel || '0:30'}
-                      </div>
-                    </div>
-
-                    {/* Right team */}
-                    <div style={{ textAlign: 'right' }}>
-                      <div style={{ fontSize: 14, fontWeight: 950, color: teams[1].color_tag ?? '#fb7185', textTransform: 'uppercase', letterSpacing: '0.08em' }}>{teams[1].name}</div>
-                      <div style={{ marginTop: 6, fontSize: 62, fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: '#fff' }}>{teamTotal(teams[1].id)}</div>
-                    </div>
-
-                  </div>
-                ) : (
-                  <div style={{ padding: 20, textAlign: 'center', color: '#64748b' }}>Waiting for teams configuration...</div>
-                )}
+              <div style={{ background: 'rgba(255,255,255,0.07)', border: '1px solid rgba(249,115,22,0.3)', padding: '6px 14px', borderRadius: 10, display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                <span style={{ fontSize: 9, color: '#fef08a', fontWeight: 900, letterSpacing: '0.1em' }}>⏱ MATCH TIME</span>
+                <span style={{ fontSize: 'clamp(14px, 2vw, 24px)', fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: '#fff' }}>{timerLabel ?? '--:--'}</span>
               </div>
             </div>
+
+            {/* ══════════ RAID TIMER — HERO ELEMENT ══════════ */}
+            <div style={{
+              background: isRaidRunning
+                ? 'linear-gradient(135deg, rgba(34,197,94,0.12) 0%, rgba(10,5,2,0.98) 100%)'
+                : 'linear-gradient(135deg, rgba(249,115,22,0.12) 0%, rgba(10,5,2,0.98) 100%)',
+              border: isRaidRunning ? '2.5px solid #22c55e' : '2px solid #f97316',
+              borderRadius: 20,
+              padding: '16px 20px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: 16,
+              boxShadow: isRaidRunning
+                ? '0 0 40px rgba(34,197,94,0.25), inset 0 0 40px rgba(34,197,94,0.05)'
+                : '0 0 24px rgba(249,115,22,0.2)',
+              transition: 'all .3s',
+              flexWrap: 'wrap',
+              justifyContent: 'space-between',
+            }}>
+              {/* Left: labels */}
+              <div>
+                <div style={{ fontSize: 9, color: isRaidRunning ? '#86efac' : '#fdba74', fontWeight: 950, letterSpacing: '0.18em', textTransform: 'uppercase', marginBottom: 4 }}>
+                  ⚡ {isRaidRunning ? 'RAID IN PROGRESS' : 'RAID TIMER'}
+                </div>
+                <div style={{ fontSize: 10, color: '#64748b' }}>30-second countdown</div>
+                {currentRaider && (
+                  <div style={{ marginTop: 8, display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px', borderRadius: 8, background: 'rgba(249,115,22,0.15)', border: '1px solid rgba(249,115,22,0.3)', fontSize: 11, fontWeight: 800, color: '#fdba74' }}>
+                    🎯 {currentRaider.member_name}{currentRaider.jersey_number ? ` #${currentRaider.jersey_number}` : ''}
+                  </div>
+                )}
+              </div>
+
+              {/* Center: Big clock */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                <div style={{
+                  width: 'clamp(80px, 15vw, 130px)',
+                  height: 'clamp(80px, 15vw, 130px)',
+                  borderRadius: '50%',
+                  background: isRaidRunning ? 'rgba(34,197,94,0.15)' : 'rgba(249,115,22,0.12)',
+                  border: isRaidRunning ? '4px solid #22c55e' : '3px dashed #f97316',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  fontSize: 'clamp(24px, 6vw, 52px)',
+                  fontWeight: 950,
+                  fontVariantNumeric: 'tabular-nums',
+                  color: isRaidRunning ? '#fff' : '#fdba74',
+                  boxShadow: isRaidRunning
+                    ? '0 0 50px rgba(34,197,94,0.6), inset 0 0 30px rgba(34,197,94,0.1)'
+                    : '0 0 30px rgba(249,115,22,0.4)',
+                  transition: 'all .2s',
+                  letterSpacing: '-0.03em',
+                }}>
+                  {raidTimerLabel}
+                </div>
+                {/* Status pill */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{
+                    padding: '5px 12px', borderRadius: 8,
+                    background: isRaidRunning ? 'rgba(34,197,94,0.2)' : 'rgba(249,115,22,0.15)',
+                    border: `1px solid ${isRaidRunning ? '#22c55e' : '#f97316'}`,
+                    fontSize: 12, fontWeight: 900,
+                    color: isRaidRunning ? '#86efac' : '#fdba74',
+                    letterSpacing: '0.06em',
+                  }}>
+                    {isRaidRunning ? '▶ RUNNING' : '⏸ READY'}
+                  </div>
+                  {currentDefender && (
+                    <div style={{ padding: '4px 10px', borderRadius: 8, background: 'rgba(56,189,248,0.12)', border: '1px solid rgba(56,189,248,0.3)', fontSize: 10, fontWeight: 800, color: '#7dd3fc' }}>
+                      🛡️ {currentDefender.member_name}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* ── Player info cards ── */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 10 }}>
+              <div style={{ background: 'linear-gradient(135deg, rgba(249,115,22,0.2) 0%, rgba(15,8,3,0.95) 100%)', border: '1.5px solid rgba(249,115,22,0.45)', borderRadius: 14, padding: '10px 14px', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 8, color: '#fdba74', fontWeight: 950, letterSpacing: '0.14em', textTransform: 'uppercase', marginBottom: 4 }}>🎯 Active Raider</div>
+                  {currentRaider ? (
+                    <>
+                      {/* Raiding team name */}
+                      {(() => {
+                        const raidTeam = teams.find(t => t.id === currentRaider.team_id);
+                        return raidTeam ? (
+                          <div style={{ fontSize: 8, fontWeight: 900, letterSpacing: '0.1em', textTransform: 'uppercase', color: raidTeam.color_tag ?? '#f97316', marginBottom: 3 }}>
+                            {raidTeam.name}
+                          </div>
+                        ) : null;
+                      })()}
+                      <div style={{ fontSize: 'clamp(14px, 2vw, 20px)', fontWeight: 950, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.1 }}>
+                        {currentRaider.member_name}
+                      </div>
+                      <div style={{ marginTop: 5, display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 8px', borderRadius: 5, background: isRaidRunning ? 'rgba(34,197,94,0.2)' : 'rgba(249,115,22,0.15)', border: `1px solid ${isRaidRunning ? '#22c55e' : '#f97316'}`, fontSize: 9, fontWeight: 900, color: isRaidRunning ? '#86efac' : '#fdba74' }}>
+                          {isRaidRunning ? '⚡ RAIDING' : '⏸ READY'}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontSize: 'clamp(13px, 2vw, 18px)', fontWeight: 950, color: '#64748b' }}>Not selected</div>
+                      <div style={{ fontSize: 9, color: '#475569', marginTop: 2 }}>Tap a player in Quick Controls</div>
+                    </>
+                  )}
+                </div>
+                {currentRaider?.jersey_number && (
+                  <div style={{ background: 'linear-gradient(135deg, #f97316 0%, #c2410c 100%)', borderRadius: 10, padding: '6px 12px', fontSize: 'clamp(14px, 2.5vw, 22px)', fontWeight: 950, color: '#fff', flexShrink: 0, marginLeft: 8, textAlign: 'center', lineHeight: 1 }}>
+                    #{currentRaider.jersey_number}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ background: 'linear-gradient(135deg, rgba(56,189,248,0.15) 0%, rgba(8,15,25,0.95) 100%)', border: '1.5px solid rgba(56,189,248,0.38)', borderRadius: 14, padding: '10px 14px' }}>
+                <div style={{ fontSize: 8, color: '#7dd3fc', fontWeight: 950, letterSpacing: '0.14em', textTransform: 'uppercase', marginBottom: 4 }}>🛡️ Defender / Out</div>
+                {currentDefender ? (
+                  <>
+                    <div style={{ fontSize: 'clamp(13px, 2vw, 20px)', fontWeight: 950, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', lineHeight: 1.1 }}>{currentDefender.member_name}</div>
+                    <div style={{ marginTop: 5, display: 'flex', gap: 5, alignItems: 'center' }}>
+                      {currentDefender.jersey_number && (
+                        <div style={{ padding: '2px 8px', borderRadius: 5, background: 'rgba(56,189,248,0.15)', border: '1px solid rgba(56,189,248,0.35)', fontSize: 9, fontWeight: 900, color: '#7dd3fc' }}>#{currentDefender.jersey_number}</div>
+                      )}
+                      <div style={{ fontSize: 9, color: '#64748b' }}>On defense mat</div>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ fontSize: 'clamp(13px, 2vw, 18px)', fontWeight: 950, color: '#64748b' }}>{firstOutLabel ?? 'Not recorded yet'}</div>
+                    <div style={{ fontSize: 9, color: '#475569', marginTop: 2 }}>Live defense</div>
+                  </>
+                )}
+              </div>
+
+              {topRaiders.length > 0 && (
+                <div style={{ background: 'rgba(234,179,8,0.08)', border: '1.5px solid rgba(234,179,8,0.3)', borderRadius: 14, padding: '10px 14px' }}>
+                  <div style={{ fontSize: 8, color: '#eab308', fontWeight: 950, letterSpacing: '0.14em', textTransform: 'uppercase', marginBottom: 5 }}>🏆 Top Raiders</div>
+                  {topRaiders.slice(0, 3).map((r, i) => (
+                    <div key={r.name} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, marginBottom: 2 }}>
+                      <span style={{ color: i === 0 ? '#fbbf24' : '#e5e7eb' }}>{i + 1}. {r.name}</span>
+                      <span style={{ fontWeight: 900, color: '#fbbf24' }}>{r.points}p</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* ── TV SCOREBOARD STRIP ── */}
+            <div style={{ borderRadius: 18, overflow: 'hidden', border: '2px solid rgba(249,115,22,0.18)', boxShadow: '0 8px 30px rgba(0,0,0,0.8)' }}>
+              {/* Ticker */}
+              <div style={{ background: 'linear-gradient(90deg, #7c2d12 0%, #1c0a03 100%)', borderLeft: '5px solid #f97316', padding: '8px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 'clamp(10px, 1.5vw, 13px)', fontWeight: 900, color: '#fef08a', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: '1 1 180px' }}>⚡ {latestEventLabel}</span>
+                <span style={{ fontSize: 'clamp(10px, 1.5vw, 12px)', fontWeight: 900, color: '#f97316', flexShrink: 0 }}>{leadLabel}</span>
+              </div>
+
+              {/* Score row */}
+              {teams.length >= 2 ? (
+                <div style={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr auto 1fr',
+                  background: 'rgba(8,4,2,0.99)',
+                  padding: 'clamp(10px, 2vw, 20px) clamp(12px, 3vw, 28px)',
+                  alignItems: 'center',
+                  gap: 10,
+                }}>
+                  {/* Team A */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ width: 4, height: 'clamp(36px, 5vw, 60px)', borderRadius: 999, background: teams[0].color_tag ?? '#38bdf8', boxShadow: `0 0 12px ${teams[0].color_tag ?? '#38bdf8'}`, flexShrink: 0 }} />
+                    <div style={{ minWidth: 0 }}>
+                      <div style={{ fontSize: 'clamp(9px, 1.2vw, 13px)', color: teams[0].color_tag ?? '#38bdf8', fontWeight: 950, textTransform: 'uppercase', letterSpacing: '0.08em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{teams[0].name}</div>
+                      {teams[0].captain_name && <div style={{ fontSize: 8, color: '#475569' }}>C: {teams[0].captain_name}</div>}
+                      <div style={{ fontSize: 'clamp(26px, 6vw, 70px)', fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: '#fff', lineHeight: 1, textShadow: `0 0 30px ${teams[0].color_tag ?? '#38bdf8'}55` }}>{teamTotal(teams[0].id)}</div>
+                    </div>
+                  </div>
+
+                  {/* Center: Active Raider info (no duplicate timer) */}
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, padding: '0 6px', minWidth: 0 }}>
+                    {/* Raid status badge */}
+                    <div style={{
+                      fontSize: 7, fontWeight: 950, letterSpacing: '0.12em', textTransform: 'uppercase',
+                      padding: '2px 8px', borderRadius: 5,
+                      background: isRaidRunning ? 'rgba(34,197,94,0.2)' : 'rgba(249,115,22,0.15)',
+                      border: `1px solid ${isRaidRunning ? '#22c55e' : '#f97316'}`,
+                      color: isRaidRunning ? '#86efac' : '#fdba74',
+                      whiteSpace: 'nowrap',
+                    }}>
+                      {isRaidRunning ? '⚡ RAIDING' : '⏸ READY'}
+                    </div>
+                    {/* Raider avatar circle */}
+                    <div style={{
+                      width: 'clamp(42px, 7vw, 72px)',
+                      height: 'clamp(42px, 7vw, 72px)',
+                      borderRadius: '50%',
+                      background: currentRaider
+                        ? `linear-gradient(135deg, ${teams.find(t => t.id === teams.find(tm => tm.id === currentRaider?.team_id)?.id)?.color_tag ?? '#f97316'}55 0%, rgba(10,5,2,0.9) 100%)`
+                        : 'rgba(255,255,255,0.05)',
+                      border: `3px solid ${isRaidRunning ? '#22c55e' : 'rgba(249,115,22,0.5)'}`,
+                      display: 'flex', alignItems: 'center', justifyContent: 'center', flexDirection: 'column',
+                      boxShadow: isRaidRunning ? '0 0 22px rgba(34,197,94,0.45)' : '0 0 12px rgba(249,115,22,0.25)',
+                      transition: 'all .2s',
+                      padding: 3,
+                    }}>
+                      <div style={{ fontSize: 'clamp(7px, 1.4vw, 12px)', fontWeight: 950, color: '#fff', textAlign: 'center', lineHeight: 1.1, overflow: 'hidden', maxWidth: '100%', wordBreak: 'break-word' }}>
+                        {currentRaider ? currentRaider.member_name : '—'}
+                      </div>
+                      {currentRaider?.jersey_number && (
+                        <div style={{ fontSize: 7, color: '#f97316', fontWeight: 900 }}>#{currentRaider.jersey_number}</div>
+                      )}
+                    </div>
+                    {/* Match timer below */}
+                    <div style={{ fontSize: 7, color: '#475569', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{timerLabel ?? '--:--'}</div>
+                  </div>
+
+                  {/* Team B */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'flex-end' }}>
+                    <div style={{ textAlign: 'right', minWidth: 0 }}>
+                      <div style={{ fontSize: 'clamp(9px, 1.2vw, 13px)', color: teams[1].color_tag ?? '#fb7185', fontWeight: 950, textTransform: 'uppercase', letterSpacing: '0.08em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{teams[1].name}</div>
+                      {teams[1].captain_name && <div style={{ fontSize: 8, color: '#475569' }}>C: {teams[1].captain_name}</div>}
+                      <div style={{ fontSize: 'clamp(26px, 6vw, 70px)', fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: '#fff', lineHeight: 1, textShadow: `0 0 30px ${teams[1].color_tag ?? '#fb7185'}55` }}>{teamTotal(teams[1].id)}</div>
+                    </div>
+                    <div style={{ width: 4, height: 'clamp(36px, 5vw, 60px)', borderRadius: 999, background: teams[1].color_tag ?? '#fb7185', boxShadow: `0 0 12px ${teams[1].color_tag ?? '#fb7185'}`, flexShrink: 0 }} />
+                  </div>
+                </div>
+              ) : (
+                <div style={{ padding: 20, textAlign: 'center', color: '#64748b', background: 'rgba(8,4,2,0.99)' }}>Waiting for teams...</div>
+              )}
+            </div>
+
           </div>
         </div>
       )}
@@ -844,9 +1222,9 @@ function KabaddiTVPanel({
 
 function BroadcastTile({ label, value }: { label: string; value: string }) {
   return (
-    <div style={{ minWidth: 0 }}>
-      <div style={{ fontSize: 10, color: '#94a3b8', fontWeight: 950, letterSpacing: '0.12em', textTransform: 'uppercase' }}>{label}</div>
-      <div style={{ marginTop: 4, fontSize: 14, fontWeight: 950, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#fff' }}>{value}</div>
+    <div style={{ minWidth: 0, padding: '8px 10px', borderRadius: 10, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.06)' }}>
+      <div style={{ fontSize: 9, color: '#94a3b8', fontWeight: 950, letterSpacing: '0.12em', textTransform: 'uppercase' }}>{label}</div>
+      <div style={{ marginTop: 3, fontSize: 13, fontWeight: 950, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#fff' }}>{value}</div>
     </div>
   );
 }
@@ -1092,6 +1470,918 @@ function KabaddiControls({
   );
 }
 
+// ══════════════════════════════════════════════════════════════════
+// ⚡ KABADDI QUICK HUB — Fast-paced live match control panel
+// ══════════════════════════════════════════════════════════════════
+function KabaddiQuickHub({
+  game,
+  onStartMatch,
+  teams,
+  members,
+  kabaddiState,
+  selectedTeamId,
+  setSelectedTeamId,
+  actions,
+  pending,
+  pendingScoreActionKey,
+  onAction,
+  onKabaddiStatePatch,
+  now: _now,
+  isDoOrDieRaid,
+  activeTeamEmptyCount,
+}: {
+  game?: GameRow;
+  onStartMatch?: () => void;
+  teams: TeamRow[];
+  members: MemberRow[];
+  kabaddiState: KabaddiStateRow | null;
+  selectedTeamId: string;
+  setSelectedTeamId: (id: string) => void;
+  actions: ScoreAction[];
+  pending: boolean;
+  pendingScoreActionKey: string | null;
+  onAction: (teamId: string, action: ScoreAction, meta?: { raiderName?: string | null; defenderName?: string | null }) => void;
+  onKabaddiStatePatch: (patch: Partial<KabaddiStateRow>) => void;
+  now: number;
+  isDoOrDieRaid: boolean;
+  activeTeamEmptyCount: number;
+}) {
+  const [localNow, setLocalNow] = React.useState(() => Date.now());
+  const [localPatch, setLocalPatch] = React.useState<Partial<KabaddiStateRow> | null>(null);
+  const [validationError, setValidationError] = React.useState('');
+
+  // 🌾 Village Match Custom Rules State
+  const [enableDoOrDie, setEnableDoOrDie] = React.useState(true);
+  const [enablePlayerRevival, setEnablePlayerRevival] = React.useState(true);
+  const [enableBonus, setEnableBonus] = React.useState(true);
+  const [enableSuperTackle, setEnableSuperTackle] = React.useState(true);
+  const [enableAllOutExtraPoints, setEnableAllOutExtraPoints] = React.useState(true);
+  const [autoSwitchTeam, setAutoSwitchTeam] = React.useState(true);
+  const [showRulesConfig, setShowRulesConfig] = React.useState(false);
+
+  // ⏱️ Phase 3 & 4: Match Period & Timeout State
+  const [matchPeriod, setMatchPeriod] = React.useState<'1st_half' | 'halftime' | '2nd_half' | 'extra_time'>('1st_half');
+  const [timeoutsRemaining, setTimeoutsRemaining] = React.useState<Record<string, number>>({});
+
+  const getTeamTimeouts = (teamId: string) => timeoutsRemaining[teamId] ?? 2;
+
+  const callOfficialTimeout = (teamId: string) => {
+    const current = getTeamTimeouts(teamId);
+    if (current <= 0) {
+      toast.error('No official timeouts remaining for this half!');
+      return;
+    }
+    setTimeoutsRemaining(prev => ({ ...prev, [teamId]: current - 1 }));
+    pauseTimer();
+    const teamName = teams.find(t => t.id === teamId)?.name ?? 'Team';
+    toast.info(`⏸ Official Timeout called by ${teamName}! (30s clock)`);
+  };
+
+  // 🤼 Out Bench Queues Per Team (Record<teamId, memberId[]>)
+  const [outBenchQueuesByTeam, setOutBenchQueuesByTeam] = React.useState<Record<string, string[]>>({});
+
+  const currentTeamOutQueue = outBenchQueuesByTeam[selectedTeamId] ?? [];
+  const selectedTeamMembers = members.filter(m => m.team_id === selectedTeamId && m.role !== 'substitute');
+  const onMatPlayers = selectedTeamMembers.filter(m => !currentTeamOutQueue.includes(m.id));
+  const outBenchPlayers = currentTeamOutQueue
+    .map(id => selectedTeamMembers.find(m => m.id === id))
+    .filter((m): m is MemberRow => !!m);
+
+  const toggleManualOut = async (member: MemberRow) => {
+    const teamId = member.team_id;
+    const queue = outBenchQueuesByTeam[teamId] ?? [];
+    const isOut = queue.includes(member.id);
+    const nextQueue = isOut ? queue.filter(id => id !== member.id) : [...queue, member.id];
+    const newIsPlaying = isOut; // if currently out, reviving means is_playing = true
+
+    setOutBenchQueuesByTeam(prev => ({ ...prev, [teamId]: nextQueue }));
+
+    try {
+      await supabase
+        .from('game_team_members')
+        .update({ is_playing: newIsPlaying })
+        .eq('id', member.id);
+      if (isOut) {
+        toast.success(`🟢 ${member.member_name} revived back to Mat!`);
+      } else {
+        toast.info(`🔴 ${member.member_name} sent to Out Bench.`);
+      }
+    } catch (e) {
+      console.error('Failed to sync member status:', e);
+    }
+  };
+
+  const reviveNextInQueue = async () => {
+    if (currentTeamOutQueue.length === 0) {
+      toast.info('All players are already on Mat!');
+      return;
+    }
+    const [revivedId, ...rest] = currentTeamOutQueue;
+    const revivedMember = selectedTeamMembers.find(m => m.id === revivedId);
+    setOutBenchQueuesByTeam(prev => ({ ...prev, [selectedTeamId]: rest }));
+
+    try {
+      await supabase
+        .from('game_team_members')
+        .update({ is_playing: true })
+        .eq('id', revivedId);
+      toast.success(`🟢 ${revivedMember?.member_name ?? 'Player'} revived!`);
+    } catch (e) {
+      console.error('Failed to sync member status:', e);
+    }
+  };
+
+  const reviveAllOut = async () => {
+    const outIds = currentTeamOutQueue;
+    setOutBenchQueuesByTeam(prev => ({ ...prev, [selectedTeamId]: [] }));
+
+    try {
+      if (outIds.length > 0) {
+        await supabase
+          .from('game_team_members')
+          .update({ is_playing: true })
+          .in('id', outIds);
+      }
+      toast.success('🔄 All players revived back to Mat!');
+    } catch (e) {
+      console.error('Failed to sync member status:', e);
+    }
+  };
+
+  const effectiveState = localPatch ? ({ ...(kabaddiState ?? {}), ...localPatch } as KabaddiStateRow) : kabaddiState;
+  const duration = effectiveState?.raid_timer_duration_seconds ?? 30;
+  const startedAt = effectiveState?.raid_timer_started_at ? new Date(effectiveState.raid_timer_started_at).getTime() : null;
+  const elapsed = effectiveState?.raid_timer_is_active && startedAt ? Math.max(0, Math.floor((localNow - startedAt) / 1000)) : 0;
+  const secondsLeft = effectiveState?.raid_timer_is_active
+    ? Math.max(0, duration - elapsed)
+    : (effectiveState?.raid_timer_paused_remaining_seconds ?? duration);
+  const isRunning = !!effectiveState?.raid_timer_is_active && secondsLeft > 0;
+
+  // Auto-tick local clock
+  React.useEffect(() => {
+    if (!effectiveState?.raid_timer_is_active) return;
+    const id = window.setInterval(() => setLocalNow(Date.now()), 200);
+    return () => window.clearInterval(id);
+  }, [effectiveState?.raid_timer_is_active, effectiveState?.raid_timer_started_at]);
+
+  // Sync when server state updates
+  React.useEffect(() => { setLocalPatch(null); }, [kabaddiState?.updated_at]);
+
+  // Auto-stop when time runs out
+  React.useEffect(() => {
+    if (effectiveState?.raid_timer_is_active && secondsLeft === 0) {
+      applyPatch({ raid_timer_is_active: false, raid_timer_paused_remaining_seconds: 0, raid_timer_started_at: null });
+    }
+  }, [secondsLeft, effectiveState?.raid_timer_is_active]);
+
+  const applyPatch = (patch: Partial<KabaddiStateRow>) => {
+    setLocalNow(Date.now());
+    setLocalPatch(prev => ({ ...(prev ?? {}), ...patch }));
+    onKabaddiStatePatch(patch);
+  };
+
+  const startTimer = () => {
+    if (game?.status === 'planned') {
+      onStartMatch?.();
+    }
+    const remaining = secondsLeft > 0 ? secondsLeft : 30;
+    applyPatch({
+      raid_timer_duration_seconds: remaining,
+      raid_timer_paused_remaining_seconds: remaining,
+      raid_timer_started_at: new Date().toISOString(),
+      raid_timer_is_active: true,
+    });
+  };
+
+  const pauseTimer = () => {
+    applyPatch({ raid_timer_is_active: false, raid_timer_started_at: null, raid_timer_paused_remaining_seconds: secondsLeft });
+  };
+
+  const adjustRaidSeconds = (deltaSeconds: number) => {
+    const nextSec = Math.max(1, Math.min(60, secondsLeft + deltaSeconds));
+    applyPatch({
+      raid_timer_duration_seconds: nextSec,
+      raid_timer_paused_remaining_seconds: nextSec,
+      raid_timer_started_at: isRunning ? new Date().toISOString() : null,
+    });
+    toast.info(`Raid Timer adjusted: ${nextSec}s`);
+  };
+
+  // "New Raid" = reset timer + clear current raider so next one can be tapped
+  const newRaid = () => {
+    applyPatch({
+      raid_timer_duration_seconds: 30,
+      raid_timer_paused_remaining_seconds: 30,
+      raid_timer_started_at: null,
+      raid_timer_is_active: false,
+      current_raider_member_id: null,
+    });
+    setValidationError('');
+  };
+
+  const selectRaiderAndStart = (memberId: string) => {
+    if (game?.status === 'planned') {
+      onStartMatch?.();
+    }
+    // Select raider AND immediately start the 30s timer
+    const patch: Partial<KabaddiStateRow> = {
+      current_raider_member_id: memberId,
+      raid_timer_duration_seconds: 30,
+      raid_timer_paused_remaining_seconds: 30,
+      raid_timer_started_at: new Date().toISOString(),
+      raid_timer_is_active: true,
+    };
+    applyPatch(patch);
+    setValidationError('');
+  };
+
+  const selectedTeam = teams.find(t => t.id === selectedTeamId) ?? null;
+  const selectedColor = selectedTeam?.color_tag ?? '#f97316';
+  const raidingMembers = members.filter(m => m.team_id === selectedTeamId && m.role !== 'substitute');
+  const defenseMembers = members.filter(m => m.team_id !== selectedTeamId && m.role !== 'substitute');
+  const currentRaider = members.find(m => m.id === effectiveState?.current_raider_member_id) ?? null;
+
+  // ── Raid Outcome Builder state ──
+  // raidMode: 'success' | 'empty' | 'tackle'
+  const [raidMode, setRaidMode] = React.useState<'success' | 'empty' | 'tackle'>('success');
+  const [defendersOut, setDefendersOut] = React.useState(0);
+  const [bonusPoint, setBonusPoint] = React.useState(false);
+  const [raiderCaught, setRaiderCaught] = React.useState(false);
+  const [superTackle, setSuperTackle] = React.useState(false);
+  const [submitting, setSubmitting] = React.useState(false);
+
+  // Reset builder when raid mode changes
+  React.useEffect(() => {
+    setDefendersOut(0);
+    setBonusPoint(false);
+    setRaiderCaught(false);
+    setSuperTackle(false);
+  }, [raidMode, selectedTeamId]);
+
+  // All-out auto-detect: if defenders_out equals all non-substitute opposing players
+  const allOutThreshold = defenseMembers.length;
+  const isAllOut = raidMode === 'success' && allOutThreshold > 0 && defendersOut >= allOutThreshold;
+
+  // Live points calculation
+  const raidingTeamPts = raidMode === 'success'
+    ? defendersOut + (bonusPoint ? 1 : 0) + (isAllOut ? 2 : 0)
+    : raidMode === 'tackle'
+    ? 0
+    : 0; // empty raid
+  const defenseTeamPts = raidMode === 'tackle'
+    ? (superTackle ? 2 : 1)
+    : (raidMode === 'success' && raiderCaught ? 1 : 0);
+
+  const submitRaidOutcome = async () => {
+    if (!selectedTeamId) return;
+    if (game?.status === 'planned') {
+      onStartMatch?.();
+    }
+    // Require raider for success/tackle modes ONLY if player revival/sit-out tracking is enabled
+    if (enablePlayerRevival && raidMode !== 'empty' && !effectiveState?.current_raider_member_id) {
+      setValidationError('Tap a raider first!');
+      return;
+    }
+    setValidationError('');
+    setSubmitting(true);
+
+    // 1. Auto-pause raid timer immediately
+    if (isRunning) {
+      applyPatch({ raid_timer_is_active: false, raid_timer_started_at: null, raid_timer_paused_remaining_seconds: secondsLeft });
+    }
+
+    const raiderName = currentRaider?.member_name ?? null;
+
+    try {
+      if (raidMode === 'empty') {
+        onAction(selectedTeamId, { label: 'Empty Raid', points: 0, type: 'empty_raid', color: '#64748b' }, { raiderName });
+      } else if (raidMode === 'tackle') {
+        // Defense team scores
+        const defenseTeam = teams.find(t => t.id !== selectedTeamId);
+        if (defenseTeam) {
+          const tackleAction = superTackle
+            ? { label: '+2 Super Tackle', points: 2, type: 'super_tackle', color: '#ea580c' }
+            : { label: '+1 Tackle', points: 1, type: 'tackle', color: '#f97316' };
+          onAction(defenseTeam.id, tackleAction, { raiderName });
+        }
+      } else {
+        // Raid success — raiding team scores
+        if (raidingTeamPts > 0) {
+          const desc = [
+            defendersOut > 0 ? `${defendersOut} out` : null,
+            bonusPoint ? 'bonus' : null,
+            isAllOut ? 'all out +2' : null,
+          ].filter(Boolean).join(', ');
+          const type = isAllOut ? 'all_out' : defendersOut >= 3 ? 'super_raid' : 'raid';
+          onAction(selectedTeamId,
+            { label: `+${raidingTeamPts} Raid (${desc})`, points: raidingTeamPts, type, color: '#3b82f6' },
+            { raiderName }
+          );
+        } else {
+          // Raid happened but 0 pts (e.g. only raider caught)
+          onAction(selectedTeamId, { label: 'Raid (0 pts)', points: 0, type: 'raid', color: '#64748b' }, { raiderName });
+        }
+        // Also defense scores if raider caught
+        if (raiderCaught) {
+          const defenseTeam = teams.find(t => t.id !== selectedTeamId);
+          if (defenseTeam) {
+            onAction(defenseTeam.id, { label: '+1 Raider Caught', points: 1, type: 'tackle', color: '#f97316' }, { raiderName });
+          }
+        }
+      }
+
+      // Automatic FIFO Revival Popping & Tackle Out Management
+      if (enablePlayerRevival) {
+        setOutBenchQueuesByTeam(prev => {
+          const updated = { ...prev };
+          const raidingQueue = updated[selectedTeamId] ?? [];
+          const defenseTeam = teams.find(t => t.id !== selectedTeamId);
+          const defenseQueue = defenseTeam ? (updated[defenseTeam.id] ?? []) : [];
+
+          // 1. If raider was caught/tackled -> send raider to raiding team's out bench
+          if (effectiveState?.current_raider_member_id && (raidMode === 'tackle' || raiderCaught)) {
+            const raiderId = effectiveState.current_raider_member_id;
+            if (!raidingQueue.includes(raiderId)) {
+              updated[selectedTeamId] = [...raidingQueue, raiderId];
+            }
+            // Sync raider out state to Supabase DB
+            supabase.from('game_team_members').update({ is_playing: false }).eq('id', raiderId).then(() => {});
+
+            // Defense team revives 1 player
+            if (defenseTeam && defenseQueue.length > 0) {
+              const [revived, ...restDef] = defenseQueue;
+              updated[defenseTeam.id] = restDef;
+              const revivedMember = members.find(m => m.id === revived);
+              if (revivedMember) toast.success(`🟢 ${defenseTeam.name}: ${revivedMember.member_name} revived!`);
+              // Sync revived defender to Supabase DB
+              supabase.from('game_team_members').update({ is_playing: true }).eq('id', revived).then(() => {});
+            }
+          }
+
+          // 2. If raiding team scored touch points -> revive raiding team players
+          if (raidingTeamPts > 0 && raidingQueue.length > 0) {
+            const reviveCount = Math.min(raidingTeamPts, raidingQueue.length);
+            const revivedIds = raidingQueue.slice(0, reviveCount);
+            updated[selectedTeamId] = raidingQueue.slice(reviveCount);
+            const revivedNames = revivedIds
+              .map(id => selectedTeamMembers.find(m => m.id === id)?.member_name)
+              .filter(Boolean)
+              .join(', ');
+            if (revivedNames) toast.success(`🟢 Revived back to Mat: ${revivedNames}`);
+            // Sync revived raiders to Supabase DB
+            supabase.from('game_team_members').update({ is_playing: true }).in('id', revivedIds).then(() => {});
+          }
+
+          return updated;
+        });
+      }
+
+      // Audio FX automation based on raid result
+      if (isAllOut || defendersOut >= 3) {
+        playFanfare();
+      } else if (raidMode === 'tackle' || raiderCaught) {
+        playOutSound();
+      } else if (raidingTeamPts > 0) {
+        playScoreDing();
+      }
+    } finally {
+      setSubmitting(false);
+      // Prepare for next raid
+      newRaid();
+
+      // 🤖 AUTOMATION: Auto-switch to opposing team & select next raider
+      if (autoSwitchTeam) {
+        const opposingTeam = teams.find(t => t.id !== selectedTeamId);
+        if (opposingTeam) {
+          setSelectedTeamId(opposingTeam.id);
+          const nextTeamMembers = members.filter(m => m.team_id === opposingTeam.id && m.role !== 'substitute');
+          if (nextTeamMembers.length > 0) {
+            // Pick next raider in rotation
+            const nextRaider = nextTeamMembers[0];
+            onKabaddiStatePatch({ current_raider_member_id: nextRaider.id });
+          }
+        }
+      }
+    }
+  };
+
+  const timerColor = secondsLeft <= 5 ? '#ef4444' : secondsLeft <= 10 ? '#f97316' : '#22c55e';
+  const timerBg = secondsLeft <= 5 ? 'rgba(239,68,68,0.15)' : secondsLeft <= 10 ? 'rgba(249,115,22,0.12)' : 'rgba(34,197,94,0.12)';
+
+  return (
+    <div style={{
+      borderRadius: 20,
+      background: 'linear-gradient(145deg, #0a0604 0%, #160a02 100%)',
+      border: '1.5px solid rgba(249,115,22,0.35)',
+      overflow: 'hidden',
+      boxShadow: '0 8px 32px rgba(0,0,0,0.5)',
+    }}>
+      {/* ── Header ── */}
+      <div style={{ padding: '10px 16px', background: 'rgba(249,115,22,0.12)', borderBottom: '1px solid rgba(249,115,22,0.2)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: 13, fontWeight: 950, color: '#fdba74', letterSpacing: '0.12em', textTransform: 'uppercase' }}>⚡ Quick Match Controls</span>
+          <span style={{ fontSize: 10, color: '#64748b', fontWeight: 700 }}>— Tap raider chip to auto-start timer</span>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            onClick={() => setShowRulesConfig(!showRulesConfig)}
+            style={{ padding: '4px 10px', borderRadius: 8, background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)', color: '#fdba74', fontSize: 10, fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}
+          >
+            ⚙️ Village Rules ({enablePlayerRevival ? 'Revival' : 'Points Only'})
+          </button>
+          {enableDoOrDie && activeTeamEmptyCount > 0 && (
+            <span style={{ fontSize: 10, fontWeight: 900, color: activeTeamEmptyCount >= 2 ? '#fca5a5' : '#fef08a', background: activeTeamEmptyCount >= 2 ? 'rgba(239,68,68,0.2)' : 'rgba(234,179,8,0.15)', padding: '2px 8px', borderRadius: 6, border: `1px solid ${activeTeamEmptyCount >= 2 ? '#ef4444' : '#eab308'}` }}>
+              {activeTeamEmptyCount >= 2 ? '🚨 DO-OR-DIE RAID' : `Empty Raids: ${activeTeamEmptyCount}/2`}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* ── MATCH PERIOD & TIMEOUT CONTROL BAR ── */}
+      <div style={{ padding: '8px 16px', background: 'rgba(0,0,0,0.3)', borderBottom: '1px solid rgba(255,255,255,0.08)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+          <span style={{ fontSize: 9, color: '#94a3b8', fontWeight: 900, textTransform: 'uppercase', marginRight: 4 }}>Period:</span>
+          {([
+            { id: '1st_half', label: '1st Half' },
+            { id: 'halftime', label: '⏸ Halftime' },
+            { id: '2nd_half', label: '2nd Half' },
+            { id: 'extra_time', label: '⚡ Extra Time' },
+          ] as const).map(p => (
+            <button
+              key={p.id}
+              onClick={() => {
+                setMatchPeriod(p.id);
+                toast.info(`Match Period: ${p.label}`);
+              }}
+              style={{
+                padding: '4px 8px', borderRadius: 6,
+                border: matchPeriod === p.id ? '1.5px solid #f97316' : '1px solid rgba(255,255,255,0.1)',
+                background: matchPeriod === p.id ? 'rgba(249,115,22,0.2)' : 'rgba(255,255,255,0.04)',
+                color: matchPeriod === p.id ? '#fdba74' : '#94a3b8',
+                fontWeight: matchPeriod === p.id ? 950 : 700, fontSize: 10, cursor: 'pointer',
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        {selectedTeamId && (
+          <button
+            onClick={() => callOfficialTimeout(selectedTeamId)}
+            style={{ padding: '4px 10px', borderRadius: 8, border: '1.5px solid rgba(234,179,8,0.4)', background: 'rgba(234,179,8,0.15)', color: '#fde047', fontWeight: 950, fontSize: 10, cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}
+          >
+            ⏸ Call Timeout ({getTeamTimeouts(selectedTeamId)} Left)
+          </button>
+        )}
+      </div>
+
+      {/* ── VILLAGE MATCH RULES CONFIGURATOR PANEL ── */}
+      {showRulesConfig && (
+        <div style={{ padding: '12px 16px', background: 'rgba(0,0,0,0.5)', borderBottom: '1px solid rgba(255,255,255,0.1)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
+            <input type="checkbox" checked={enableDoOrDie} onChange={e => setEnableDoOrDie(e.target.checked)} style={{ width: 15, height: 15 }} />
+            🚨 Do-or-Die Raids
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
+            <input type="checkbox" checked={enablePlayerRevival} onChange={e => setEnablePlayerRevival(e.target.checked)} style={{ width: 15, height: 15 }} />
+            🔄 Player Revival (FIFO)
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
+            <input type="checkbox" checked={enableBonus} onChange={e => setEnableBonus(e.target.checked)} style={{ width: 15, height: 15 }} />
+            🎁 Bonus Line
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
+            <input type="checkbox" checked={enableSuperTackle} onChange={e => setEnableSuperTackle(e.target.checked)} style={{ width: 15, height: 15 }} />
+            💥 Super Tackle (+2)
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#93c5fd', fontWeight: 800, cursor: 'pointer' }}>
+            <input type="checkbox" checked={enableAllOutExtraPoints} onChange={e => setEnableAllOutExtraPoints(e.target.checked)} style={{ width: 15, height: 15 }} />
+            ⚡ All-Out (+2 Lona Points)
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#86efac', fontWeight: 800, cursor: 'pointer' }}>
+            <input type="checkbox" checked={autoSwitchTeam} onChange={e => setAutoSwitchTeam(e.target.checked)} style={{ width: 15, height: 15 }} />
+            🤖 Auto Team Switch on Raid End
+          </label>
+        </div>
+      )}
+
+      <div style={{ padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+
+        {/* ── DO-OR-DIE RAID BANNER ── */}
+        {enableDoOrDie && isDoOrDieRaid && (
+          <div style={{
+            padding: '10px 14px', borderRadius: 14,
+            background: 'linear-gradient(135deg, rgba(239,68,68,0.25) 0%, rgba(220,38,38,0.1) 100%)',
+            border: '2px solid #ef4444',
+            display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
+            boxShadow: '0 0 20px rgba(239,68,68,0.3)',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 18 }}>🚨</span>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 950, color: '#fca5a5', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                  DO-OR-DIE RAID ACTIVE!
+                </div>
+                <div style={{ fontSize: 10, color: '#fecaca', fontWeight: 700 }}>
+                  2 consecutive empty raids recorded. Raider MUST score or is OUT!
+                </div>
+              </div>
+            </div>
+            <span style={{ padding: '4px 10px', borderRadius: 6, background: '#dc2626', color: '#fff', fontSize: 10, fontWeight: 950, flexShrink: 0 }}>
+              MUST SCORE
+            </span>
+          </div>
+        )}
+
+        {/* ── SECTION 1: Team Toggle ── */}
+        <div>
+          <div style={{ fontSize: 9, color: '#64748b', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.12em', marginBottom: 8 }}>Scoring Team (Raiding)</div>
+          <div style={{ display: 'grid', gridTemplateColumns: `repeat(${teams.length}, 1fr)`, gap: 8 }}>
+            {teams.map((team, i) => {
+              const color = team.color_tag ?? (i === 0 ? '#38bdf8' : '#fb7185');
+              const active = selectedTeamId === team.id;
+              return (
+                <button
+                  key={team.id}
+                  onClick={() => { setSelectedTeamId(team.id); setValidationError(''); }}
+                  style={{
+                    padding: '14px 10px',
+                    borderRadius: 14,
+                    border: `2.5px solid ${color}`,
+                    background: active ? `linear-gradient(135deg, ${color}ee 0%, ${color}99 100%)` : `${color}14`,
+                    color: active ? '#fff' : color,
+                    fontWeight: 950, fontSize: 14, cursor: 'pointer',
+                    transition: 'all .15s',
+                    boxShadow: active ? `0 0 20px ${color}55` : 'none',
+                    display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                  }}
+                >
+                  <span>{team.name}</span>
+                  {team.captain_name && <span style={{ fontSize: 9, opacity: 0.7, fontWeight: 700 }}>C: {team.captain_name}</span>}
+                  {active && <span style={{ fontSize: 8, marginTop: 2, background: 'rgba(255,255,255,0.25)', padding: '1px 6px', borderRadius: 4 }}>RAIDING ▶</span>}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* ── SECTION 2: MAT ROSTER & REVIVAL QUEUE MANAGER (PRO UI OVERHAUL) ── */}
+        <div style={{ borderRadius: 18, border: '1.5px solid rgba(255,255,255,0.12)', background: 'linear-gradient(145deg, rgba(20,20,30,0.6) 0%, rgba(10,10,18,0.8) 100%)', padding: 14, display: 'flex', flexDirection: 'column', gap: 14, boxShadow: '0 8px 32px rgba(0,0,0,0.4)' }}>
+          {/* Top Arena Header */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, paddingBottom: 10, borderBottom: '1px solid rgba(255,255,255,0.08)' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 14 }}>🤼</span>
+              <div>
+                <div style={{ fontSize: 11, color: '#fdba74', fontWeight: 950, letterSpacing: '0.1em', textTransform: 'uppercase' }}>
+                  Mat Roster & Revival Queue
+                </div>
+                <div style={{ fontSize: 9, color: '#94a3b8', fontWeight: 700 }}>
+                  Tap player to Raider/Out or Revive in exact order
+                </div>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                onClick={reviveNextInQueue}
+                disabled={currentTeamOutQueue.length === 0}
+                style={{ padding: '6px 12px', borderRadius: 10, background: currentTeamOutQueue.length > 0 ? 'linear-gradient(135deg, #15803d 0%, #166534 100%)' : 'rgba(255,255,255,0.05)', border: `1.5px solid ${currentTeamOutQueue.length > 0 ? '#22c55e' : 'rgba(255,255,255,0.1)'}`, color: currentTeamOutQueue.length > 0 ? '#fff' : '#64748b', fontSize: 11, fontWeight: 950, cursor: currentTeamOutQueue.length > 0 ? 'pointer' : 'not-allowed', boxShadow: currentTeamOutQueue.length > 0 ? '0 0 12px rgba(34,197,94,0.4)' : 'none' }}
+              >
+                ⚡ Revive #1 Next
+              </button>
+              <button
+                onClick={reviveAllOut}
+                disabled={currentTeamOutQueue.length === 0}
+                style={{ padding: '6px 12px', borderRadius: 10, background: currentTeamOutQueue.length > 0 ? 'linear-gradient(135deg, #1d4ed8 0%, #1e40af 100%)' : 'rgba(255,255,255,0.05)', border: `1.5px solid ${currentTeamOutQueue.length > 0 ? '#3b82f6' : 'rgba(255,255,255,0.1)'}`, color: currentTeamOutQueue.length > 0 ? '#fff' : '#64748b', fontSize: 11, fontWeight: 950, cursor: currentTeamOutQueue.length > 0 ? 'pointer' : 'not-allowed' }}
+              >
+                🔄 All-Out Reset
+              </button>
+            </div>
+          </div>
+
+          {/* On Mat Section */}
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <div style={{ fontSize: 10, color: '#86efac', fontWeight: 900, display: 'flex', alignItems: 'center', gap: 6, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22c55e', boxShadow: '0 0 8px #22c55e' }} />
+                🟢 ON MAT PLAYERS ({onMatPlayers.length} Active)
+              </div>
+              <span style={{ fontSize: 9, color: '#64748b', fontWeight: 700 }}>Tap name = Raider | Tap ❌ = Out</span>
+            </div>
+
+            {onMatPlayers.length === 0 ? (
+              <div style={{ padding: '12px 14px', borderRadius: 12, background: 'rgba(239,68,68,0.15)', border: '1.5px solid #ef4444', color: '#fca5a5', fontSize: 12, fontWeight: 950, textAlign: 'center' }}>
+                🚨 ENTIRE TEAM IS OUT! (All Out) — Tap "All-Out Reset" to revive all players.
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(130px, 1fr))', gap: 8 }}>
+                {onMatPlayers.map(member => {
+                  const isSelected = effectiveState?.current_raider_member_id === member.id;
+                  return (
+                    <div
+                      key={member.id}
+                      style={{
+                        padding: '8px 10px', borderRadius: 12,
+                        border: isSelected ? `2.5px solid ${selectedColor}` : '1.5px solid rgba(34,197,94,0.35)',
+                        background: isSelected ? `linear-gradient(135deg, ${selectedColor}dd 0%, ${selectedColor}77 100%)` : 'rgba(34,197,94,0.08)',
+                        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6,
+                        boxShadow: isSelected ? `0 0 20px ${selectedColor}66` : 'none',
+                        transition: 'all .15s',
+                      }}
+                    >
+                      <button
+                        onClick={() => selectRaiderAndStart(member.id)}
+                        style={{ border: 'none', background: 'transparent', color: isSelected ? '#fff' : '#86efac', fontWeight: 950, fontSize: 12, textAlign: 'left', cursor: 'pointer', flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                      >
+                        <div>{member.member_name} {member.jersey_number ? `#${member.jersey_number}` : ''}</div>
+                        {isSelected && <div style={{ fontSize: 8, color: '#fef08a', fontWeight: 900, marginTop: 1 }}>⚡ RAIDING NOW</div>}
+                      </button>
+                      <button
+                        onClick={() => toggleManualOut(member)}
+                        title="Send player to Out Bench"
+                        style={{ padding: '4px 8px', borderRadius: 8, border: '1px solid rgba(239,68,68,0.4)', background: 'rgba(239,68,68,0.2)', color: '#fca5a5', fontSize: 10, fontWeight: 950, cursor: 'pointer', flexShrink: 0 }}
+                      >
+                        ❌ Out
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* Out Bench Section */}
+          <div style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 12 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <div style={{ fontSize: 10, color: '#fca5a5', fontWeight: 900, display: 'flex', alignItems: 'center', gap: 6, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#ef4444', boxShadow: '0 0 8px #ef4444' }} />
+                🔴 OUT BENCH & REVIVAL QUEUE ({outBenchPlayers.length} Sitting Out)
+              </div>
+              <span style={{ fontSize: 9, color: '#64748b', fontWeight: 700 }}>Tap player card to Revive</span>
+            </div>
+
+            {outBenchPlayers.length === 0 ? (
+              <div style={{ fontSize: 11, color: '#64748b', fontStyle: 'italic', padding: '4px 0' }}>
+                ✓ No players sitting out. Full team on mat!
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 }}>
+                {outBenchPlayers.map((member, idx) => {
+                  const isNextIn = idx === 0;
+                  return (
+                    <button
+                      key={member.id}
+                      onClick={() => toggleManualOut(member)}
+                      style={{
+                        padding: '8px 10px', borderRadius: 12,
+                        border: isNextIn ? '2px solid #22c55e' : '1.5px solid rgba(239,68,68,0.4)',
+                        background: isNextIn ? 'linear-gradient(135deg, rgba(34,197,94,0.25) 0%, rgba(22,101,52,0.15) 100%)' : 'rgba(239,68,68,0.1)',
+                        color: isNextIn ? '#86efac' : '#fca5a5',
+                        fontWeight: 950, fontSize: 12, cursor: 'pointer', textAlign: 'left',
+                        boxShadow: isNextIn ? '0 0 16px rgba(34,197,94,0.3)' : 'none',
+                        transition: 'all .15s',
+                        display: 'flex', flexDirection: 'column', gap: 2,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                        <span>{member.member_name}</span>
+                        {member.jersey_number && <span style={{ fontSize: 9, opacity: 0.7 }}>#{member.jersey_number}</span>}
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 4, marginTop: 2 }}>
+                        <span style={{ fontSize: 8, padding: '2px 6px', borderRadius: 6, background: isNextIn ? '#22c55e' : 'rgba(239,68,68,0.3)', color: isNextIn ? '#000' : '#fecaca', fontWeight: 950 }}>
+                          {isNextIn ? '🟢 #1 NEXT TO REVIVE' : `#${idx + 1} OUT IN BENCH`}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {validationError && (
+            <div style={{ padding: '8px 12px', borderRadius: 10, background: 'rgba(239,68,68,0.2)', border: '1.5px solid #ef4444', fontSize: 11, fontWeight: 950, color: '#fca5a5' }}>
+              ⚠️ {validationError}
+            </div>
+          )}
+        </div>
+
+        {/* ── SECTION 3: Raid Timer ── */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 12, alignItems: 'center' }}>
+          <div style={{
+            width: 80, height: 80, borderRadius: '50%',
+            background: timerBg, border: `3px solid ${timerColor}`,
+            display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center',
+            boxShadow: `0 0 24px ${timerColor}55`, transition: 'all .2s',
+          }}>
+            <div style={{ fontSize: 22, fontWeight: 950, fontVariantNumeric: 'tabular-nums', color: timerColor, lineHeight: 1 }}>
+              {formatRaidSeconds(secondsLeft)}
+            </div>
+            <div style={{ fontSize: 7, color: timerColor, fontWeight: 900, opacity: 0.7, marginTop: 2 }}>RAID CLOCK</div>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+              <button onClick={startTimer} disabled={isRunning || secondsLeft === 0}
+                style={{ padding: '10px 6px', borderRadius: 10, border: 'none', background: isRunning || secondsLeft === 0 ? 'rgba(34,197,94,0.2)' : '#22c55e', color: '#fff', fontWeight: 900, fontSize: 12, cursor: isRunning || secondsLeft === 0 ? 'not-allowed' : 'pointer', opacity: isRunning || secondsLeft === 0 ? 0.5 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+              >
+                <Play size={13} /> Start
+              </button>
+              <button onClick={pauseTimer} disabled={!isRunning}
+                style={{ padding: '10px 6px', borderRadius: 10, border: 'none', background: !isRunning ? 'rgba(249,115,22,0.2)' : '#f97316', color: '#fff', fontWeight: 900, fontSize: 12, cursor: !isRunning ? 'not-allowed' : 'pointer', opacity: !isRunning ? 0.5 : 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+              >
+                <Pause size={13} /> Pause
+              </button>
+              <button onClick={newRaid}
+                style={{ padding: '10px 6px', borderRadius: 10, border: '1.5px solid #f97316', background: 'rgba(249,115,22,0.15)', color: '#f97316', fontWeight: 900, fontSize: 12, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+              >
+                <RotateCcw size={13} /> New Raid
+              </button>
+            </div>
+            {/* Quick Timer Adjust & Retake Raid bar */}
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button onClick={() => adjustRaidSeconds(5)} style={{ flex: 1, padding: '5px 8px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.06)', color: '#86efac', fontWeight: 900, fontSize: 11, cursor: 'pointer' }}>
+                +5s
+              </button>
+              <button onClick={() => adjustRaidSeconds(-5)} style={{ flex: 1, padding: '5px 8px', borderRadius: 8, border: '1px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.06)', color: '#fca5a5', fontWeight: 900, fontSize: 11, cursor: 'pointer' }}>
+                -5s
+              </button>
+              <button
+                onClick={() => {
+                  newRaid();
+                  toast.info('↩️ Raid reset! Points & Time negotiable for Re-Raid.');
+                }}
+                style={{ flex: 2, padding: '5px 10px', borderRadius: 8, border: '1px solid rgba(234,179,8,0.4)', background: 'rgba(234,179,8,0.18)', color: '#fde047', fontWeight: 900, fontSize: 11, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 4 }}
+                title="Reset for Umpire Re-Raid / Negotiable Retake"
+              >
+                ↩️ Retake Raid
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* ── SECTION 4 + 5: RAID OUTCOME BUILDER ── */}
+        <div style={{ borderRadius: 16, border: '1.5px solid rgba(255,255,255,0.08)', background: 'rgba(255,255,255,0.03)', overflow: 'hidden' }}>
+
+          {/* Sub-header */}
+          <div style={{ padding: '8px 14px', background: 'rgba(255,255,255,0.04)', borderBottom: '1px solid rgba(255,255,255,0.06)', fontSize: 9, fontWeight: 900, color: '#94a3b8', letterSpacing: '0.12em', textTransform: 'uppercase' }}>
+            📋 Raid Outcome Builder
+          </div>
+
+          <div style={{ padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+
+            {/* Step 1: Raid mode selector */}
+            <div>
+              <div style={{ fontSize: 9, color: '#64748b', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: 8 }}>What happened this raid?</div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
+                {([
+                  { mode: 'success' as const, label: '🎯 Raid', sub: 'Raider scores', color: '#3b82f6' },
+                  { mode: 'empty' as const,   label: '↩ Empty',  sub: 'No points',    color: '#64748b' },
+                  { mode: 'tackle' as const,  label: '🛡️ Tackle', sub: 'Caught!',     color: '#f97316' },
+                ] as const).map(({ mode, label, sub, color }) => (
+                  <button key={mode} onClick={() => setRaidMode(mode)}
+                    style={{
+                      padding: '10px 6px', borderRadius: 12, cursor: 'pointer',
+                      border: raidMode === mode ? `2.5px solid ${color}` : '1.5px solid rgba(255,255,255,0.1)',
+                      background: raidMode === mode ? `linear-gradient(135deg, ${color}33 0%, ${color}11 100%)` : 'rgba(255,255,255,0.03)',
+                      color: raidMode === mode ? color : '#64748b',
+                      fontWeight: raidMode === mode ? 950 : 700, fontSize: 12,
+                      display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                      transition: 'all .12s',
+                      boxShadow: raidMode === mode ? `0 0 12px ${color}33` : 'none',
+                    }}
+                  >
+                    <span>{label}</span>
+                    <span style={{ fontSize: 9, opacity: 0.7 }}>{sub}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Step 2A: Raid Success details */}
+            {raidMode === 'success' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                {/* Defenders out stepper */}
+                <div>
+                  <div style={{ fontSize: 9, color: '#64748b', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: 8 }}>Defenders Out (each = +1 pt)</div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                    <button onClick={() => setDefendersOut(Math.max(0, defendersOut - 1))}
+                      style={{ width: 44, height: 44, borderRadius: 12, border: '1.5px solid rgba(255,255,255,0.15)', background: 'rgba(255,255,255,0.06)', color: '#fff', fontSize: 22, fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      −
+                    </button>
+                    <div style={{ flex: 1, textAlign: 'center' }}>
+                      <div style={{ fontSize: 36, fontWeight: 950, color: defendersOut > 0 ? '#3b82f6' : '#475569', fontVariantNumeric: 'tabular-nums', lineHeight: 1 }}>{defendersOut}</div>
+                      <div style={{ fontSize: 9, color: '#475569', marginTop: 2 }}>{isAllOut ? '🔥 ALL OUT!' : `of ${allOutThreshold}`}</div>
+                    </div>
+                    <button onClick={() => setDefendersOut(Math.min(allOutThreshold || 7, defendersOut + 1))}
+                      style={{ width: 44, height: 44, borderRadius: 12, border: '1.5px solid #3b82f6', background: 'rgba(59,130,246,0.15)', color: '#3b82f6', fontSize: 22, fontWeight: 900, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {/* Toggles: Bonus + Raider caught */}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <button onClick={() => setBonusPoint(!bonusPoint)}
+                    style={{
+                      padding: '10px 8px', borderRadius: 12, cursor: 'pointer',
+                      border: bonusPoint ? '2px solid #22c55e' : '1.5px solid rgba(255,255,255,0.1)',
+                      background: bonusPoint ? 'rgba(34,197,94,0.18)' : 'rgba(255,255,255,0.03)',
+                      color: bonusPoint ? '#86efac' : '#64748b',
+                      fontWeight: 900, fontSize: 12, transition: 'all .12s',
+                      display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                    }}
+                  >
+                    <span>🎁 Bonus</span>
+                    <span style={{ fontSize: 9, opacity: 0.8 }}>{bonusPoint ? '✓ +1 pt' : 'Crossed baulk?'}</span>
+                  </button>
+                  <button onClick={() => setRaiderCaught(!raiderCaught)}
+                    style={{
+                      padding: '10px 8px', borderRadius: 12, cursor: 'pointer',
+                      border: raiderCaught ? '2px solid #f97316' : '1.5px solid rgba(255,255,255,0.1)',
+                      background: raiderCaught ? 'rgba(249,115,22,0.18)' : 'rgba(255,255,255,0.03)',
+                      color: raiderCaught ? '#fdba74' : '#64748b',
+                      fontWeight: 900, fontSize: 12, transition: 'all .12s',
+                      display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                    }}
+                  >
+                    <span>🪤 Raider Out</span>
+                    <span style={{ fontSize: 9, opacity: 0.8 }}>{raiderCaught ? '✓ Def +1 pt' : 'Also caught?'}</span>
+                  </button>
+                </div>
+
+                {isAllOut && (
+                  <div style={{ padding: '8px 12px', borderRadius: 10, background: 'rgba(239,68,68,0.15)', border: '1px solid rgba(239,68,68,0.4)', fontSize: 11, fontWeight: 800, color: '#fca5a5', textAlign: 'center' }}>
+                    🔥 ALL OUT! +2 bonus points auto-added
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Step 2B: Tackle details */}
+            {raidMode === 'tackle' && (
+              <div>
+                <div style={{ fontSize: 9, color: '#64748b', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: 8 }}>Tackle type</div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <button onClick={() => setSuperTackle(false)}
+                    style={{ padding: '12px 8px', borderRadius: 12, cursor: 'pointer', border: !superTackle ? '2.5px solid #f97316' : '1.5px solid rgba(255,255,255,0.1)', background: !superTackle ? 'rgba(249,115,22,0.2)' : 'rgba(255,255,255,0.03)', color: !superTackle ? '#fdba74' : '#64748b', fontWeight: 900, fontSize: 13, transition: 'all .12s', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                    <span>🛡️ Tackle</span>
+                    <span style={{ fontSize: 10, opacity: 0.8 }}>+1 pt</span>
+                  </button>
+                  <button onClick={() => setSuperTackle(true)}
+                    style={{ padding: '12px 8px', borderRadius: 12, cursor: 'pointer', border: superTackle ? '2.5px solid #ea580c' : '1.5px solid rgba(255,255,255,0.1)', background: superTackle ? 'rgba(234,88,12,0.2)' : 'rgba(255,255,255,0.03)', color: superTackle ? '#fb923c' : '#64748b', fontWeight: 900, fontSize: 13, transition: 'all .12s', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                    <span>💥 Super Tackle</span>
+                    <span style={{ fontSize: 10, opacity: 0.8 }}>+2 pts (≤3 def)</span>
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Step 3: Live points preview + Submit */}
+            <div style={{ borderRadius: 12, background: 'rgba(255,255,255,0.04)', border: '1px solid rgba(255,255,255,0.08)', padding: '10px 14px' }}>
+              <div style={{ fontSize: 9, color: '#64748b', fontWeight: 900, textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: 8 }}>Points Preview</div>
+              <div style={{ display: 'flex', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
+                {/* Raiding team points */}
+                <div style={{ flex: 1, textAlign: 'center', padding: '8px', borderRadius: 10, background: raidingTeamPts > 0 ? 'rgba(59,130,246,0.15)' : 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)' }}>
+                  <div style={{ fontSize: 9, color: '#64748b', marginBottom: 2 }}>{selectedTeam?.name ?? 'Raid Team'}</div>
+                  <div style={{ fontSize: 28, fontWeight: 950, color: raidingTeamPts > 0 ? '#60a5fa' : '#475569', lineHeight: 1 }}>
+                    {raidingTeamPts > 0 ? `+${raidingTeamPts}` : '0'}
+                  </div>
+                </div>
+                {defenseTeamPts > 0 && (
+                  <div style={{ flex: 1, textAlign: 'center', padding: '8px', borderRadius: 10, background: 'rgba(249,115,22,0.15)', border: '1px solid rgba(249,115,22,0.25)' }}>
+                    <div style={{ fontSize: 9, color: '#64748b', marginBottom: 2 }}>{teams.find(t => t.id !== selectedTeamId)?.name ?? 'Defense'}</div>
+                    <div style={{ fontSize: 28, fontWeight: 950, color: '#fb923c', lineHeight: 1 }}>+{defenseTeamPts}</div>
+                  </div>
+                )}
+              </div>
+              <button
+                onClick={submitRaidOutcome}
+                disabled={submitting || pending}
+                className="active:scale-[0.98] transition-all duration-150 cursor-pointer"
+                style={{
+                  width: '100%', minHeight: 52, padding: '14px', borderRadius: 14, border: '1.5px solid rgba(255,255,255,0.2)',
+                  background: submitting || pending
+                    ? 'rgba(255,255,255,0.1)'
+                    : 'linear-gradient(135deg, #2563eb 0%, #7c3aed 100%)',
+                  color: '#fff', fontWeight: 950, fontSize: 16, cursor: submitting || pending ? 'wait' : 'pointer',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+                  boxShadow: submitting || pending ? 'none' : '0 6px 24px rgba(37,99,235,0.45)',
+                  letterSpacing: '0.02em',
+                }}
+              >
+                {(submitting || pending) ? <Loader2 size={20} className="animate-spin" /> : null}
+                {submitting || pending ? 'Recording...' : `⚡ Record Raid Outcome`}
+              </button>
+            </div>
+
+          </div>
+        </div>
+
+      </div>
+    </div>
+  );
+}
+
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -1142,10 +2432,10 @@ function KabaddiRaidTimer({
   };
 
   React.useEffect(() => {
-    if (effectiveState?.raid_timer_is_active && secondsLeft === 0) {
+    if (canControl && effectiveState?.raid_timer_is_active && secondsLeft === 0) {
       applyPatch({ raid_timer_is_active: false, raid_timer_paused_remaining_seconds: 0, raid_timer_started_at: null });
     }
-  }, [secondsLeft, effectiveState?.raid_timer_is_active]);
+  }, [canControl, secondsLeft, effectiveState?.raid_timer_is_active]);
 
   const startRaid = () => {
     const remaining = secondsLeft > 0 ? secondsLeft : duration;

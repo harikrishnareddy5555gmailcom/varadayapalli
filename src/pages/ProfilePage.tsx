@@ -185,7 +185,7 @@ const ProfilePage: React.FC = () => {
       setLocalAvatarUrl(null);
       setAvatarZoomOpen(false);
       await refreshProfile();
-      toast.success('Profile photo removed permanently.');
+      toast.success('Profile photo deleted');
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to remove profile photo');
     } finally {
