@@ -403,7 +403,7 @@ const SettingsPage: React.FC = () => {
         title: appVersion.trim() ? `App update ${appVersion.trim()} available` : 'New app update available',
         message: appReleaseNotes.trim() || 'Tap Download to install the latest Village Connect app.',
         type: 'announcement',
-        actionUrl: downloadUrl,
+        actionUrl: publicAppDownloadUrl,
         excludeUserId: null,
       });
 

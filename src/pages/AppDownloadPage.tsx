@@ -17,17 +17,10 @@ const AppDownloadPage: React.FC = () => {
   const { data: release, isLoading, error } = useQuery<AppRelease | null>({
     queryKey: ['public-app-download'],
     queryFn: async () => {
-      const { data, error } = await supabase
-        .from('villages')
-        .select('name, app_download_url, app_version, app_release_notes, app_released_at')
-        .eq('is_active', true)
-        .not('app_download_url', 'is', null)
-        .order('app_released_at', { ascending: false, nullsFirst: false })
-        .limit(1)
-        .maybeSingle();
+      const { data, error } = await (supabase as any).rpc('get_public_app_release');
 
       if (error) throw error;
-      return data ?? null;
+      return data?.[0] ?? null;
     },
   });
 
