@@ -174,7 +174,12 @@ CREATE INDEX IF NOT EXISTS idx_village_statuses_active
 -- 9. FIX NOTIFICATION RPC OVERLOAD AMBIGUITY & TABLE PERMISSIONS
 -- ═══════════════════════════════════════════════════════════════════════════
 
--- Drop overloaded conflicting versions
+-- 1. Alter notifications.type to TEXT to eliminate enum mismatch errors
+ALTER TABLE public.notifications ALTER COLUMN type DROP DEFAULT;
+ALTER TABLE public.notifications ALTER COLUMN type TYPE TEXT USING type::TEXT;
+ALTER TABLE public.notifications ALTER COLUMN type SET DEFAULT 'general';
+
+-- 2. Drop overloaded conflicting versions
 DROP FUNCTION IF EXISTS public.create_village_notifications(UUID, TEXT, TEXT, public.notification_type, TEXT, UUID, UUID);
 DROP FUNCTION IF EXISTS public.create_village_notifications(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, UUID);
 DROP FUNCTION IF EXISTS public.create_village_notifications(UUID, TEXT, TEXT, TEXT, TEXT, UUID, UUID);

@@ -1,13 +1,18 @@
-﻿-- ═══════════════════════════════════════════════════════════════════════════
+-- ═══════════════════════════════════════════════════════════════════════════
 -- Migration: Fix Notification RPC Ambiguity & Table Permissions
 -- ═══════════════════════════════════════════════════════════════════════════
 
--- 1. Drop conflicting overloaded versions of create_village_notifications
+-- 1. Alter notifications.type to TEXT to eliminate enum mismatch errors
+ALTER TABLE public.notifications ALTER COLUMN type DROP DEFAULT;
+ALTER TABLE public.notifications ALTER COLUMN type TYPE TEXT USING type::TEXT;
+ALTER TABLE public.notifications ALTER COLUMN type SET DEFAULT 'general';
+
+-- 2. Drop conflicting overloaded versions of create_village_notifications
 DROP FUNCTION IF EXISTS public.create_village_notifications(UUID, TEXT, TEXT, public.notification_type, TEXT, UUID, UUID);
 DROP FUNCTION IF EXISTS public.create_village_notifications(UUID, TEXT, TEXT, TEXT, TEXT, TEXT, UUID);
 DROP FUNCTION IF EXISTS public.create_village_notifications(UUID, TEXT, TEXT, TEXT, TEXT, UUID, UUID);
 
--- 2. Create the canonical create_village_notifications function with standard TEXT types
+-- 3. Create the canonical create_village_notifications function with standard TEXT types
 CREATE OR REPLACE FUNCTION public.create_village_notifications(
     p_village_id UUID,
     p_title TEXT,

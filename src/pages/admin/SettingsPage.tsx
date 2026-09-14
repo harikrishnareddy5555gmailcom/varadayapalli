@@ -398,14 +398,18 @@ const SettingsPage: React.FC = () => {
         .eq('id', currentVillage.id);
       if (updateError) throw updateError;
 
-      await broadcastVillageNotification({
-        villageId: currentVillage.id,
-        title: appVersion.trim() ? `App update ${appVersion.trim()} available` : 'New app update available',
-        message: appReleaseNotes.trim() || 'Tap Download to install the latest Village Connect app.',
-        type: 'announcement',
-        actionUrl: publicAppDownloadUrl,
-        excludeUserId: null,
-      });
+      try {
+        await broadcastVillageNotification({
+          villageId: currentVillage.id,
+          title: appVersion.trim() ? `App update ${appVersion.trim()} available` : 'New app update available',
+          message: appReleaseNotes.trim() || 'Tap Download to install the latest Village Connect app.',
+          type: 'announcement',
+          actionUrl: publicAppDownloadUrl,
+          excludeUserId: null,
+        });
+      } catch (notifErr) {
+        console.warn('App update notification broadcast error:', notifErr);
+      }
 
       return downloadUrl as string;
     },
