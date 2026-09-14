@@ -1,0 +1,32 @@
+{
+  "name": "@universal-media-engine/media-engine",
+  "version": "1.0.0",
+  "description": "Universal Media Engine - High-performance, framework-independent browser & native media processing engine",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./pipeline.worker": {
+      "import": "./dist/pipeline.worker.js",
+      "types": "./dist/pipeline.worker.d.ts"
+    },
+    "./pipeline.worker.js": {
+      "import": "./dist/pipeline.worker.js",
+      "types": "./dist/pipeline.worker.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit"
+  }
+}
