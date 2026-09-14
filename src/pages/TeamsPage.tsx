@@ -32,6 +32,7 @@ import { compressImage } from '@/lib/imageCompression';
 import { StatusCompressionService } from '@/features/status/services/StatusCompressionService';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 import { sendTeamMembersNotification, sendUserNotification } from '@/lib/notifications';
+import { PUBLIC_SITE_URL } from '@/lib/shareLinks';
 
 // ── Constants & Configs ───────────────────────────────────────────────────────
 
@@ -918,7 +919,7 @@ const TeamPollsPanel: React.FC<{ team: any; isAdmin: boolean }> = ({ team, isAdm
 // ── Invite & Share Member Modal ───────────────────────────────────────────────
 
 const InviteMemberModal: React.FC<{ team: any; isOpen: boolean; onClose: () => void }> = ({ team, isOpen, onClose }) => {
-  const inviteUrl = `${window.location.origin}/teams?invite=${team.id}`;
+  const inviteUrl = `${PUBLIC_SITE_URL}/teams?invite=${team.id}`;
   const whatsappMsg = `నమస్కారం! మన గ్రామ విలేజ్ కనెక్ట్ హబ్ లోని '${team.name}' బృందంలో చేరడానికి మిమ్మల్ని ఆహ్వానిస్తున్నాము.\n\nచేరడానికి ఇక్కడ క్లిక్ చేయండి:\n${inviteUrl}`;
 
   const copyLink = () => {
@@ -2026,7 +2027,7 @@ const TeamActivityPanel: React.FC<{ team: any }> = ({ team }) => {
 // ── Team QR Code Modal ────────────────────────────────────────────────────────
 
 const TeamQRModal: React.FC<{ team: any; isOpen: boolean; onClose: () => void }> = ({ team, isOpen, onClose }) => {
-  const qrUrl = `${window.location.origin}/teams?team=${team.id}`;
+  const qrUrl = `${PUBLIC_SITE_URL}/teams?team=${team.id}`;
   const encodedUrl = encodeURIComponent(qrUrl);
   const qrImgSrc = `https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodedUrl}&margin=10`;
 

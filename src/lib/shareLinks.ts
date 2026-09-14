@@ -6,6 +6,9 @@ export const PUBLIC_SITE_URL =
 export const buildPublicPostShareUrl = (postId: string) =>
   `${PUBLIC_SITE_URL}/share/post/${encodeURIComponent(postId)}`;
 
+export const buildPublicAppDownloadUrl = () =>
+  `${PUBLIC_SITE_URL}/download`;
+
 export const buildAppPostShareUrl = (postId: string) =>
   `${APP_SCHEME}://share/post/${encodeURIComponent(postId)}`;
 

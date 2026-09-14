@@ -6,7 +6,7 @@ import 'leaflet/dist/leaflet.css';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
-import { Settings, Globe, Save, Loader2, MapPin, Users, Navigation, CheckCircle, Trash2, Mail, MessageSquare, ShieldCheck, KeyRound, Eye, EyeOff, X, Upload, Download, Package, Bell, Newspaper } from 'lucide-react';
+import { Settings, Globe, Save, Loader2, MapPin, Users, Navigation, CheckCircle, Trash2, Mail, MessageSquare, ShieldCheck, KeyRound, Eye, EyeOff, X, Upload, Download, Package, Bell, Newspaper, QrCode, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { getCurrentLocation, getLocationErrorMessage } from '@/lib/geolocation';
 import { broadcastVillageNotification } from '@/lib/notifications';
 import { APP_RELEASE_FILENAME, downloadFile } from '@/lib/download';
+import { buildPublicAppDownloadUrl } from '@/lib/shareLinks';
 import { defaultVillageNotificationSettings, VillageNotificationSettings } from '@/hooks/useVillageNotificationSettings';
 import {
   CategoryPreferences,
@@ -114,6 +115,30 @@ const SettingsPage: React.FC = () => {
   const [feedDisplayName, setFeedDisplayName] = useState('Village Updates');
   const [allowUserCustomization, setAllowUserCustomization] = useState(true);
   const [categoryPreferences, setCategoryPreferences] = useState(defaultCategoryPreferences());
+  const appDownloadUrl = ((currentVillage as any)?.app_download_url ?? '') as string;
+  const publicAppDownloadUrl = buildPublicAppDownloadUrl();
+  const appReleaseQrImgSrc = appDownloadUrl
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(publicAppDownloadUrl)}&margin=10`
+    : '';
+
+  const copyAppDownloadLink = async () => {
+    if (!appDownloadUrl) return;
+    try {
+      await navigator.clipboard.writeText(appDownloadUrl);
+      toast.success('APK download link copied');
+    } catch {
+      toast.error('Could not copy download link');
+    }
+  };
+
+  const copyPublicAppDownloadLink = async () => {
+    try {
+      await navigator.clipboard.writeText(publicAppDownloadUrl);
+      toast.success('Website download link copied');
+    } catch {
+      toast.error('Could not copy website link');
+    }
+  };
 
   const notificationSettingsQuery = useQuery<VillageNotificationSettings>({
     queryKey: ['village-notification-settings', currentVillage?.id],
@@ -753,25 +778,57 @@ const SettingsPage: React.FC = () => {
             </p>
 
             <div className="space-y-3">
-              {(currentVillage as any).app_download_url && (
-                <div className="flex flex-col gap-2 rounded-xl border border-border bg-muted/40 p-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-foreground">
-                      Latest app{(currentVillage as any).app_version ? `: ${(currentVillage as any).app_version}` : ''}
+              {appDownloadUrl && (
+                <div className="grid gap-3 rounded-xl border border-border bg-muted/40 p-3 sm:grid-cols-[auto_1fr_auto] sm:items-center">
+                  <div className="flex items-center justify-center rounded-lg border border-border bg-background p-2">
+                    <img src={appReleaseQrImgSrc} alt="Latest APK download QR code" className="h-32 w-32 object-contain" />
+                  </div>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <QrCode size={15} className="text-primary" />
+                      <p className="text-sm font-semibold text-foreground">
+                        Scan to download latest app{(currentVillage as any).app_version ? `: ${(currentVillage as any).app_version}` : ''}
+                      </p>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      Open phone camera or scanner, scan this code, then download the APK in browser.
+                    </p>
+                    <p className="truncate text-xs font-medium text-primary">
+                      {publicAppDownloadUrl}
                     </p>
                     <p className="truncate text-xs text-muted-foreground">
                       {(currentVillage as any).app_release_notes || 'Ready to download'}
                     </p>
                   </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0"
-                    onClick={() => downloadFile((currentVillage as any).app_download_url, APP_RELEASE_FILENAME)}
-                  >
-                    <Download size={14} className="mr-2" /> Download
-                  </Button>
+                  <div className="flex flex-wrap gap-2 sm:flex-col">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={() => downloadFile(appDownloadUrl, APP_RELEASE_FILENAME)}
+                    >
+                      <Download size={14} className="mr-2" /> Download
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={copyPublicAppDownloadLink}
+                    >
+                      <Globe size={14} className="mr-2" /> Copy Website
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={copyAppDownloadLink}
+                    >
+                      <Copy size={14} className="mr-2" /> Copy APK Link
+                    </Button>
+                  </div>
                 </div>
               )}
 

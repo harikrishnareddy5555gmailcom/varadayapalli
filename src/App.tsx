@@ -66,6 +66,7 @@ const MemoriesPage = React.lazy(() => import("@/pages/MemoriesPage"));
 const PollsPage = React.lazy(() => import("@/pages/PollsPage"));
 const VillagePaymentSettingsPage = React.lazy(() => import("@/pages/admin/VillagePaymentSettingsPage"));
 const SharePostRedirectPage = React.lazy(() => import("@/pages/SharePostRedirectPage"));
+const AppDownloadPage = React.lazy(() => import("@/pages/AppDownloadPage"));
 const GamesPage = React.lazy(() => import("@/pages/GamesPage"));
 const DocumentsPage = React.lazy(() => import("@/pages/DocumentsPage"));
 const AiAssistantPage = React.lazy(() => import("@/pages/AiAssistantPage"));
@@ -636,6 +637,7 @@ function AppRoutes() {
       {/* Public — accessible regardless of auth state */}
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/share/post/:postId" element={<SharePostRedirectPage />} />
+      <Route path="/download" element={<AppDownloadPage />} />
 
       <Route path="/pending-approval" element={<PendingApprovalPage />} />
 

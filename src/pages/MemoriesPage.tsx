@@ -2869,7 +2869,7 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
         <div className="rounded-xl overflow-hidden cursor-pointer relative group aspect-video bg-black dark:bg-gray-900" onClick={() => onOpenLightbox(mediaItems, 0)}>
           {renderMediaDeleteButton(item.url)}
           {item.type === "video" ? (
-            <><img src={getVideoThumbnailUrl(item.url, 600)} alt="" className="w-full h-full object-cover opacity-80" loading={IS_NATIVE_APP ? "eager" : "lazy"} decoding="async" />
+            <><VideoThumbnailFrame url={item.url} width={600} className="group-hover:scale-105 transition-transform duration-500" />
             <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/30 transition-colors">
               <div className="w-14 h-14 rounded-full bg-white/90 shadow-2xl flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={24} className="text-gray-800 ml-0.5" /></div>
             </div></>

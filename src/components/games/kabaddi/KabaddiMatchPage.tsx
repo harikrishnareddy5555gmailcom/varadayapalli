@@ -6,6 +6,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { supabase } from '@/lib/supabase';
 import { playWarningBeep, playBuzzer, playFanfare, playOutSound, playScoreDing, setSoundEnabled, isSoundEnabled } from '@/lib/gameSoundEngine';
 import { generateMatchShareCard } from '@/lib/shareCardGenerator';
+import { PUBLIC_SITE_URL } from '@/lib/shareLinks';
 import { parseVillageRules } from '@/types/villageGamesRules';
 
 type GameRow = {
@@ -343,7 +344,7 @@ export function KabaddiMatchPage({
         await navigator.share({
           files: [file],
           title: `${game.title} - Live Scorecard`,
-          text: `🔥 ${game.title} Live Scorecard! Check out the current match lead: ${leadLabel}`,
+          text: `🔥 ${game.title} Live Scorecard! Check out the current match lead: ${leadLabel}\n${PUBLIC_SITE_URL}/games/${game.id}`,
         });
         toast.success('Shared successfully!', { id: 'share-card' });
       } else {

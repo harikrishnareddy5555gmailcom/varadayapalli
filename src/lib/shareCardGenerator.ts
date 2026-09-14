@@ -133,7 +133,7 @@ export async function generateMatchShareCard(data: ShareCardData): Promise<Blob>
   ctx.textAlign = 'right';
   ctx.fillStyle = '#64748b';
   ctx.font = '700 18px Inter, system-ui, sans-serif';
-  ctx.fillText(`Powered by Village Connect Hub · ${new Date().toLocaleDateString('en-IN')}`, 1160, 560);
+  ctx.fillText(`varadayapalli.vercel.app · ${new Date().toLocaleDateString('en-IN')}`, 1160, 560);
 
   return new Promise((resolve, reject) => {
     canvas.toBlob((blob) => {

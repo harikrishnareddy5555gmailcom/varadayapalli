@@ -74,17 +74,58 @@ export const broadcastVillageNotification = async ({
   if (isFeedNotification && !isStatusNotification && settings?.feed_notifications_enabled === false) return;
   if (!isNotificationAllowed(notification, villageCategoryPreferences, null, 'inApp')) return;
 
-  const { error } = await (supabase as any).rpc('create_village_notifications', {
-    p_village_id: villageId,
-    p_title: title,
-    p_message: message,
-    p_type: type,
-    p_action_url: actionUrl,
-    p_reference_id: referenceId,
-    p_exclude_user_id: excludeUserId,
-  });
+  let rpcSucceeded = false;
+  try {
+    const { error } = await (supabase as any).rpc('create_village_notifications', {
+      p_village_id: villageId,
+      p_title: title,
+      p_message: message,
+      p_type: type,
+      p_action_url: actionUrl,
+      p_reference_id: referenceId,
+      p_exclude_user_id: excludeUserId,
+    });
+    if (!error) {
+      rpcSucceeded = true;
+    } else {
+      console.warn('create_village_notifications RPC error, executing client fallback:', error.message);
+    }
+  } catch (rpcErr: any) {
+    console.warn('create_village_notifications RPC failed, executing client fallback:', rpcErr?.message);
+  }
 
-  if (error) throw error;
+  // Fallback: If RPC failed (e.g. overloaded function in database), insert in-app notifications directly
+  if (!rpcSucceeded && villageId) {
+    try {
+      const { data: villageResidents } = await (supabase as any)
+        .from('profiles')
+        .select('id, user_id')
+        .eq('village_id', villageId);
+
+      if (villageResidents && villageResidents.length > 0) {
+        const notifPayloads = villageResidents
+          .filter((p: any) => {
+            const uid = p.user_id || p.id;
+            return uid && uid !== excludeUserId && p.id !== excludeUserId;
+          })
+          .map((p: any) => ({
+            user_id: p.user_id || p.id,
+            village_id: villageId,
+            title,
+            message,
+            type,
+            action_url: actionUrl,
+            reference_id: referenceId,
+          }));
+
+        if (notifPayloads.length > 0) {
+          await (supabase as any).from('notifications').insert(notifPayloads);
+        }
+      }
+    } catch (fbErr) {
+      console.warn('In-app notification client fallback error:', fbErr);
+    }
+  }
 
   if (settings?.push_notifications_enabled === false) return;
   if (!isNotificationAllowed(notification, villageCategoryPreferences, null, 'push')) return;

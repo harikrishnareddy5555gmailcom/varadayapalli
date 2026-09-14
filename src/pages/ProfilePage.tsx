@@ -156,13 +156,24 @@ const ProfilePage: React.FC = () => {
     toast.success('App PIN removed.');
   };
 
-  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || !profile) return;
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      setEditorImageSrc(reader.result as string);
+      setEditorOpen(true);
+      setActionSheetOpen(false);
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
+  };
+
+  const handleSaveCroppedAvatar = async (croppedFile: File) => {
+    if (!profile) return;
     setUploading(true);
     try {
-      const compressed = await compressImage(file, 'avatar');
-      const uploadedUrl = await uploadFile(compressed, () => {});
+      const uploadedUrl = await uploadFile(croppedFile, () => {});
       const { data, error } = await supabase.functions.invoke('profile-avatar-update', {
         body: { avatarUrl: uploadedUrl },
       });
@@ -171,13 +182,15 @@ const ProfilePage: React.FC = () => {
       setLocalAvatarUrl(uploadedUrl);
       await refreshProfile();
       toast.success('Profile photo updated!');
+      setEditorOpen(false);
+      setEditorImageSrc(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : 'Failed to upload profile photo');
     } finally {
       setUploading(false);
-      e.target.value = '';
     }
   };
+
 
   const handleRemoveAvatar = async () => {
     if (!avatarUrl || !profile) return;
