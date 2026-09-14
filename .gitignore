@@ -24,3 +24,6 @@ dist-ssr
 *.sw?
 *.zip
 supabase/.temp/
+
+# Allow vendored package dist
+!packages/media-engine/dist/**
