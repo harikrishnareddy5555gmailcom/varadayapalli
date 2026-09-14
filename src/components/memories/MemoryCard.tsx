@@ -40,7 +40,8 @@ interface Props {
 }
 
 function isVideo(url: string) {
-  return /\.(mp4|mov|webm|ogg|m4v)$/i.test(url);
+  if (!url) return false;
+  return url.includes('/video/upload/') || url.includes('/video/') || /\.(mp4|mov|webm|ogg|m4v|mkv|avi|3gp)(\?|$)/i.test(url);
 }
 
 export default function MemoryCard({

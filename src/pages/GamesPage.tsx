@@ -22,8 +22,16 @@ import { CricketMatchPage } from '@/components/games/cricket/CricketMatchPage';
 import { CricketBallEditDraft } from '@/components/games/cricket/types';
 import { KabaddiMatchPage } from '@/components/games/kabaddi/KabaddiMatchPage';
 import { compressImage } from '@/lib/imageCompression';
+import { StatusCompressionService } from '@/features/status/services/StatusCompressionService';
 import { uploadFile } from '@/services/storageService';
 import { deleteCloudinaryAsset, deleteCloudinaryAssets } from '@/services/cloudinaryDeleteService';
+import {
+  parseVillageRules,
+  serializeVillageRules,
+  VillageRulesConfig,
+  VILLAGE_RULE_PRESETS,
+} from '@/types/villageGamesRules';
+import { broadcastVillageNotification } from '@/lib/notifications';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -35,6 +43,7 @@ type GameRow = {
   match_duration_minutes: number | null; overs_limit: number | null;
   max_players_per_team?: number | null; rules_summary: string | null;
   status: 'planned' | 'ongoing' | 'completed'; winner_team_id: string | null;
+  village_id?: string;
 };
 
 type TeamRow = {
@@ -381,7 +390,7 @@ const selectStyle: React.CSSProperties = {
 type Screen =
   | { type: 'dashboard' }
   | { type: 'create'; editing?: GameRow }
-  | { type: 'match'; gameId: string; tab: 'live' | 'teams' | 'players' | 'commentary' | 'memories' | 'permissions' | 'result' };
+  | { type: 'match'; gameId: string; tab: 'live' | 'teams' | 'players' | 'commentary' | 'rules' | 'memories' | 'permissions' | 'result' };
 
 // ─── Main component ───────────────────────────────────────────────────────────
 
@@ -519,11 +528,24 @@ const GamesPage: React.FC = () => {
         ...((membersRes.data ?? []) as { photo_url: string | null }[]).map(r => r.photo_url),
       ];
 
-      // ── Step 2: Delete all DB child tables ───────────────────────────────────
-      const tables = ['game_cricket_player_stats', 'game_cricket_states', 'game_memories', 'game_permissions', 'game_timers', 'game_commentary', 'game_substitutions', 'scores', 'game_team_members', 'game_teams'];
+      // ── Step 2: Delete all DB child tables (game_permissions MUST be deleted last) ─
+      const tables = [
+        'game_cricket_player_stats',
+        'game_cricket_states',
+        'game_substitutions',
+        'scores',
+        'game_commentary',
+        'game_timers',
+        'game_memories',
+        'game_team_members',
+        'game_teams',
+        'game_permissions',
+      ];
       for (const table of tables) {
         const { error } = await supabase.from(table as never).delete().eq('game_id', gameId);
-        if (error) throw error;
+        if (error) {
+          console.warn(`[deleteGame] Warning deleting table ${table}:`, error);
+        }
       }
       const { error } = await supabase.from('games').delete().eq('id', gameId);
       if (error) throw error;
@@ -556,7 +578,18 @@ const GamesPage: React.FC = () => {
         ...((memoriesRes.data ?? []) as any[]).map((r: any) => r.image_url),
         ...((membersRes.data ?? []) as any[]).map((r: any) => r.photo_url),
       ];
-      const tables = ['game_cricket_player_stats', 'game_cricket_states', 'game_memories', 'game_permissions', 'game_timers', 'game_commentary', 'game_substitutions', 'scores', 'game_team_members', 'game_teams'];
+      const tables = [
+        'game_cricket_player_stats',
+        'game_cricket_states',
+        'game_substitutions',
+        'scores',
+        'game_commentary',
+        'game_timers',
+        'game_memories',
+        'game_team_members',
+        'game_teams',
+        'game_permissions',
+      ];
       for (const table of tables) {
         await supabase.from(table as never).delete().in('game_id', completedGameIds as string[]);
       }
@@ -686,7 +719,7 @@ const GamesPage: React.FC = () => {
         }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
             <Settings size={16} style={{ color: '#f97316' }} />
-            <span style={{ fontWeight: 800, fontSize: 14, color: '#f97316', letterSpacing: '0.04em' }}>SUPER ADMIN CONTROLS</span>
+            <span style={{ fontWeight: 800, fontSize: 14, color: '#f97316', letterSpacing: '0.04em' }}>MATCH MANAGEMENT CONTROLS</span>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
@@ -970,6 +1003,10 @@ const GameCreateScreen: React.FC<{
     rules_summary: editing?.rules_summary ?? '',
   });
 
+  const [villageRules, setVillageRules] = React.useState<VillageRulesConfig>(() =>
+    parseVillageRules(editing?.rules_summary)
+  );
+
   const selectedType = GAME_TYPES.find(g => g.value === form.game_type);
 
   React.useEffect(() => {
@@ -990,7 +1027,7 @@ const GameCreateScreen: React.FC<{
         overs_limit: form.overs_limit ? Number(form.overs_limit) : null,
         max_players_per_team: form.max_players_per_team ? Number(form.max_players_per_team) : null,
         scoring_mode: form.scoring_mode,
-        rules_summary: form.rules_summary.trim() || null,
+        rules_summary: serializeVillageRules(villageRules),
       };
       if (editing) {
         const { error } = await supabase.from('games').update(payload).eq('id', editing.id);
@@ -999,6 +1036,17 @@ const GameCreateScreen: React.FC<{
       } else {
         const { data, error } = await supabase.from('games').insert({ ...payload, village_id: villageId, created_by: userId, status: 'planned' }).select('id').single();
         if (error) throw error;
+        if (data?.id) {
+          broadcastVillageNotification({
+            villageId,
+            title: `🎮 New Match Scheduled: ${payload.title}`,
+            message: `${payload.title} (${payload.game_type || 'Game'}) scheduled. Tap to view teams & details!`,
+            type: 'game',
+            actionUrl: `/games?gameId=${data.id}`,
+            referenceId: data.id,
+            excludeUserId: userId,
+          }).catch(err => console.warn('Failed to broadcast new match scheduled:', err));
+        }
         return data.id as string;
       }
     },
@@ -1070,12 +1118,83 @@ const GameCreateScreen: React.FC<{
             <Input type="number" placeholder={form.game_type === 'cricket' ? 'e.g. 20' : 'e.g. 40'} {...inp(form.game_type === 'cricket' ? 'overs_limit' : 'match_duration_minutes')} />
           </Field>
           <Field label="Players Per Team">
-            <Input type="number" placeholder={selectedType?.defaultPlayers.toString()} {...inp('max_players_per_team')} />
+            <Input
+              type="number"
+              min={1}
+              max={50}
+              placeholder="e.g. 7, 8, 10 (or leave empty for open squad)"
+              value={form.max_players_per_team}
+              onChange={e => {
+                const val = e.target.value;
+                setForm(f => ({ ...f, max_players_per_team: val }));
+                const num = Number(val);
+                if (num > 0) {
+                  setVillageRules(prev => {
+                    const next = { ...prev };
+                    if (form.game_type === 'kabaddi') {
+                      next.kabaddi = { ...(next.kabaddi ?? {}), playersPerTeam: num };
+                    } else if (form.game_type === 'cricket') {
+                      next.cricket = { ...(next.cricket ?? {}), playersPerTeam: num };
+                    }
+                    return next;
+                  });
+                }
+              }}
+            />
           </Field>
         </div>
 
-        <Field label="Notes / Rules (optional)">
-          <Textarea placeholder="Any special rules for this match…" rows={3} {...inp('rules_summary')} />
+        {/* 🌾 Village Rules Preset Profile */}
+        <div style={{
+          borderRadius: 14,
+          border: '1.5px solid hsl(var(--primary) / 0.25)',
+          background: 'hsl(var(--card))',
+          padding: '14px 16px',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: 20 }}>🌾</span>
+              <div>
+                <h4 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>Village Rules Preset</h4>
+                <p style={{ margin: 0, fontSize: 11, color: 'hsl(var(--muted-foreground))' }}>
+                  Choose preset or customize live rules anytime inside the match (⚙️ Rules tab)
+                </p>
+              </div>
+            </div>
+            <select
+              style={{ ...selectStyle, width: 'auto', minWidth: 200, padding: '7px 12px', fontSize: 12 }}
+              value={villageRules.preset}
+              onChange={e => {
+                const selectedKey = e.target.value;
+                const presetData = VILLAGE_RULE_PRESETS[selectedKey];
+                if (presetData?.config) {
+                  setVillageRules(prev => ({
+                    ...prev,
+                    ...presetData.config,
+                    preset: selectedKey as any,
+                  }));
+                  if (presetData.config.kabaddi?.playersPerTeam) {
+                    setForm(f => ({ ...f, max_players_per_team: String(presetData.config.kabaddi?.playersPerTeam) }));
+                  } else if (presetData.config.cricket?.playersPerTeam) {
+                    setForm(f => ({ ...f, max_players_per_team: String(presetData.config.cricket?.playersPerTeam) }));
+                  }
+                }
+              }}
+            >
+              {Object.entries(VILLAGE_RULE_PRESETS).map(([key, item]) => (
+                <option key={key} value={key}>{item.label}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <Field label="Notes / Custom Tournament Rules">
+          <Textarea
+            placeholder="Any special ground rules, umpire notes, or local village rules…"
+            rows={2}
+            value={villageRules.customNotes ?? ''}
+            onChange={e => setVillageRules(r => ({ ...r, customNotes: e.target.value }))}
+          />
         </Field>
 
         <div style={{ display: 'flex', gap: 10, marginTop: 6 }}>
@@ -1103,7 +1222,7 @@ const GameCreateScreen: React.FC<{
 
 const MatchScreen: React.FC<{
   game: GameRow; tab: string;
-  onTabChange: (t: 'live' | 'teams' | 'players' | 'commentary' | 'memories' | 'permissions' | 'result') => void;
+  onTabChange: (t: 'live' | 'teams' | 'players' | 'commentary' | 'rules' | 'memories' | 'permissions' | 'result') => void;
   onBack: () => void; onEdit: () => void; onDelete: () => void;
   userId: string; isAdminLevel: boolean; isSuperAdmin: boolean; now: number;
 }> = ({ game, tab, onTabChange, onBack, onEdit, onDelete, userId, isAdminLevel, isSuperAdmin, now }) => {
@@ -1255,17 +1374,17 @@ const MatchScreen: React.FC<{
   const villageMembersQuery = useQuery({
     queryKey: ['village-members-game'],
     queryFn: async () => {
-      const [{ data: profiles, error: profilesError }, { data: roles, error: rolesError }] = await Promise.all([
-        supabase.from('profiles').select('user_id, full_name').eq('status', 'active').order('full_name'),
-        supabase.from('user_roles').select('user_id, role').eq('role', 'super_admin'),
-      ]);
+      const { data: profiles, error: profilesError } = await supabase
+        .from('profiles')
+        .select('user_id, full_name')
+        .eq('status', 'active')
+        .order('full_name');
       if (profilesError) throw profilesError;
-      if (rolesError) throw rolesError;
 
-      const superAdminIds = new Set((roles ?? []).map((entry: any) => entry.user_id));
+      // In stealth mode, super_admin identity is completely secret and not exposed in member lists
       return (profiles ?? []).map((member: any) => ({
         ...member,
-        role: superAdminIds.has(member.user_id) ? 'super_admin' : null,
+        role: null,
       })) as VillageMember[];
     },
   });
@@ -1590,16 +1709,62 @@ const MatchScreen: React.FC<{
       }
       const { error } = await supabase.from('games').update(patch).eq('id', game.id);
       if (error) throw error;
+
+      if (status === 'ongoing' && game.status !== 'ongoing') {
+        const targetVillageId = (game as any).village_id || '';
+        if (targetVillageId) {
+          broadcastVillageNotification({
+            villageId: targetVillageId,
+            title: `🏆 Match is LIVE: ${game.title}`,
+            message: `${game.title} has just started! Tap to follow live scores and commentary.`,
+            type: 'game',
+            actionUrl: `/games?gameId=${game.id}`,
+            referenceId: game.id,
+            excludeUserId: userId,
+          }).catch(err => console.warn('Failed to broadcast live game start:', err));
+        }
+      }
     },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['games'] }); toast.success('Match status updated'); },
     onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed'),
   });
+
+  const adjustTeamScore = useMutation({
+    mutationFn: async ({ teamId, delta, reason }: { teamId: string; delta: number; reason: string }) => {
+      const team = teams.find(t => t.id === teamId);
+      if (!team) throw new Error('Team not found');
+      const currentAdj = team.score_adjustment ?? 0;
+      const { error: teamErr } = await supabase
+        .from('game_teams')
+        .update({ score_adjustment: currentAdj + delta })
+        .eq('id', teamId);
+      if (teamErr) throw teamErr;
+
+      // Log to game commentary audit
+      await supabase.from('game_commentary').insert({
+        game_id: game.id,
+        team_id: teamId,
+        commentary: `⚡ [Match Control] Score adjusted by ${delta > 0 ? `+${delta}` : delta} for ${team.name}: ${reason}`,
+        created_by: userId,
+      });
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['game-teams', game.id] });
+      qc.invalidateQueries({ queryKey: ['game-commentary', game.id] });
+      toast.success('Score adjusted successfully');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Adjustment failed'),
+  });
+
+  const activeVillageRules = parseVillageRules(game.rules_summary);
+  const canEditRules = canManage || (canScores && !!activeVillageRules.delegation?.canAdminEditRules);
 
   const TABS = [
     { key: 'live', label: '📊 ' + t('scoreboard') },
     { key: 'teams', label: '🛡️ ' + t('teams') },
     { key: 'players', label: '👤 ' + t('players') },
     { key: 'commentary', label: '🎙️ ' + t('commentary') },
+    { key: 'rules', label: '⚙️ ' + (t('rules') || 'Rules') },
     { key: 'memories', label: t('memories') },
     ...(canGrantPermissions ? [{ key: 'permissions', label: '🔑 ' + t('permissions') }] : []),
     { key: 'result', label: t('result') },
@@ -1649,19 +1814,68 @@ const MatchScreen: React.FC<{
         </div>
       )}
 
-      {/* Super Admin Controls — match-level */}
+      {/* Super Admin Controls — Match Command Center */}
       {isSuperAdmin && (
         <div style={{
-          margin: '6px 0 14px',
-          padding: '14px 16px',
-          borderRadius: 14,
-          border: '1.5px solid #ef444430',
-          background: 'linear-gradient(135deg, #ef444408, #7f1d1d06)',
-          backdropFilter: 'blur(8px)',
+          margin: '6px 0 16px',
+          padding: '16px 18px',
+          borderRadius: 16,
+          border: '1.5px solid #ef444440',
+          background: 'linear-gradient(135deg, #ef44440f, #7f1d1d0a)',
+          backdropFilter: 'blur(10px)',
+          boxShadow: '0 4px 20px rgba(239,68,68,0.08)',
         }}>
-          <p style={{ margin: '0 0 10px', fontSize: 11, fontWeight: 800, color: '#ef4444', textTransform: 'uppercase', letterSpacing: '0.08em', display: 'flex', alignItems: 'center', gap: 6 }}>
-            🔑 Super Admin Controls
-          </p>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 16 }}>⚡</span>
+              <span style={{ fontSize: 12, fontWeight: 900, color: '#ef4444', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+                Match Command Center
+              </span>
+              <span style={{ fontSize: 9, fontWeight: 900, padding: '2px 6px', borderRadius: 4, background: '#ef444420', color: '#f87171' }}>
+                ADVANCED CONTROLS
+              </span>
+            </div>
+          </div>
+
+          {/* Direct Team Score Overrides */}
+          {teams.length > 0 && (
+            <div style={{ marginBottom: 14, padding: 10, borderRadius: 12, background: 'rgba(0,0,0,0.25)', border: '1px solid rgba(255,255,255,0.06)' }}>
+              <div style={{ fontSize: 10, fontWeight: 800, color: '#fed7aa', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                🎯 Direct Score Overrides (Instant with Audit)
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {teams.map(team => (
+                  <div key={team.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 12, fontWeight: 800, color: team.color_tag ?? '#fff' }}>
+                      {team.name}: <strong>{getTeamTotal(team.id)} pts</strong>
+                    </span>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      {[-5, -1, 1, 2, 5].map(d => (
+                        <button
+                          key={d}
+                          onClick={() => {
+                            const reason = window.prompt(`Reason for ${d > 0 ? `+${d}` : d} adjustment to ${team.name}:`, 'Umpire correction') ?? '';
+                            if (!reason.trim()) return;
+                            adjustTeamScore.mutate({ teamId: team.id, delta: d, reason: reason.trim() });
+                          }}
+                          style={{
+                            padding: '4px 8px', borderRadius: 6,
+                            border: `1px solid ${d > 0 ? '#22c55e50' : '#ef444450'}`,
+                            background: d > 0 ? '#22c55e15' : '#ef444415',
+                            color: d > 0 ? '#86efac' : '#fca5a5',
+                            fontSize: 11, fontWeight: 900, cursor: 'pointer',
+                          }}
+                        >
+                          {d > 0 ? `+${d}` : d}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               onClick={() => { if (!window.confirm('Force set this match to PLANNED? This will reset the status and clear winner.')) return; setStatus.mutate('planned'); }}
@@ -1742,6 +1956,9 @@ const MatchScreen: React.FC<{
       )}
       {tab === 'commentary' && (
         <CommentaryTab game={game} teams={teams} commentary={commentary} villageMembers={villageMembers} canCommentary={canCommentary} userId={userId} qc={qc} />
+      )}
+      {tab === 'rules' && (
+        <MatchRulesTab game={game} canManageRules={canEditRules} isSuperAdmin={isSuperAdmin} qc={qc} />
       )}
       {tab === 'memories' && (
         <GameMemoriesTab game={game} memories={memories} villageMembers={villageMembers} canMemories={canMemories} canManage={canManage} userId={userId} qc={qc} />
@@ -1966,6 +2183,92 @@ const timerChipStyle = (pending: boolean): React.CSSProperties => ({
   opacity: pending ? 0.55 : 1,
 });
 
+interface GameLiveQuickPanelProps {
+  game: GameRow;
+  teams: TeamRow[];
+  members: MemberRow[];
+  selectedTeamId: string;
+  setSelectedTeamId: (id: string) => void;
+  scoreActions: { label: string; points: number; type: string; color: string }[];
+  addScore: any;
+  pendingScoreActionKey: string | null;
+}
+
+const GameLiveQuickPanel: React.FC<GameLiveQuickPanelProps> = ({
+  game,
+  teams,
+  selectedTeamId,
+  setSelectedTeamId,
+  scoreActions,
+  addScore,
+  pendingScoreActionKey,
+}) => {
+  const activeTeamId = selectedTeamId || teams[0]?.id || '';
+  const activeTeam = teams.find(t => t.id === activeTeamId) ?? teams[0];
+
+  return (
+    <Card>
+      <div style={{ padding: '16px 20px' }}>
+        <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15, display: 'flex', alignItems: 'center', gap: 8 }}>
+          ⚡ Quick Score
+          {activeTeam && (
+            <span style={{ fontSize: 12, fontWeight: 600, color: activeTeam.color_tag ?? '#3b82f6', marginLeft: 'auto' }}>
+              Scoring for: {activeTeam.name}
+            </span>
+          )}
+        </h3>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+          {teams.map(t => (
+            <button
+              key={t.id}
+              onClick={() => setSelectedTeamId(t.id)}
+              style={{
+                padding: '7px 14px',
+                borderRadius: 8,
+                border: activeTeamId === t.id ? `2px solid ${t.color_tag ?? '#3b82f6'}` : '1.5px solid hsl(var(--border))',
+                background: activeTeamId === t.id ? `${t.color_tag ?? '#3b82f6'}20` : 'hsl(var(--card))',
+                color: activeTeamId === t.id ? (t.color_tag ?? '#3b82f6') : 'hsl(var(--foreground))',
+                fontWeight: 700,
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              {t.name}
+            </button>
+          ))}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(85px, 1fr))', gap: 8 }}>
+          {scoreActions.map(action => (
+            <button
+              key={`${action.type}-${action.points}`}
+              onClick={() => {
+                if (!activeTeamId) {
+                  toast.error('Select a team first');
+                  return;
+                }
+                addScore.mutate({ teamId: activeTeamId, points: action.points, type: action.type, description: action.label });
+              }}
+              disabled={addScore.isPending}
+              style={{
+                padding: '14px 8px',
+                borderRadius: 12,
+                fontWeight: 800,
+                fontSize: 14,
+                border: `1.5px solid ${action.color}40`,
+                background: `${action.color}15`,
+                color: action.color,
+                cursor: addScore.isPending ? 'wait' : 'pointer',
+              }}
+            >
+              {action.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </Card>
+  );
+};
+
 const LiveTab: React.FC<{
   game: GameRow; teams: TeamRow[]; scores: ScoreRow[]; timer: TimerRow | null;
   timerSecs: number | null; members: MemberRow[]; cricketState: CricketStateRow | null;
@@ -1983,6 +2286,18 @@ const LiveTab: React.FC<{
       if (game.status === 'planned') {
         supabase.from('games').update({ status: 'ongoing', winner_team_id: null }).eq('id', game.id).then(() => {
           qc.invalidateQueries({ queryKey: ['games'] });
+          const targetVillageId = (game as any).village_id || '';
+          if (targetVillageId) {
+            broadcastVillageNotification({
+              villageId: targetVillageId,
+              title: `🏆 Match is LIVE: ${game.title}`,
+              message: `${game.title} has just started! Tap to follow live scores and commentary.`,
+              type: 'game',
+              actionUrl: `/games?gameId=${game.id}`,
+              referenceId: game.id,
+              excludeUserId: userId,
+            }).catch(err => console.warn('Failed to broadcast live game start:', err));
+          }
         });
       }
       if (!timer?.is_active) {
@@ -2304,12 +2619,15 @@ const LiveTab: React.FC<{
     },
     mutationFn: async ({ teamId, points, type, description, raiderName, defenderName }: { teamId: string; points: number; type: string; description?: string; raiderName?: string | null; defenderName?: string | null }) => {
       if (!teamId) throw new Error('Select a team first');
+      const activeRules = parseVillageRules(game.rules_summary);
+      const ballsPerOver = activeRules.cricket?.ballsPerOver ?? 6;
+      const consecutiveWideLimit = activeRules.cricket?.consecutiveWideLimit ?? 0;
       const normalizedType = normalizeScoreType(type);
       const resolvedDescription = description ?? (game.game_type === 'cricket' ? cricketActionDescription(type, points) : getActionDescription(type, points)) ?? null;
       const legalBall = isLegalCricketDelivery(type);
       const currentOver = cricketState?.current_over ?? 0;
       const currentBall = cricketState?.current_ball_in_over ?? 0;
-      const completedOver = legalBall && currentBall + 1 >= 6;
+      const completedOver = legalBall && currentBall + 1 >= ballsPerOver;
       const battingTeamId = cricketState?.batting_team_id ?? teamId;
       const bowlingTeamId = cricketState?.bowling_team_id ?? '';
       const strikerId = cricketState?.striker_member_id ?? null;
@@ -2384,6 +2702,17 @@ const LiveTab: React.FC<{
           }
           if (Object.keys(bowlerPatch).length > 0) {
             await patchCricketPlayerStats(bowlerId, bowlingTeamId, bowlerPatch);
+          }
+        }
+
+        // 🚨 Village Rule: Consecutive Wide Penalty Detection
+        if (type === 'wide' && consecutiveWideLimit > 0) {
+          const currentOverPrefix = `${currentOver}.`;
+          const currentOverWides = scores
+            .filter(s => s.team_id === teamId && s.over_marker?.startsWith(currentOverPrefix) && inferCricketEventType(s) === 'wide')
+            .length + 1;
+          if (currentOverWides >= consecutiveWideLimit) {
+            toast.warning(`⚠️ Village Rule Alert: ${currentOverWides} consecutive wides bowled in Over ${currentOver + 1}!`);
           }
         }
       }
@@ -2700,6 +3029,8 @@ const LiveTab: React.FC<{
   };
 
   const battingTeam = teams.find(t => t.id === cricketState?.batting_team_id) ?? null;
+  const battingMembers = battingTeam ? members.filter(m => m.team_id === battingTeam.id) : [];
+  const villageRules = parseVillageRules(game.rules_summary);
   const bowlingTeam = teams.find(t => t.id === cricketState?.bowling_team_id) ?? null;
   const striker = members.find(m => m.id === cricketState?.striker_member_id) ?? null;
   const nonStriker = members.find(m => m.id === cricketState?.non_striker_member_id) ?? null;
@@ -2798,7 +3129,9 @@ const LiveTab: React.FC<{
     : tiedTeams.length === 1
       ? teams.find(t => t.id === tiedTeams[0].teamId) ?? null
       : null;
-  const scoreboardReady = !!battingTeam && !!bowlingTeam && !!(cricketState?.striker_member_id || cricketSetup.striker_member_id) && !!(cricketState?.non_striker_member_id || cricketSetup.non_striker_member_id) && !!(cricketState?.bowler_member_id || cricketSetup.bowler_member_id);
+  const allowSoloBatting = !!villageRules.cricket?.lastManStanding || (battingMembers.length <= 1);
+  const nonStrikerReady = allowSoloBatting || !!(cricketState?.non_striker_member_id || cricketSetup.non_striker_member_id);
+  const scoreboardReady = !!battingTeam && !!bowlingTeam && !!(cricketState?.striker_member_id || cricketSetup.striker_member_id) && nonStrikerReady && !!(cricketState?.bowler_member_id || cricketSetup.bowler_member_id);
   const waitingForBowlerChange = game.status === 'ongoing' && !!cricketState && cricketState.current_over + cricketState.current_ball_in_over > 0 && cricketState.current_ball_in_over === 0 && !cricketState.bowler_member_id;
   const otherTeamsHaveScores = !!battingTeam && teams.some(team => team.id !== battingTeam.id && scores.some(score => score.team_id === team.id));
   const canEndInnings = !!cricketState?.batting_team_id && !!cricketState?.bowling_team_id && currentInningsEvents.length > 0 && (!game.target_score || !otherTeamsHaveScores);
@@ -3307,7 +3640,9 @@ const TeamsTab: React.FC<{
       const { data: memberPhotos } = await supabase.from('game_team_members').select('photo_url').eq('team_id', id);
       const photoUrls = (memberPhotos ?? []).map((m: any) => m.photo_url as string | null);
 
-      for (const table of ['game_team_members', 'scores', 'game_commentary', 'game_substitutions']) {
+      // Clean up child tables in proper reverse dependency order
+      const childTables = ['game_cricket_player_stats', 'game_substitutions', 'game_commentary', 'scores', 'game_team_members'];
+      for (const table of childTables) {
         await supabase.from(table as never).delete().eq('team_id', id);
       }
       const { error } = await supabase.from('game_teams').delete().eq('id', id);
@@ -3435,6 +3770,37 @@ const PlayersTab: React.FC<{
   const [uploadProgress, setUploadProgress] = React.useState<Record<string, number>>({});
   const [userSearch, setUserSearch] = React.useState('');
   const [editUserSearch, setEditUserSearch] = React.useState('');
+  const [batchModalTeamId, setBatchModalTeamId] = React.useState<string | null>(null);
+  const [pasteNamesText, setPasteNamesText] = React.useState('');
+
+  const addMultipleMembers = useMutation({
+    mutationFn: async ({ teamId, names }: { teamId: string; names: string[] }) => {
+      if (!userId) throw new Error('User session not found. Please log in again.');
+      const cleaned = names.map(n => n.trim()).filter(Boolean);
+      if (cleaned.length === 0) throw new Error('Please provide at least one player name.');
+      const teamExisting = members.filter(m => m.team_id === teamId);
+      const startNum = teamExisting.length + 1;
+      const toInsert = cleaned.map((name, i) => ({
+        game_id: game.id,
+        team_id: teamId,
+        member_name: name,
+        role: 'player',
+        jersey_number: String(startNum + i),
+        created_by: userId,
+        is_playing: true,
+      }));
+      const { data, error } = await supabase.from('game_team_members').insert(toInsert).select('*');
+      if (error) throw error;
+      return data as MemberRow[];
+    },
+    onSuccess: (newMembers) => {
+      qc.invalidateQueries({ queryKey: ['game-team-members', game.id] });
+      setBatchModalTeamId(null);
+      setPasteNamesText('');
+      toast.success(`⚡ Added ${newMembers.length} players to squad!`);
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to batch add players'),
+  });
 
   const getDraft = (teamId: string) => drafts[teamId] ?? {
     member_name: '', role: 'player', jersey_number: '',
@@ -3473,7 +3839,7 @@ const PlayersTab: React.FC<{
       let photoUrl: string | null = null;
       if (d.photoFile) {
         setUploadProgress(p => ({ ...p, [teamId]: 0 }));
-        const compressed = await compressImage(d.photoFile, 'profile');
+        const compressed = await compressImage(d.photoFile, 'avatar');
         photoUrl = await uploadFile(compressed, (pct: number) => setUploadProgress(p => ({ ...p, [teamId]: pct })));
         setUploadProgress(p => ({ ...p, [teamId]: 100 }));
       }
@@ -3524,7 +3890,7 @@ const PlayersTab: React.FC<{
       // Upload new photo if changed
       let photoUrl: string | undefined = undefined;
       if (editDraft.photoFile) {
-        const compressed = await compressImage(editDraft.photoFile, 'profile');
+        const compressed = await compressImage(editDraft.photoFile, 'avatar');
         photoUrl = await uploadFile(compressed, (pct: number) => setUploadProgress(p => ({ ...p, [`edit-${editingId}`]: pct })));
       }
 
@@ -3568,8 +3934,38 @@ const PlayersTab: React.FC<{
     mutationFn: async (id: string) => {
       // Get photo URL before deleting from DB
       const memberToDelete = members.find(m => m.id === id);
+
+      // 1. Delete associated stats & substitutions referencing this member
+      await supabase.from('game_cricket_player_stats').delete().eq('member_id', id);
+      await supabase.from('game_substitutions').delete().or(`in_member_id.eq.${id},out_member_id.eq.${id}`);
+
+      // 2. Delete member row from game_team_members
       const { error } = await supabase.from('game_team_members').delete().eq('id', id);
-      if (error) throw error;
+
+      // 3. If direct REST delete fails, invoke edge function fallback
+      if (error) {
+        console.warn('[deleteMember] Direct REST delete failed, attempting Edge Function fallback:', error.message);
+        const { data: sessionData } = await supabase.auth.getSession();
+        const token = sessionData?.session?.access_token;
+        const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
+        const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
+
+        const res = await fetch(`${supabaseUrl}/functions/v1/game-player-delete`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': anonKey,
+            'Authorization': `Bearer ${token ?? anonKey}`,
+          },
+          body: JSON.stringify({ memberId: id }),
+        });
+
+        if (!res.ok) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData?.error || error.message);
+        }
+      }
+
       // Delete Cloudinary asset after successful DB delete
       if (memberToDelete?.photo_url) {
         deleteCloudinaryAsset(memberToDelete.photo_url).catch(console.warn);
@@ -3581,7 +3977,7 @@ const PlayersTab: React.FC<{
     },
     onError: (e, _id, context) => {
       qc.setQueryData(['game-team-members', game.id], context?.previousMembers ?? []);
-      toast.error(e instanceof Error ? e.message : 'Failed');
+      toast.error(e instanceof Error ? e.message : 'Failed to delete player');
     },
   });
 
@@ -3811,15 +4207,89 @@ const PlayersTab: React.FC<{
                   borderRadius: 12, border: '1.5px dashed hsl(var(--border))',
                   padding: '14px 16px', background: 'hsl(var(--background))',
                 }}>
-                  <p style={{ margin: '0 0 10px', fontSize: 12, fontWeight: 700, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                    ➕ Add Player to {team.name}
-                  </p>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10, flexWrap: 'wrap', gap: 6 }}>
+                    <p style={{ margin: 0, fontSize: 12, fontWeight: 700, color: 'hsl(var(--muted-foreground))', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                      ➕ Add Player to {team.name}
+                    </p>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() => setBatchModalTeamId(batchModalTeamId === team.id ? null : team.id)}
+                        style={{ padding: '4px 10px', borderRadius: 8, background: `${color}18`, border: `1px solid ${color}40`, color, fontSize: 11, fontWeight: 800, cursor: 'pointer' }}
+                      >
+                        📋 Paste Names
+                      </button>
+                      {[5, 7, 8, 10].map(cnt => (
+                        <button
+                          key={cnt}
+                          type="button"
+                          disabled={addMultipleMembers.isPending}
+                          onClick={() => {
+                            const currentCount = teamMembers.length;
+                            const needed = Math.max(0, cnt - currentCount);
+                            if (needed === 0) {
+                              toast.info(`Already has ${currentCount} players!`);
+                              return;
+                            }
+                            const names = Array.from({ length: needed }, (_, i) => `Player ${currentCount + i + 1}`);
+                            addMultipleMembers.mutate({ teamId: team.id, names });
+                          }}
+                          style={{ padding: '4px 8px', borderRadius: 8, background: 'hsl(var(--muted) / 0.7)', border: '1px solid hsl(var(--border))', fontSize: 10, fontWeight: 700, cursor: 'pointer' }}
+                        >
+                          ⚡ Auto-Fill {cnt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {batchModalTeamId === team.id && (
+                    <div style={{ padding: 10, borderRadius: 10, background: 'hsl(var(--muted) / 0.5)', border: '1px solid hsl(var(--border))', marginBottom: 12 }}>
+                      <p style={{ margin: '0 0 6px', fontSize: 11, fontWeight: 700, color: 'hsl(var(--foreground))' }}>
+                        📋 Paste multiple player names (separated by comma or new lines):
+                      </p>
+                      <Textarea
+                        rows={3}
+                        placeholder="e.g. Ramesh, Suresh, Naresh, Shiva, Anil, Mahesh, Harish, Kiran"
+                        value={pasteNamesText}
+                        onChange={e => setPasteNamesText(e.target.value)}
+                        style={{ marginBottom: 8, fontSize: 12 }}
+                      />
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          type="button"
+                          disabled={!pasteNamesText.trim() || addMultipleMembers.isPending}
+                          onClick={() => {
+                            const names = pasteNamesText.split(/[\n,]+/).map(n => n.trim()).filter(Boolean);
+                            if (names.length > 0) {
+                              addMultipleMembers.mutate({ teamId: team.id, names });
+                            }
+                          }}
+                          style={{ flex: 1, padding: '8px 0', borderRadius: 8, background: '#22c55e', color: '#fff', border: 'none', fontWeight: 800, fontSize: 12, cursor: 'pointer' }}
+                        >
+                          {addMultipleMembers.isPending ? 'Adding all...' : '✓ Add All Pasted Players'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setBatchModalTeamId(null); setPasteNamesText(''); }}
+                          style={{ padding: '8px 12px', borderRadius: 8, border: '1.5px solid hsl(var(--border))', background: 'hsl(var(--background))', fontSize: 12, cursor: 'pointer' }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Name + role + number */}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
-                    <Input style={{ flex: 2, minWidth: 120 }} placeholder="Player name *"
+                    <Input style={{ flex: 2, minWidth: 120 }} placeholder="Player name * (Press Enter to add)"
                       value={draft.member_name}
-                      onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), member_name: e.target.value } }))} />
+                      onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), member_name: e.target.value } }))}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && draft.member_name.trim()) {
+                          e.preventDefault();
+                          addMember.mutate({ teamId: team.id });
+                        }
+                      }} />
                     <select style={{ ...selectStyle, flex: 1, minWidth: 90 }} value={draft.role}
                       onChange={e => setDrafts(d => ({ ...d, [team.id]: { ...getDraft(team.id), role: e.target.value } }))}>
                       <option value="player">Player</option>
@@ -4029,6 +4499,7 @@ const GameMemoriesTab: React.FC<{
   const [file, setFile] = React.useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = React.useState(0);
   const [progress, setProgress] = React.useState(0);
+  const [uploadStage, setUploadStage] = React.useState<'idle' | 'compressing' | 'uploading'>('idle');
   const uploadInFlightRef = React.useRef(false);
 
   const addMemory = useMutation({
@@ -4038,8 +4509,52 @@ const GameMemoriesTab: React.FC<{
       if (!caption.trim() && !mediaFile) throw new Error('Add a caption or media');
       let imageUrl: string | null = null;
       if (mediaFile) {
-        const uploadable = mediaFile.type.startsWith('image/') ? await compressImage(mediaFile, 'memory') : mediaFile;
-        imageUrl = await uploadFile(uploadable, (pct: number) => setProgress(pct));
+        let uploadable: File = mediaFile;
+        const isVideo = mediaFile.type.startsWith('video/');
+
+        if (isVideo) {
+          setUploadStage('compressing');
+          setProgress(0);
+          try {
+            const { file: compressedVideo, wasCompressed } = await StatusCompressionService.compressVideo(
+              mediaFile,
+              (pct: number) => {
+                setProgress(Math.min(45, Math.max(1, Math.round(pct * 0.45))));
+              },
+              undefined,
+              undefined,
+              undefined,
+              'standard',
+              `game_${game.id}_${Date.now()}`
+            );
+            uploadable = compressedVideo;
+            if (wasCompressed) {
+              const saved = (((mediaFile.size - compressedVideo.size) / mediaFile.size) * 100).toFixed(0);
+              toast.success(`Video optimized: ${(mediaFile.size / (1024 * 1024)).toFixed(1)}MB → ${(compressedVideo.size / (1024 * 1024)).toFixed(1)}MB (${saved}% saved)`);
+            }
+          } catch (compErr) {
+            console.warn('[VME][GAMES] Video compression fallback to original:', compErr);
+            uploadable = mediaFile;
+          }
+        } else if (mediaFile.type.startsWith('image/')) {
+          setUploadStage('compressing');
+          setProgress(25);
+          uploadable = await compressImage(mediaFile, 'memory');
+        }
+
+        setUploadStage('uploading');
+        imageUrl = await uploadFile(uploadable, (pct: number) => {
+          if (isVideo) {
+            setProgress(Math.min(99, Math.round(45 + pct * 0.55)));
+          } else {
+            setProgress(pct);
+          }
+        });
+
+        if (isVideo && imageUrl && imageUrl.includes('/video/upload/') && !/\.(mp4|webm|mov)(\?|$)/i.test(imageUrl)) {
+          const [base, query] = imageUrl.split('?');
+          imageUrl = `${base}.mp4${query ? `?${query}` : ''}`;
+        }
       }
       const { data, error } = await supabase.from('game_memories' as never).insert({
         game_id: game.id,
@@ -4055,12 +4570,14 @@ const GameMemoriesTab: React.FC<{
       setFile(null);
       setFileInputKey(key => key + 1);
       setProgress(0);
+      setUploadStage('idle');
       qc.setQueryData<GameMemoryRow[]>(['game-memories', game.id], (old = []) => [savedMemory, ...old.filter(memory => memory.id !== savedMemory.id)]);
       qc.invalidateQueries({ queryKey: ['game-memories', game.id] });
       toast.success('Memory added to this match');
     },
     onError: (e) => {
       setProgress(0);
+      setUploadStage('idle');
       if (!(e instanceof Error && e.message === 'Upload already in progress')) {
         toast.error(e instanceof Error ? e.message : 'Failed to add memory');
       }
@@ -4102,10 +4619,32 @@ const GameMemoriesTab: React.FC<{
                 disabled={addMemory.isPending || (!description.trim() && !file)}
                 style={{ padding: '9px 18px', borderRadius: 10, background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: addMemory.isPending || (!description.trim() && !file) ? 0.55 : 1 }}
               >
-                {addMemory.isPending ? `Uploading ${progress ? `${progress}%` : ''}` : 'Add Memory'}
+                {addMemory.isPending ? (
+                  uploadStage === 'compressing'
+                    ? `Optimizing ${progress}%…`
+                    : `Uploading ${progress}%…`
+                ) : 'Add Memory'}
               </button>
             </div>
-            {file && <div style={{ marginTop: 8, fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>{file.name}</div>}
+            {addMemory.isPending && (
+              <div style={{ marginTop: 10 }}>
+                <div style={{ width: '100%', height: 4, background: 'hsl(var(--muted))', borderRadius: 2, overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      width: `${progress}%`,
+                      height: '100%',
+                      background: uploadStage === 'compressing' ? '#06b6d4' : 'hsl(var(--primary))',
+                      transition: 'width 0.25s ease',
+                    }}
+                  />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: uploadStage === 'compressing' ? '#06b6d4' : 'hsl(var(--muted-foreground))', marginTop: 4, fontWeight: 600 }}>
+                  <span>{uploadStage === 'compressing' ? '⚡ VME Optimizing media…' : '⬆ Uploading to cloud…'}</span>
+                  <span>{progress}%</span>
+                </div>
+              </div>
+            )}
+            {file && !addMemory.isPending && <div style={{ marginTop: 8, fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>{file.name}</div>}
           </div>
         </Card>
       )}
@@ -4528,6 +5067,368 @@ const ResultTab: React.FC<{
             <div style={{ display: 'flex', justifyContent: 'space-between' }}><span style={{ color: 'hsl(var(--muted-foreground))' }}>Players</span><span style={{ fontWeight: 600 }}>{members.length}</span></div>
           </div>
         </div>
+      </Card>
+    </div>
+  );
+};
+
+// ─── MatchRulesTab ─────────────────────────────────────────────────────────────
+
+const MatchRulesTab: React.FC<{
+  game: GameRow;
+  canManageRules: boolean;
+  isSuperAdmin: boolean;
+  qc: ReturnType<typeof useQueryClient>;
+}> = ({ game, canManageRules, isSuperAdmin, qc }) => {
+  const initialRules = React.useMemo(() => parseVillageRules(game.rules_summary), [game.rules_summary]);
+  const [rules, setRules] = React.useState<VillageRulesConfig>(initialRules);
+  const [hasChanges, setHasChanges] = React.useState(false);
+
+  React.useEffect(() => {
+    setRules(parseVillageRules(game.rules_summary));
+    setHasChanges(false);
+  }, [game.rules_summary]);
+
+  const updateRule = (updater: (prev: VillageRulesConfig) => VillageRulesConfig) => {
+    setRules(prev => {
+      const next = updater(prev);
+      setHasChanges(true);
+      return next;
+    });
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const serialized = serializeVillageRules(rules);
+      const { error } = await supabase
+        .from('games')
+        .update({ rules_summary: serialized })
+        .eq('id', game.id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['games'] });
+      setHasChanges(false);
+      toast.success('Village rules saved successfully!');
+    },
+    onError: (e) => toast.error(e instanceof Error ? e.message : 'Failed to save rules'),
+  });
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Header & Save Bar */}
+      <Card style={{ padding: '16px 18px', background: 'hsl(var(--card))' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <span style={{ fontSize: 24 }}>🌾</span>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>Village Rules & Customizations</h3>
+              <p style={{ margin: 0, fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>
+                Adjust local festival rules live. Changes apply immediately to scoring & timer logic.
+              </p>
+            </div>
+          </div>
+          {canManageRules && (
+            <button
+              onClick={() => saveMutation.mutate()}
+              disabled={saveMutation.isPending || !hasChanges}
+              style={{
+                display: 'flex', alignItems: 'center', gap: 6, padding: '9px 18px',
+                borderRadius: 10, border: 'none', cursor: hasChanges ? 'pointer' : 'default',
+                background: hasChanges ? 'hsl(var(--primary))' : 'hsl(var(--muted))',
+                color: hasChanges ? 'hsl(var(--primary-foreground))' : 'hsl(var(--muted-foreground))',
+                fontWeight: 800, fontSize: 13, transition: 'all .15s',
+              }}
+            >
+              {saveMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : '💾'} Save Rules {hasChanges ? '(Unsaved)' : ''}
+            </button>
+          )}
+        </div>
+      </Card>
+
+      {/* Presets Profile Selector */}
+      {canManageRules && (
+        <Card style={{ padding: '14px 18px' }}>
+          <Field label="Quick Load Rule Preset">
+            <select
+              style={selectStyle}
+              value={rules.preset}
+              onChange={e => {
+                const selectedKey = e.target.value;
+                const presetData = VILLAGE_RULE_PRESETS[selectedKey];
+                if (presetData?.config) {
+                  updateRule(prev => ({
+                    ...prev,
+                    ...presetData.config,
+                    preset: selectedKey as any,
+                  }));
+                }
+              }}
+            >
+              {Object.entries(VILLAGE_RULE_PRESETS).map(([key, item]) => (
+                <option key={key} value={key}>{item.label} — {item.description}</option>
+              ))}
+            </select>
+          </Field>
+        </Card>
+      )}
+
+      {/* Cricket Specific Rules */}
+      {game.game_type === 'cricket' && (
+        <Card style={{ padding: '16px 18px' }}>
+          <h4 style={{ margin: '0 0 14px', fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
+            🏏 Cricket Village Rules
+          </h4>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+            <Field label="Balls Per Over">
+              <select
+                disabled={!canManageRules}
+                style={selectStyle}
+                value={rules.cricket?.ballsPerOver ?? 6}
+                onChange={e => updateRule(r => ({
+                  ...r,
+                  cricket: { ...(r.cricket ?? {}), ballsPerOver: Number(e.target.value) }
+                }))}
+              >
+                <option value="4">4 Balls / Over (Mini Box)</option>
+                <option value="5">5 Balls / Over (Village Box)</option>
+                <option value="6">6 Balls / Over (Standard)</option>
+                <option value="8">8 Balls / Over (Traditional)</option>
+              </select>
+            </Field>
+
+            <Field label="Solo Batting (Last Man Standing)">
+              <select
+                disabled={!canManageRules}
+                style={selectStyle}
+                value={rules.cricket?.lastManStanding ? 'yes' : 'no'}
+                onChange={e => updateRule(r => ({
+                  ...r,
+                  cricket: { ...(r.cricket ?? {}), lastManStanding: e.target.value === 'yes' }
+                }))}
+              >
+                <option value="no">Disabled (Standard - 2 Batters required)</option>
+                <option value="yes">Enabled (1 Player can bat alone till all out)</option>
+              </select>
+            </Field>
+
+            <Field label="Consecutive Wide Rule">
+              <select
+                disabled={!canManageRules}
+                style={selectStyle}
+                value={rules.cricket?.consecutiveWideLimit ?? 0}
+                onChange={e => updateRule(r => ({
+                  ...r,
+                  cricket: {
+                    ...(r.cricket ?? {}),
+                    consecutiveWideLimit: Number(e.target.value),
+                    consecutiveWideAction: Number(e.target.value) > 0 ? 'penalty_point' : 'none'
+                  }
+                }))}
+              >
+                <option value="0">Standard (No consecutive limit)</option>
+                <option value="2">2 Continuous Wides = 1 Penalty Point</option>
+                <option value="3">3 Continuous Wides = 1 Penalty Point</option>
+              </select>
+            </Field>
+
+            <Field label="Leg Byes">
+              <select
+                disabled={!canManageRules}
+                style={selectStyle}
+                value={rules.cricket?.allowLegByes !== false ? 'yes' : 'no'}
+                onChange={e => updateRule(r => ({
+                  ...r,
+                  cricket: { ...(r.cricket ?? {}), allowLegByes: e.target.value === 'yes' }
+                }))}
+              >
+                <option value="yes">Allowed (Official)</option>
+                <option value="no">Bat-Only (No Leg Byes - Gully Rule)</option>
+              </select>
+            </Field>
+
+            <Field label="Wide Re-Bowl">
+              <select
+                disabled={!canManageRules}
+                style={selectStyle}
+                value={rules.cricket?.wideReball !== false ? 'yes' : 'no'}
+                onChange={e => updateRule(r => ({
+                  ...r,
+                  cricket: { ...(r.cricket ?? {}), wideReball: e.target.value === 'yes' }
+                }))}
+              >
+                <option value="yes">Re-Bowl Wide (Official)</option>
+                <option value="no">1 Run, No Re-Bowl (Quick Box)</option>
+              </select>
+            </Field>
+          </div>
+        </Card>
+      )}
+
+      {/* Kabaddi Specific Rules */}
+      {game.game_type === 'kabaddi' && (
+        <Card style={{ padding: '16px 18px' }}>
+          <h4 style={{ margin: '0 0 14px', fontSize: 14, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6 }}>
+            🤼 Kabaddi Village Rules
+          </h4>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+            <Field label="Players Per Team (Court Strength)">
+              <Input
+                disabled={!canManageRules}
+                type="number"
+                min={1}
+                max={50}
+                placeholder="e.g. 7, 8, 10"
+                value={rules.kabaddi?.playersPerTeam ?? ''}
+                onChange={e => {
+                  const val = Number(e.target.value);
+                  updateRule(r => ({
+                    ...r,
+                    kabaddi: { ...(r.kabaddi ?? {}), playersPerTeam: val > 0 ? val : undefined }
+                  }));
+                }}
+              />
+            </Field>
+
+            <Field label="Raid Timer Duration">
+              <select
+                disabled={!canManageRules}
+                style={selectStyle}
+                value={rules.kabaddi?.raidTimerSeconds ?? 30}
+                onChange={e => updateRule(r => ({
+                  ...r,
+                  kabaddi: { ...(r.kabaddi ?? {}), raidTimerSeconds: Number(e.target.value) }
+                }))}
+              >
+                <option value="0">0s / Unlimited (No Timer / Free Raid)</option>
+                <option value="15">15 Seconds (Lightning Raid)</option>
+                <option value="20">20 Seconds (Village Quick)</option>
+                <option value="25">25 Seconds</option>
+                <option value="30">30 Seconds (Standard PKL)</option>
+                <option value="45">45 Seconds</option>
+              </select>
+            </Field>
+
+            <Field label="Bonus Point Line">
+              <select
+                disabled={!canManageRules}
+                style={selectStyle}
+                value={rules.kabaddi?.bonusPointEnabled !== false ? 'yes' : 'no'}
+                onChange={e => updateRule(r => ({
+                  ...r,
+                  kabaddi: { ...(r.kabaddi ?? {}), bonusPointEnabled: e.target.value === 'yes' }
+                }))}
+              >
+                <option value="yes">Enabled (Bonus line active)</option>
+                <option value="no">Disabled (Mud Ground - Touches only, No Bonus Point)</option>
+              </select>
+            </Field>
+
+            <Field label="Super Tackle Threshold">
+              <select
+                disabled={!canManageRules}
+                style={selectStyle}
+                value={rules.kabaddi?.superTackleEnabled === false ? 'disabled' : String(rules.kabaddi?.superTackleDefenders ?? 3)}
+                onChange={e => {
+                  const val = e.target.value;
+                  if (val === 'disabled') {
+                    updateRule(r => ({ ...r, kabaddi: { ...(r.kabaddi ?? {}), superTackleEnabled: false } }));
+                  } else {
+                    updateRule(r => ({ ...r, kabaddi: { ...(r.kabaddi ?? {}), superTackleEnabled: true, superTackleDefenders: Number(val) } }));
+                  }
+                }}
+              >
+                <option value="2">2 or fewer defenders</option>
+                <option value="3">3 or fewer defenders (Standard)</option>
+                <option value="disabled">Disabled (No Super Tackle)</option>
+              </select>
+            </Field>
+
+            <Field label="Do-or-Die Raid (Empty Raids)">
+              <select
+                disabled={!canManageRules}
+                style={selectStyle}
+                value={
+                  rules.kabaddi?.doOrDieEnabled === false
+                    ? 'disabled'
+                    : String(rules.kabaddi?.doOrDieThreshold ?? 2)
+                }
+                onChange={e => {
+                  const val = e.target.value;
+                  if (val === 'disabled') {
+                    updateRule(r => ({
+                      ...r,
+                      kabaddi: { ...(r.kabaddi ?? {}), doOrDieEnabled: false }
+                    }));
+                  } else {
+                    updateRule(r => ({
+                      ...r,
+                      kabaddi: {
+                        ...(r.kabaddi ?? {}),
+                        doOrDieEnabled: true,
+                        doOrDieThreshold: Number(val) as 2 | 3
+                      }
+                    }));
+                  }
+                }}
+              >
+                <option value="2">2 Empty Raids → 3rd is Do-or-Die (Standard)</option>
+                <option value="3">3 Empty Raids → 4th is Do-or-Die (Village Extended)</option>
+                <option value="disabled">Disabled (Free Raids, No DOD)</option>
+              </select>
+            </Field>
+          </div>
+        </Card>
+      )}
+
+      {/* Match Control Permissions Delegation (Visible to Admins / Managers) */}
+      {(isSuperAdmin || canManageRules) && (
+        <Card style={{ padding: '16px 18px', background: 'hsl(var(--muted) / 0.3)', border: '1px dashed hsl(var(--border))' }}>
+          <div style={{ fontSize: 12, fontWeight: 800, color: 'hsl(var(--foreground))', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            🔑 Match Control Permissions Delegation
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 10 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: canManageRules ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
+              <input
+                disabled={!canManageRules}
+                type="checkbox"
+                checked={rules.delegation?.canAdminEditRules ?? false}
+                onChange={e => updateRule(r => ({
+                  ...r,
+                  delegation: { ...(r.delegation ?? {}), canAdminEditRules: e.target.checked }
+                }))}
+                style={{ width: 16, height: 16 }}
+              />
+              Allow Match Admins to Edit Rules Live
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, cursor: canManageRules ? 'pointer' : 'not-allowed', fontWeight: 600 }}>
+              <input
+                disabled={!canManageRules}
+                type="checkbox"
+                checked={rules.delegation?.canAdminAdjustScoreDirectly ?? false}
+                onChange={e => updateRule(r => ({
+                  ...r,
+                  delegation: { ...(r.delegation ?? {}), canAdminAdjustScoreDirectly: e.target.checked }
+                }))}
+                style={{ width: 16, height: 16 }}
+              />
+              Allow Match Admins Direct Score Overrides (+/-)
+            </label>
+          </div>
+        </Card>
+      )}
+
+      {/* Ground Notes / Custom rules */}
+      <Card style={{ padding: '16px 18px' }}>
+        <Field label="Local Ground Notes & Special Rules">
+          <Textarea
+            disabled={!canManageRules}
+            rows={3}
+            placeholder="e.g. Mud boundary line touches count as out, trees are dead ball..."
+            value={rules.customNotes ?? ''}
+            onChange={e => updateRule(r => ({ ...r, customNotes: e.target.value }))}
+          />
+        </Field>
       </Card>
     </div>
   );

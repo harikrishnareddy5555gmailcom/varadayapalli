@@ -134,6 +134,7 @@ export function CricketMatchPage(props: Props) {
       />
 
       <CricketScoreControls
+        game={props.game}
         canScores={props.canScores}
         isOngoing={props.game.status === 'ongoing'}
         scoreboardReady={props.scoreboardReady}

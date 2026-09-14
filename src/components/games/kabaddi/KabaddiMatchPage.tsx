@@ -6,6 +6,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { supabase } from '@/lib/supabase';
 import { playWarningBeep, playBuzzer, playFanfare, playOutSound, playScoreDing, setSoundEnabled, isSoundEnabled } from '@/lib/gameSoundEngine';
 import { generateMatchShareCard } from '@/lib/shareCardGenerator';
+import { parseVillageRules } from '@/types/villageGamesRules';
 
 type GameRow = {
   id: string;
@@ -13,6 +14,8 @@ type GameRow = {
   venue: string | null;
   status: 'planned' | 'ongoing' | 'completed';
   target_score: number | null;
+  rules_summary?: string | null;
+  max_players_per_team?: number | null;
 };
 
 type TeamRow = {
@@ -205,7 +208,7 @@ export function KabaddiMatchPage({
     const ptsStr = pts > 0 ? `+${pts}` : `${pts}`;
     let rawDesc = (latest.description || formatEventType(latest.score_type)).trim();
     // Strip leading duplicate point strings like "+1 " or "+2 "
-    rawDesc = rawDesc.replace(/^[\+\-]?\d+\s*/i, '').trim();
+    rawDesc = rawDesc.replace(/^[+-]?\d+\s*/i, '').trim();
     if (!rawDesc) rawDesc = formatEventType(latest.score_type);
 
     const label = `⚡ ${teamName} (${ptsStr} Pts) · ${rawDesc}`;
@@ -269,8 +272,12 @@ export function KabaddiMatchPage({
     return counts;
   }, [scores, teams]);
 
+  // Calculate Kabaddi Raid Timer & Rules based on configured village rules
+  const villageRules = React.useMemo(() => parseVillageRules(game.rules_summary), [game.rules_summary]);
+  const doOrDieThreshold = villageRules.kabaddi?.doOrDieThreshold ?? 2;
+  const doOrDieEnabled = villageRules.kabaddi?.doOrDieEnabled !== false;
   const activeTeamEmptyCount = selectedTeamId ? (consecutiveEmptyRaids.get(selectedTeamId) ?? 0) : 0;
-  const isDoOrDieRaid = activeTeamEmptyCount >= 2;
+  const isDoOrDieRaid = doOrDieEnabled && activeTeamEmptyCount >= doOrDieThreshold;
 
   // ⏱️ Phase 3: Match Period Switcher (1st Half / Halftime / 2nd Half / Extra Time)
   const [matchPeriod, setMatchPeriod] = React.useState<'1st_half' | 'halftime' | '2nd_half' | 'extra_time'>('1st_half');
@@ -283,9 +290,9 @@ export function KabaddiMatchPage({
     return () => window.clearInterval(intervalId);
   }, [kabaddiState?.raid_timer_is_active, kabaddiState?.raid_timer_started_at]);
 
-  // Calculate 30-second Kabaddi Raid Timer for TV Overlay and Broadcast
+  const defaultRaidSeconds = villageRules.kabaddi?.raidTimerSeconds ?? 30;
   const currentNow = kabaddiState?.raid_timer_is_active ? Math.max(now || 0, localClock) : (now || Date.now());
-  const raidDuration = kabaddiState?.raid_timer_duration_seconds ?? 30;
+  const raidDuration = kabaddiState?.raid_timer_duration_seconds ?? defaultRaidSeconds;
   const raidStartedAt = kabaddiState?.raid_timer_started_at ? new Date(kabaddiState.raid_timer_started_at).getTime() : null;
   const raidElapsed = kabaddiState?.raid_timer_is_active && raidStartedAt ? Math.max(0, Math.floor((currentNow - raidStartedAt) / 1000)) : 0;
   const raidSecondsLeft = kabaddiState?.raid_timer_is_active
@@ -466,6 +473,7 @@ export function KabaddiMatchPage({
           now={now}
           isDoOrDieRaid={isDoOrDieRaid}
           activeTeamEmptyCount={activeTeamEmptyCount}
+          doOrDieThreshold={doOrDieThreshold}
         />
       )}
 
@@ -1489,6 +1497,7 @@ function KabaddiQuickHub({
   now: _now,
   isDoOrDieRaid,
   activeTeamEmptyCount,
+  doOrDieThreshold,
 }: {
   game?: GameRow;
   onStartMatch?: () => void;
@@ -1505,19 +1514,45 @@ function KabaddiQuickHub({
   now: number;
   isDoOrDieRaid: boolean;
   activeTeamEmptyCount: number;
+  doOrDieThreshold?: number;
 }) {
   const [localNow, setLocalNow] = React.useState(() => Date.now());
   const [localPatch, setLocalPatch] = React.useState<Partial<KabaddiStateRow> | null>(null);
   const [validationError, setValidationError] = React.useState('');
 
   // 🌾 Village Match Custom Rules State
-  const [enableDoOrDie, setEnableDoOrDie] = React.useState(true);
+  const configuredVillageRules = React.useMemo(() => parseVillageRules(game?.rules_summary), [game?.rules_summary]);
+  const defaultRaidTimerSec = configuredVillageRules.kabaddi?.raidTimerSeconds ?? 30;
+  const superTackleThreshold = configuredVillageRules.kabaddi?.superTackleDefenders ?? 3;
+  const currentDoOrDieThreshold = (doOrDieThreshold ?? configuredVillageRules.kabaddi?.doOrDieThreshold ?? 2) as 2 | 3;
+
+  const [enableDoOrDie, setEnableDoOrDie] = React.useState(() => configuredVillageRules.kabaddi?.doOrDieEnabled !== false);
+  const [localDoOrDieThreshold, setLocalDoOrDieThreshold] = React.useState<2 | 3>(currentDoOrDieThreshold);
   const [enablePlayerRevival, setEnablePlayerRevival] = React.useState(true);
-  const [enableBonus, setEnableBonus] = React.useState(true);
+  const [enableBonus, setEnableBonus] = React.useState(() => configuredVillageRules.kabaddi?.bonusPointEnabled !== false);
   const [enableSuperTackle, setEnableSuperTackle] = React.useState(true);
   const [enableAllOutExtraPoints, setEnableAllOutExtraPoints] = React.useState(true);
   const [autoSwitchTeam, setAutoSwitchTeam] = React.useState(true);
   const [showRulesConfig, setShowRulesConfig] = React.useState(false);
+  const [manualPointsDraft, setManualPointsDraft] = React.useState('');
+
+  const saveVillageRulesLive = async (patch: Partial<VillageKabaddiRules>) => {
+    if (!game?.id) return;
+    try {
+      const currentConfig = parseVillageRules(game.rules_summary);
+      const updatedConfig: VillageRulesConfig = {
+        ...currentConfig,
+        kabaddi: {
+          ...(currentConfig.kabaddi ?? {}),
+          ...patch,
+        },
+      };
+      await supabase.from('games').update({ rules_summary: serializeVillageRules(updatedConfig) }).eq('id', game.id);
+      toast.success('⚙️ Village rules synced live to match!');
+    } catch (e) {
+      console.error('Failed to sync live village rules:', e);
+    }
+  };
 
   // ⏱️ Phase 3 & 4: Match Period & Timeout State
   const [matchPeriod, setMatchPeriod] = React.useState<'1st_half' | 'halftime' | '2nd_half' | 'extra_time'>('1st_half');
@@ -1644,7 +1679,7 @@ function KabaddiQuickHub({
     if (game?.status === 'planned') {
       onStartMatch?.();
     }
-    const remaining = secondsLeft > 0 ? secondsLeft : 30;
+    const remaining = secondsLeft > 0 ? secondsLeft : defaultRaidTimerSec;
     applyPatch({
       raid_timer_duration_seconds: remaining,
       raid_timer_paused_remaining_seconds: remaining,
@@ -1670,8 +1705,8 @@ function KabaddiQuickHub({
   // "New Raid" = reset timer + clear current raider so next one can be tapped
   const newRaid = () => {
     applyPatch({
-      raid_timer_duration_seconds: 30,
-      raid_timer_paused_remaining_seconds: 30,
+      raid_timer_duration_seconds: defaultRaidTimerSec,
+      raid_timer_paused_remaining_seconds: defaultRaidTimerSec,
       raid_timer_started_at: null,
       raid_timer_is_active: false,
       current_raider_member_id: null,
@@ -1683,11 +1718,11 @@ function KabaddiQuickHub({
     if (game?.status === 'planned') {
       onStartMatch?.();
     }
-    // Select raider AND immediately start the 30s timer
+    // Select raider AND immediately start the configured raid timer
     const patch: Partial<KabaddiStateRow> = {
       current_raider_member_id: memberId,
-      raid_timer_duration_seconds: 30,
-      raid_timer_paused_remaining_seconds: 30,
+      raid_timer_duration_seconds: defaultRaidTimerSec,
+      raid_timer_paused_remaining_seconds: defaultRaidTimerSec,
       raid_timer_started_at: new Date().toISOString(),
       raid_timer_is_active: true,
     };
@@ -1890,8 +1925,8 @@ function KabaddiQuickHub({
             ⚙️ Village Rules ({enablePlayerRevival ? 'Revival' : 'Points Only'})
           </button>
           {enableDoOrDie && activeTeamEmptyCount > 0 && (
-            <span style={{ fontSize: 10, fontWeight: 900, color: activeTeamEmptyCount >= 2 ? '#fca5a5' : '#fef08a', background: activeTeamEmptyCount >= 2 ? 'rgba(239,68,68,0.2)' : 'rgba(234,179,8,0.15)', padding: '2px 8px', borderRadius: 6, border: `1px solid ${activeTeamEmptyCount >= 2 ? '#ef4444' : '#eab308'}` }}>
-              {activeTeamEmptyCount >= 2 ? '🚨 DO-OR-DIE RAID' : `Empty Raids: ${activeTeamEmptyCount}/2`}
+            <span style={{ fontSize: 10, fontWeight: 900, color: activeTeamEmptyCount >= localDoOrDieThreshold ? '#fca5a5' : '#fef08a', background: activeTeamEmptyCount >= localDoOrDieThreshold ? 'rgba(239,68,68,0.2)' : 'rgba(234,179,8,0.15)', padding: '2px 8px', borderRadius: 6, border: `1px solid ${activeTeamEmptyCount >= localDoOrDieThreshold ? '#ef4444' : '#eab308'}` }}>
+              {activeTeamEmptyCount >= localDoOrDieThreshold ? '🚨 DO-OR-DIE RAID' : `Empty Raids: ${activeTeamEmptyCount}/${localDoOrDieThreshold}`}
             </span>
           )}
         </div>
@@ -1937,31 +1972,70 @@ function KabaddiQuickHub({
 
       {/* ── VILLAGE MATCH RULES CONFIGURATOR PANEL ── */}
       {showRulesConfig && (
-        <div style={{ padding: '12px 16px', background: 'rgba(0,0,0,0.5)', borderBottom: '1px solid rgba(255,255,255,0.1)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
-            <input type="checkbox" checked={enableDoOrDie} onChange={e => setEnableDoOrDie(e.target.checked)} style={{ width: 15, height: 15 }} />
-            🚨 Do-or-Die Raids
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
-            <input type="checkbox" checked={enablePlayerRevival} onChange={e => setEnablePlayerRevival(e.target.checked)} style={{ width: 15, height: 15 }} />
-            🔄 Player Revival (FIFO)
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
-            <input type="checkbox" checked={enableBonus} onChange={e => setEnableBonus(e.target.checked)} style={{ width: 15, height: 15 }} />
-            🎁 Bonus Line
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
-            <input type="checkbox" checked={enableSuperTackle} onChange={e => setEnableSuperTackle(e.target.checked)} style={{ width: 15, height: 15 }} />
-            💥 Super Tackle (+2)
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#93c5fd', fontWeight: 800, cursor: 'pointer' }}>
-            <input type="checkbox" checked={enableAllOutExtraPoints} onChange={e => setEnableAllOutExtraPoints(e.target.checked)} style={{ width: 15, height: 15 }} />
-            ⚡ All-Out (+2 Lona Points)
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#86efac', fontWeight: 800, cursor: 'pointer' }}>
-            <input type="checkbox" checked={autoSwitchTeam} onChange={e => setAutoSwitchTeam(e.target.checked)} style={{ width: 15, height: 15 }} />
-            🤖 Auto Team Switch on Raid End
-          </label>
+        <div style={{ padding: '14px 16px', background: 'rgba(0,0,0,0.6)', borderBottom: '1px solid rgba(255,255,255,0.15)', display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 10 }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
+              <input type="checkbox" checked={enableDoOrDie} onChange={e => { setEnableDoOrDie(e.target.checked); saveVillageRulesLive({ doOrDieEnabled: e.target.checked }); }} style={{ width: 15, height: 15 }} />
+              🚨 Do-or-Die Raids
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
+              <input type="checkbox" checked={enablePlayerRevival} onChange={e => setEnablePlayerRevival(e.target.checked)} style={{ width: 15, height: 15 }} />
+              🔄 Player Revival (FIFO)
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
+              <input type="checkbox" checked={enableBonus} onChange={e => { setEnableBonus(e.target.checked); saveVillageRulesLive({ bonusPointEnabled: e.target.checked }); }} style={{ width: 15, height: 15 }} />
+              🎁 Bonus Line
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#cbd5e1', fontWeight: 800, cursor: 'pointer' }}>
+              <input type="checkbox" checked={enableSuperTackle} onChange={e => { setEnableSuperTackle(e.target.checked); saveVillageRulesLive({ superTackleEnabled: e.target.checked }); }} style={{ width: 15, height: 15 }} />
+              💥 Super Tackle (+2)
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#93c5fd', fontWeight: 800, cursor: 'pointer' }}>
+              <input type="checkbox" checked={enableAllOutExtraPoints} onChange={e => setEnableAllOutExtraPoints(e.target.checked)} style={{ width: 15, height: 15 }} />
+              ⚡ All-Out (+2 Lona Points)
+            </label>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 11, color: '#86efac', fontWeight: 800, cursor: 'pointer' }}>
+              <input type="checkbox" checked={autoSwitchTeam} onChange={e => setAutoSwitchTeam(e.target.checked)} style={{ width: 15, height: 15 }} />
+              🤖 Auto Team Switch on Raid End
+            </label>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10, paddingTop: 10, borderTop: '1px dashed rgba(255,255,255,0.1)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: 10, color: '#fdba74', fontWeight: 800 }}>🚨 Empty Raids Before DOD</span>
+              <select
+                value={localDoOrDieThreshold}
+                onChange={e => {
+                  const val = Number(e.target.value) as 2 | 3;
+                  setLocalDoOrDieThreshold(val);
+                  saveVillageRulesLive({ doOrDieThreshold: val, doOrDieEnabled: enableDoOrDie });
+                }}
+                style={{ padding: '6px 10px', borderRadius: 8, background: '#1e1e2e', color: '#fff', border: '1px solid rgba(255,255,255,0.2)', fontSize: 11, fontWeight: 700 }}
+              >
+                <option value={2}>2 Empty Raids → 3rd DOD (Standard)</option>
+                <option value={3}>3 Empty Raids → 4th DOD (Extended)</option>
+              </select>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              <span style={{ fontSize: 10, color: '#fdba74', fontWeight: 800 }}>⏱️ Raid Timer Duration</span>
+              <select
+                value={defaultRaidTimerSec}
+                onChange={e => {
+                  const sec = Number(e.target.value);
+                  saveVillageRulesLive({ raidTimerSeconds: sec });
+                }}
+                style={{ padding: '6px 10px', borderRadius: 8, background: '#1e1e2e', color: '#fff', border: '1px solid rgba(255,255,255,0.2)', fontSize: 11, fontWeight: 700 }}
+              >
+                <option value={0}>0s (Unlimited / No Timer)</option>
+                <option value={15}>15s (Lightning)</option>
+                <option value={20}>20s (Village Quick)</option>
+                <option value={25}>25s</option>
+                <option value={30}>30s (PKL Standard)</option>
+                <option value={45}>45s</option>
+              </select>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1983,7 +2057,7 @@ function KabaddiQuickHub({
                   DO-OR-DIE RAID ACTIVE!
                 </div>
                 <div style={{ fontSize: 10, color: '#fecaca', fontWeight: 700 }}>
-                  2 consecutive empty raids recorded. Raider MUST score or is OUT!
+                  {localDoOrDieThreshold} consecutive empty raids recorded. Raider MUST score or is OUT!
                 </div>
               </div>
             </div>
@@ -2022,6 +2096,121 @@ function KabaddiQuickHub({
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* ── DIRECT MANUAL SCORE ENTRY (WRITE BY HAND OR TAP) ── */}
+        <div style={{
+          padding: '10px 14px',
+          borderRadius: 14,
+          background: 'rgba(255,255,255,0.04)',
+          border: '1px solid rgba(255,255,255,0.1)',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
+            <span style={{ fontSize: 10, fontWeight: 900, color: '#fed7aa', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
+              ✍️ Direct Points Override ({selectedTeam?.name ?? 'Selected Team'})
+            </span>
+            <span style={{ fontSize: 9, color: '#94a3b8' }}>Instant tap or type with hands</span>
+          </div>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+            {[1, 2, 3, 5, -1].map(pts => (
+              <button
+                key={pts}
+                type="button"
+                disabled={pending}
+                onClick={() => {
+                  if (game?.status === 'planned') onStartMatch?.();
+                  onAction(selectedTeamId, {
+                    label: pts > 0 ? `+${pts} Quick Point${pts > 1 ? 's' : ''}` : `-1 Point Correction`,
+                    points: pts,
+                    type: 'points',
+                    color: pts > 0 ? '#22c55e' : '#ef4444',
+                  });
+                }}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  border: `1px solid ${pts > 0 ? 'rgba(34,197,94,0.4)' : 'rgba(239,68,68,0.4)'}`,
+                  background: pts > 0 ? 'rgba(34,197,94,0.15)' : 'rgba(239,68,68,0.15)',
+                  color: pts > 0 ? '#86efac' : '#fca5a5',
+                  fontWeight: 950,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                  transition: 'all .1s',
+                }}
+              >
+                {pts > 0 ? `+${pts}` : pts}
+              </button>
+            ))}
+
+            {/* Hand-written point input */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flex: 1, minWidth: 140 }}>
+              <input
+                type="number"
+                placeholder="✍️ Type points..."
+                value={manualPointsDraft}
+                onChange={e => setManualPointsDraft(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && manualPointsDraft.trim()) {
+                    const num = Number(manualPointsDraft);
+                    if (!isNaN(num) && num !== 0) {
+                      if (game?.status === 'planned') onStartMatch?.();
+                      onAction(selectedTeamId, {
+                        label: num > 0 ? `+${num} Points (Hand Entry)` : `${num} Points (Hand Adjustment)`,
+                        points: num,
+                        type: 'points',
+                        color: num > 0 ? '#22c55e' : '#ef4444',
+                      });
+                      setManualPointsDraft('');
+                    }
+                  }
+                }}
+                style={{
+                  width: 90,
+                  padding: '6px 8px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  background: 'rgba(0,0,0,0.4)',
+                  color: '#fff',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  textAlign: 'center',
+                }}
+              />
+              <button
+                type="button"
+                disabled={!manualPointsDraft.trim() || pending}
+                onClick={() => {
+                  const num = Number(manualPointsDraft);
+                  if (!isNaN(num) && num !== 0) {
+                    if (game?.status === 'planned') onStartMatch?.();
+                    onAction(selectedTeamId, {
+                      label: num > 0 ? `+${num} Points (Hand Entry)` : `${num} Points (Hand Adjustment)`,
+                      points: num,
+                      type: 'points',
+                      color: num > 0 ? '#22c55e' : '#ef4444',
+                    });
+                    setManualPointsDraft('');
+                  }
+                }}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 8,
+                  border: '1px solid rgba(34,197,94,0.5)',
+                  background: 'rgba(34,197,94,0.25)',
+                  color: '#86efac',
+                  fontWeight: 900,
+                  fontSize: 11,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                ✓ Add
+              </button>
+            </div>
           </div>
         </div>
 
@@ -2279,20 +2468,22 @@ function KabaddiQuickHub({
                 </div>
 
                 {/* Toggles: Bonus + Raider caught */}
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                  <button onClick={() => setBonusPoint(!bonusPoint)}
-                    style={{
-                      padding: '10px 8px', borderRadius: 12, cursor: 'pointer',
-                      border: bonusPoint ? '2px solid #22c55e' : '1.5px solid rgba(255,255,255,0.1)',
-                      background: bonusPoint ? 'rgba(34,197,94,0.18)' : 'rgba(255,255,255,0.03)',
-                      color: bonusPoint ? '#86efac' : '#64748b',
-                      fontWeight: 900, fontSize: 12, transition: 'all .12s',
-                      display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
-                    }}
-                  >
-                    <span>🎁 Bonus</span>
-                    <span style={{ fontSize: 9, opacity: 0.8 }}>{bonusPoint ? '✓ +1 pt' : 'Crossed baulk?'}</span>
-                  </button>
+                <div style={{ display: 'grid', gridTemplateColumns: enableBonus ? '1fr 1fr' : '1fr', gap: 8 }}>
+                  {enableBonus && (
+                    <button onClick={() => setBonusPoint(!bonusPoint)}
+                      style={{
+                        padding: '10px 8px', borderRadius: 12, cursor: 'pointer',
+                        border: bonusPoint ? '2px solid #22c55e' : '1.5px solid rgba(255,255,255,0.1)',
+                        background: bonusPoint ? 'rgba(34,197,94,0.18)' : 'rgba(255,255,255,0.03)',
+                        color: bonusPoint ? '#86efac' : '#64748b',
+                        fontWeight: 900, fontSize: 12, transition: 'all .12s',
+                        display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2,
+                      }}
+                    >
+                      <span>🎁 Bonus</span>
+                      <span style={{ fontSize: 9, opacity: 0.8 }}>{bonusPoint ? '✓ +1 pt' : 'Crossed baulk?'}</span>
+                    </button>
+                  )}
                   <button onClick={() => setRaiderCaught(!raiderCaught)}
                     style={{
                       padding: '10px 8px', borderRadius: 12, cursor: 'pointer',
@@ -2329,7 +2520,7 @@ function KabaddiQuickHub({
                   <button onClick={() => setSuperTackle(true)}
                     style={{ padding: '12px 8px', borderRadius: 12, cursor: 'pointer', border: superTackle ? '2.5px solid #ea580c' : '1.5px solid rgba(255,255,255,0.1)', background: superTackle ? 'rgba(234,88,12,0.2)' : 'rgba(255,255,255,0.03)', color: superTackle ? '#fb923c' : '#64748b', fontWeight: 900, fontSize: 13, transition: 'all .12s', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
                     <span>💥 Super Tackle</span>
-                    <span style={{ fontSize: 10, opacity: 0.8 }}>+2 pts (≤3 def)</span>
+                    <span style={{ fontSize: 10, opacity: 0.8 }}>+2 pts (≤{superTackleThreshold} def)</span>
                   </button>
                 </div>
               </div>

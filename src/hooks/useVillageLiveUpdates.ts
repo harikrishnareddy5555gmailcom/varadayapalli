@@ -15,7 +15,7 @@ type LiveTableConfig = {
   queryPrefixes: string[];
 };
 
-const FAST_REFRESH_MS = 15_000;
+const FAST_REFRESH_MS = 60_000;
 
 const REALTIME_MANAGED_KEYS = new Set([
   'games',
@@ -315,14 +315,15 @@ export const useVillageLiveUpdates = () => {
   useEffect(() => {
     if (!user) return;
 
-    channelsRef.current.forEach((channel) => {
-      supabase.removeChannel(channel);
+    channelsRef.current.forEach((ch) => {
+      supabase.removeChannel(ch);
     });
     channelsRef.current = [];
 
-    liveConfigs.forEach((config) => {
-      const channel = supabase.channel(config.channelName);
+    const channelName = villageId ? `live:all:${villageId}` : 'live:all:global';
+    const channel = supabase.channel(channelName);
 
+    liveConfigs.forEach((config) => {
       channel.on(
         'postgres_changes',
         {
@@ -421,7 +422,6 @@ export const useVillageLiveUpdates = () => {
             if (pollId) {
               const uId = String(newVote?.user_id ?? oldVote?.user_id ?? '');
 
-              // 1. Update 'all-votes' cache directly
               queryClient.setQueriesData<any[]>({ queryKey: ['all-votes'] }, (old = []) => {
                 if (payload.eventType === 'DELETE') {
                   return old.filter(v => !(v.poll_id === pollId && v.user_id === uId));
@@ -436,7 +436,6 @@ export const useVillageLiveUpdates = () => {
                 return old;
               });
 
-              // 2. Update 'my-votes' cache directly
               if (uId === user?.id) {
                 queryClient.setQueriesData<any[]>({ queryKey: ['my-votes'] }, (old = []) => {
                   if (payload.eventType === 'DELETE') {
@@ -453,7 +452,6 @@ export const useVillageLiveUpdates = () => {
                 });
               }
 
-              // Invalidate vote-details in background silently (works in place of active polling)
               queryClient.invalidateQueries({
                 queryKey: ['vote-details'],
                 refetchType: 'none'
@@ -462,27 +460,25 @@ export const useVillageLiveUpdates = () => {
             return;
           }
 
-          queryClient.refetchQueries({
+          queryClient.invalidateQueries({
             predicate: (query) => matchesQueryPrefix(query.queryKey, config.queryPrefixes),
-            type: 'active',
           });
         }
       );
-
-      channel.subscribe((status) => {
-        if (typeof window !== 'undefined') {
-          window.dispatchEvent(new CustomEvent('supabase-realtime-state', {
-            detail: { table: config.table, status }
-          }));
-        }
-      });
-      channelsRef.current.push(channel);
     });
 
+    channel.subscribe((status) => {
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('supabase-realtime-state', {
+          detail: { channel: channelName, status }
+        }));
+      }
+    });
+
+    channelsRef.current.push(channel);
+
     return () => {
-      channelsRef.current.forEach((channel) => {
-        supabase.removeChannel(channel);
-      });
+      supabase.removeChannel(channel);
       channelsRef.current = [];
     };
   }, [liveConfigs, queryClient, user, villageId]);
@@ -516,19 +512,9 @@ export const useVillageLiveUpdates = () => {
     };
 
     const intervalId = window.setInterval(refreshActiveData, FAST_REFRESH_MS);
-    const onVisibilityChange = () => {
-      if (!document.hidden) {
-        refreshActiveData();
-      }
-    };
-
-    window.addEventListener('focus', refreshActiveData);
-    document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       window.clearInterval(intervalId);
-      window.removeEventListener('focus', refreshActiveData);
-      document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [queryClient, statusFeatureAvailable, user]);
 };

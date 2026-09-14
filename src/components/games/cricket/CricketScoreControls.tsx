@@ -10,9 +10,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { CricketScoreAction, CricketSetupState, MemberRow, MutationState, SetCricketSetup, TeamRow } from './types';
+import { CricketScoreAction, CricketSetupState, GameRow, MemberRow, MutationState, SetCricketSetup, TeamRow } from './types';
+import { parseVillageRules } from '@/types/villageGamesRules';
 
 type Props = {
+  game?: GameRow;
   canScores: boolean;
   isOngoing: boolean;
   scoreboardReady: boolean;
@@ -129,8 +131,15 @@ export function CricketScoreControls(props: Props) {
 
   if (!canScores || !isOngoing) return null;
 
+  const villageRules = React.useMemo(() => parseVillageRules(props.game?.rules_summary), [props.game?.rules_summary]);
+  const allowLegByes = villageRules.cricket?.allowLegByes ?? true;
+
   const runActions = scoreActions.filter(action => ['run', 'four', 'six'].includes(action.type));
-  const extraActions = scoreActions.filter(action => ['wide', 'no_ball', 'bye', 'leg_bye'].includes(action.type));
+  const extraActions = scoreActions.filter(action => {
+    if (!['wide', 'no_ball', 'bye', 'leg_bye'].includes(action.type)) return false;
+    if (action.type === 'leg_bye' && !allowLegByes) return false;
+    return true;
+  });
   const visibleActions = activeGroup === 'runs' ? runActions : extraActions;
 
   const addManualBall = () => {
@@ -156,12 +165,14 @@ export function CricketScoreControls(props: Props) {
     setManualDescription('');
   };
 
+  const isSoloBatting = !!villageRules.cricket?.lastManStanding || (battingCandidates.length <= 1);
+
   const handleSaveSetupClick = () => {
     const errors: Record<string, string> = {};
     if (!cricketSetup.batting_team_id) errors.batting_team_id = 'Batting team is required';
     if (!cricketSetup.bowling_team_id) errors.bowling_team_id = 'Bowling team is required';
     if (!cricketSetup.striker_member_id) errors.striker_member_id = 'Striker is required';
-    if (!cricketSetup.non_striker_member_id) errors.non_striker_member_id = 'Non-striker is required';
+    if (!isSoloBatting && !cricketSetup.non_striker_member_id) errors.non_striker_member_id = 'Non-striker is required';
     if (!cricketSetup.bowler_member_id) errors.bowler_member_id = 'Bowler is required';
 
     setSetupErrors(errors);
@@ -383,7 +394,7 @@ export function CricketScoreControls(props: Props) {
                   if (e.target.value) setSetupErrors(prev => ({ ...prev, non_striker_member_id: '' }));
                 }}
               >
-                <option value="">Select non striker</option>
+                <option value="">{isSoloBatting ? 'None / Solo Batting (Last Man Standing)' : 'Select non striker'}</option>
                 {getPlayingMembers(cricketSetup.batting_team_id).filter(m => m.id !== cricketSetup.striker_member_id).map(m => <option key={m.id} value={m.id}>{m.member_name}</option>)}
               </select>
               {setupErrors.non_striker_member_id && <span style={{ fontSize: 11, color: 'hsl(var(--destructive))', fontWeight: 600 }}>{setupErrors.non_striker_member_id}</span>}

@@ -1,39 +1,31 @@
 /**
  * vme-smoke-test.ts
  *
- * Safe VME integration smoke test for Village Connect Hub.
+ * Safe VME V3.2 integration smoke test for Village Connect Hub.
  *
  * PURPOSE:
  *   Verify that:
  *     1. The @universal-media-engine/media-engine package can be imported.
  *     2. MediaEngine can be constructed via createDefaultBrowserEngine().
  *     3. BrowserCapabilityDetector can initialize and detect browser capabilities.
- *     4. The application can communicate with the engine without throwing.
- *     5. All errors are returned as structured values — the app NEVER crashes.
+ *     4. BrowserCapabilityProbe (V3.2 Stage 6A) can detect playback and MSE support.
+ *     5. All errors are captured as structured values — the app NEVER crashes.
  *
  * THIS IS A DEVELOPMENT TEST ONLY.
- * It does NOT process any user video, does NOT produce compression results,
- * does NOT affect the existing Village video upload/compression pipeline.
- *
- * DO NOT call this function automatically on app startup or in the upload flow.
+ * It does NOT process user video, does NOT modify upload pipelines.
  */
 
 import {
   BrowserCapabilityDetector,
+  BrowserCapabilityProbe,
   VmeError,
   getEngineInfo,
   type VmeEngineInfo,
   type CapabilityProfile,
+  type BrowserCapabilitySnapshot,
 } from '@universal-media-engine/media-engine';
-import { createVmeEngine } from './vme-engine';
+import { getVmeEngine } from './vme-engine';
 
-// ─── Result Types ────────────────────────────────────────────────────────────
-
-/**
- * WebCodecs browser API presence flags.
- * Each flag is true only if the global constructor exists at runtime.
- * This is a capability detection only — no actual codec operations are performed.
- */
 export interface WebCodecsCapabilityFlags {
   readonly videoDecoder: boolean;
   readonly videoEncoder: boolean;
@@ -43,28 +35,17 @@ export interface WebCodecsCapabilityFlags {
   readonly audioData: boolean;
 }
 
-/**
- * Structured result returned by runVmeSmokeTest().
- * Never throws — all errors are captured in this object.
- */
 export interface VmeSmokeTestResult {
-  /** Whether the entire smoke test completed without a critical error. */
   readonly success: boolean;
-  /** Whether the npm package was importable and getEngineInfo() returned a value. */
   readonly packageImportable: boolean;
-  /** Whether MediaEngine.createDefaultBrowserEngine() succeeded. */
   readonly engineCreated: boolean;
-  /** Whether BrowserCapabilityDetector.detect() completed. */
   readonly capabilityDetectionRan: boolean;
-  /** Human-readable summary message. */
+  readonly playbackProbeRan: boolean;
   readonly message: string;
-  /** VME engine info (name + version) if the package was importable. */
   readonly engineInfo?: VmeEngineInfo;
-  /** Full capability profile from BrowserCapabilityDetector if available. */
   readonly capabilityProfile?: CapabilityProfile;
-  /** Quick-reference WebCodecs API presence flags (from manual window inspection). */
+  readonly playbackSnapshot?: BrowserCapabilitySnapshot;
   readonly webCodecsFlags: WebCodecsCapabilityFlags;
-  /** Structured error details if the test encountered a failure. */
   readonly error?: {
     readonly message: string;
     readonly category?: string;
@@ -74,13 +55,6 @@ export interface VmeSmokeTestResult {
   };
 }
 
-// ─── WebCodecs Capability Probe ───────────────────────────────────────────────
-
-/**
- * Safely detects which WebCodecs globals exist in the current browser window.
- * Does NOT instantiate decoders or encoders.
- * Returns false for any API that is missing or throws on access.
- */
 function probeWebCodecsFlags(): WebCodecsCapabilityFlags {
   const check = (name: string): boolean => {
     try {
@@ -100,27 +74,10 @@ function probeWebCodecsFlags(): WebCodecsCapabilityFlags {
   };
 }
 
-// ─── Main Smoke Test ──────────────────────────────────────────────────────────
-
-/**
- * runVmeSmokeTest()
- *
- * Executes a safe, non-destructive integration smoke test of the VME package.
- *
- * Sequence:
- *   1. Probe WebCodecs API flags (synchronous, safe).
- *   2. Call getEngineInfo() to confirm the package is importable.
- *   3. Call createVmeEngine() → MediaEngine.createDefaultBrowserEngine().
- *   4. Run BrowserCapabilityDetector.detect() for full capability profile.
- *   5. Return a structured VmeSmokeTestResult — never throws.
- *
- * @returns Promise<VmeSmokeTestResult> — always resolves, never rejects.
- */
 export async function runVmeSmokeTest(): Promise<VmeSmokeTestResult> {
-  // Step 1: Probe WebCodecs flags synchronously (zero risk).
   const webCodecsFlags = probeWebCodecsFlags();
 
-  // Step 2: Confirm the package is importable by reading engine info.
+  // 1. Package info
   let engineInfo: VmeEngineInfo | undefined;
   try {
     engineInfo = getEngineInfo();
@@ -130,16 +87,17 @@ export async function runVmeSmokeTest(): Promise<VmeSmokeTestResult> {
       packageImportable: false,
       engineCreated: false,
       capabilityDetectionRan: false,
+      playbackProbeRan: false,
       message: 'VME package import failed: getEngineInfo() threw an error.',
       webCodecsFlags,
       error: buildErrorSummary(err),
     };
   }
 
-  // Step 3: Construct the MediaEngine.
+  // 2. Engine Creation
   let engineCreated = false;
   try {
-    createVmeEngine();
+    getVmeEngine();
     engineCreated = true;
   } catch (err) {
     return {
@@ -147,14 +105,15 @@ export async function runVmeSmokeTest(): Promise<VmeSmokeTestResult> {
       packageImportable: true,
       engineCreated: false,
       capabilityDetectionRan: false,
-      message: 'MediaEngine construction failed: createDefaultBrowserEngine() threw an error.',
+      playbackProbeRan: false,
+      message: 'MediaEngine construction failed: getVmeEngine() threw an error.',
       engineInfo,
       webCodecsFlags,
       error: buildErrorSummary(err),
     };
   }
 
-  // Step 4: Run BrowserCapabilityDetector.
+  // 3. Browser Capability Detection (Transcoding / Codecs)
   let capabilityProfile: CapabilityProfile | undefined;
   let capabilityDetectionRan = false;
   try {
@@ -162,12 +121,12 @@ export async function runVmeSmokeTest(): Promise<VmeSmokeTestResult> {
     capabilityProfile = await detector.detect();
     capabilityDetectionRan = true;
   } catch (err) {
-    // Capability detection failing is non-fatal — engine still initialized.
     return {
       success: false,
       packageImportable: true,
       engineCreated,
       capabilityDetectionRan: false,
+      playbackProbeRan: false,
       message: 'VME engine initialized but BrowserCapabilityDetector.detect() failed.',
       engineInfo,
       webCodecsFlags,
@@ -175,20 +134,30 @@ export async function runVmeSmokeTest(): Promise<VmeSmokeTestResult> {
     };
   }
 
-  // All steps passed.
+  // 4. Playback Platform Boundary Probe (V3.2 Stage 6A)
+  let playbackSnapshot: BrowserCapabilitySnapshot | undefined;
+  let playbackProbeRan = false;
+  try {
+    const probe = new BrowserCapabilityProbe();
+    playbackSnapshot = probe.getSnapshot();
+    playbackProbeRan = true;
+  } catch (err) {
+    console.warn('[VME][SMOKE_TEST] Playback probe warning:', err);
+  }
+
   return {
     success: true,
     packageImportable: true,
     engineCreated: true,
     capabilityDetectionRan,
-    message: `VME Engine initialized successfully. Version: ${engineInfo.version}. WebCodecs: ${capabilityProfile.hasWebCodecs ? 'available' : 'not available'}.`,
+    playbackProbeRan,
+    message: `VME V3.2 Engine initialized successfully. Version: ${engineInfo.version}. WebCodecs: ${capabilityProfile.hasWebCodecs ? 'available' : 'not available'}. MSE Playback: ${playbackSnapshot?.supportsMediaSource ? 'supported' : 'fallback'}.`,
     engineInfo,
     capabilityProfile,
+    playbackSnapshot,
     webCodecsFlags,
   };
 }
-
-// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function buildErrorSummary(err: unknown): VmeSmokeTestResult['error'] {
   if (err instanceof VmeError) {

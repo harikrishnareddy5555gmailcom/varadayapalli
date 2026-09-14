@@ -41,7 +41,24 @@ const rememberPrompt = (key: string) => {
 export async function requestNotificationPermissions(
   options: PermissionRequestOptions = {},
 ): Promise<PermissionRequestResult> {
-  if (!isNative()) return { granted: true, state: 'granted' };
+  if (!isNative()) {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'granted') {
+        return { granted: true, state: 'granted' };
+      }
+      if (Notification.permission !== 'denied' && canPrompt(PROMPT_KEYS.notifications, options.force)) {
+        rememberPrompt(PROMPT_KEYS.notifications);
+        try {
+          const perm = await Notification.requestPermission();
+          return { granted: perm === 'granted', state: perm as PermissionState };
+        } catch (_) {
+          return { granted: false, state: 'unknown' };
+        }
+      }
+      return { granted: false, state: (Notification.permission as PermissionState) || 'unknown' };
+    }
+    return { granted: true, state: 'granted' };
+  }
 
   try {
     const permissions = await PushNotifications.checkPermissions();

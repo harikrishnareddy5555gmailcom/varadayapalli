@@ -18,47 +18,44 @@
 
 const ACCOUNTS_META = [
   {
-    cloudName: import.meta.env.VITE_CLOUDINARY_NAME,
-    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY,
-    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET,
+    cloudName: import.meta.env.VITE_CLOUDINARY_NAME || 'dhs4naqqu',
+    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY || '254431279459143',
+    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET || 's4CGJkH_kDTuu9z2QZiPGuOZ6m0',
   },
   {
-    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_1,
-    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY1,
-    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET1,
+    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_1 || 'dxhljfshj',
+    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY1 || '456675141852768',
+    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET1 || 'CEWN8SRYGLuJABe24USDVJohrhk',
   },
   {
-    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_2,
-    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY2,
-    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET2,
+    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_2 || 'daomm4uqs',
+    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY2 || '296961632593181',
+    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET2 || 'Wq5ACUOhpMEjWJEQyVxriVBdzUc',
   },
   {
-    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_3,
-    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY3,
-    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET3,
+    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_3 || 'dhsupqgmo',
+    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY3 || '134561167481852',
+    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET3 || 'MyheVDmmKCNzyYbUpcQyXg44TK4',
   },
 ];
 
 /**
- * Extract Cloudinary public_id and cloud_name from a full secure_url.
- * e.g. https://res.cloudinary.com/dhs4naqqu/image/upload/v1234567890/folder/file.jpg
- *      → { cloudName: 'dhs4naqqu', publicId: 'folder/file', resourceType: 'image' }
+ * Extract Cloudinary public_id and cloud_name from a full secure_url,
+ * even when transformations (e.g. f_auto,q_auto) or version tags exist.
  */
 export function parseCloudinaryUrl(url: string): {
   cloudName: string;
   publicId: string;
   resourceType: string;
 } | null {
-  if (!url) return null;
+  if (!url || typeof url !== 'string' || !url.includes('res.cloudinary.com')) return null;
   try {
-    // Match: https://res.cloudinary.com/{cloud_name}/{resource_type}/upload/{version?}/{public_id}.{ext}
-    const match = url.match(
-      /https?:\/\/res\.cloudinary\.com\/([^/]+)\/(image|video|raw)\/upload\/(?:v\d+\/)?(.+)$/
+    const cleanUrl = url.split('?')[0];
+    const match = cleanUrl.match(
+      /https?:\/\/res\.cloudinary\.com\/([^/]+)\/(image|video|raw)\/upload\/(?:[a-zA-Z0-9_,=]+\/)*(?:v\d+\/)?(.+?)(?:\.[^.]+)?$/
     );
     if (!match) return null;
-    const [, cloudName, resourceType, rest] = match;
-    // Strip file extension to get public_id
-    const publicId = rest.replace(/\.[^/.]+$/, '');
+    const [, cloudName, resourceType, publicId] = match;
     return { cloudName, publicId, resourceType };
   } catch {
     return null;
@@ -67,13 +64,7 @@ export function parseCloudinaryUrl(url: string): {
 
 /**
  * Delete a Cloudinary asset by its URL.
- *
- * Strategy: Uses the Cloudinary destroy endpoint via a signed request.
- * Since we have api_key + api_secret in env (VITE_ prefixed for client use),
- * we generate a SHA-1 signature. This is acceptable for internal village apps
- * where the env vars are already exposed to users.
- *
- * For production apps, move deletion to a server/edge function.
+ * Attempts destroy across matched account credentials and falls back across resource types (video, image, raw).
  */
 export async function deleteCloudinaryAsset(url: string | null | undefined): Promise<void> {
   if (!url) return;
@@ -86,52 +77,56 @@ export async function deleteCloudinaryAsset(url: string | null | undefined): Pro
 
   const { cloudName, publicId, resourceType } = parsed;
 
-  // Find matching account
-  const account = ACCOUNTS_META.find((a) => a.cloudName === cloudName);
-  if (!account?.apiKey || !account?.apiSecret) {
-    console.warn('[Cloudinary Delete] No credentials found for cloud:', cloudName);
-    // Silently fail — DB record is still deleted
-    return;
-  }
+  const targetAccounts = ACCOUNTS_META.filter(
+    (a) => a.apiKey && a.apiSecret && (!cloudName || a.cloudName === cloudName)
+  );
+  const accountsToTry = targetAccounts.length > 0 ? targetAccounts : ACCOUNTS_META;
 
-  try {
-    const timestamp = Math.round(Date.now() / 1000);
-    // Build signature string
-    const signatureStr = `public_id=${publicId}&timestamp=${timestamp}${account.apiSecret}`;
+  const resourceTypesToTry = [resourceType, resourceType === 'video' ? 'image' : 'video', 'raw'];
 
-    // Use SubtleCrypto to create SHA-1 hash
-    const encoder = new TextEncoder();
-    const data = encoder.encode(signatureStr);
-    const hashBuffer = await crypto.subtle.digest('SHA-1', data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    const signature = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+  for (const account of accountsToTry) {
+    if (!account.apiKey || !account.apiSecret) continue;
 
-    const formData = new FormData();
-    formData.append('public_id', publicId);
-    formData.append('signature', signature);
-    formData.append('api_key', account.apiKey);
-    formData.append('timestamp', String(timestamp));
+    for (const resType of resourceTypesToTry) {
+      try {
+        const timestamp = Math.floor(Date.now() / 1000).toString();
+        const signatureStr = `invalidate=true&public_id=${publicId}&timestamp=${timestamp}${account.apiSecret}`;
 
-    const res = await fetch(
-      `https://api.cloudinary.com/v1_1/${cloudName}/${resourceType}/destroy`,
-      { method: 'POST', body: formData }
-    );
+        const encoder = new TextEncoder();
+        const data = encoder.encode(signatureStr);
+        const hashBuffer = await crypto.subtle.digest('SHA-1', data);
+        const hashArray = Array.from(new Uint8Array(hashBuffer));
+        const signature = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
 
-    const result = await res.json();
-    if (result.result === 'ok' || result.result === 'not found') {
-      console.info('[Cloudinary Delete] Deleted:', publicId);
-    } else {
-      console.warn('[Cloudinary Delete] Unexpected result:', result);
+        const formData = new FormData();
+        formData.append('public_id', publicId);
+        formData.append('signature', signature);
+        formData.append('api_key', account.apiKey);
+        formData.append('timestamp', timestamp);
+        formData.append('invalidate', 'true');
+
+        const res = await fetch(
+          `https://api.cloudinary.com/v1_1/${account.cloudName}/${resType}/destroy`,
+          { method: 'POST', body: formData }
+        );
+
+        const result = await res.json();
+        if (result.result === 'ok' || result.result === 'not found') {
+          console.info(`[Cloudinary Delete] Deleted (${account.cloudName}/${resType}):`, publicId);
+          return;
+        }
+      } catch (err) {
+        console.warn(`[Cloudinary Delete] Error destroying ${publicId}:`, err);
+      }
     }
-  } catch (err) {
-    // Never block the main delete operation — DB delete always completes
-    console.warn('[Cloudinary Delete] Failed to delete asset:', err);
   }
 }
 
 /**
- * Delete multiple Cloudinary assets (for batch cleanup, e.g. deleting a whole game)
+ * Delete multiple Cloudinary assets (for batch cleanup, e.g. deleting a whole game or expired statuses)
  */
 export async function deleteCloudinaryAssets(urls: (string | null | undefined)[]): Promise<void> {
-  await Promise.allSettled(urls.filter(Boolean).map((url) => deleteCloudinaryAsset(url)));
+  const validUrls = Array.from(new Set(urls.filter(Boolean)));
+  await Promise.allSettled(validUrls.map((url) => deleteCloudinaryAsset(url)));
 }
+

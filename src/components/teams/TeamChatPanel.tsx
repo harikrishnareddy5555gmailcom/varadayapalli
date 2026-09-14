@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
+import { useVillage } from '@/contexts/VillageContext';
 import {
   MessageCircle, Send, Trash2, Loader2, X, ChevronDown
 } from 'lucide-react';
@@ -11,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import { format, isToday, isYesterday } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { sendTeamMembersNotification } from '@/lib/notifications';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -61,12 +63,13 @@ function avatarColor(userId: string) {
 // ── TeamChatPanel ─────────────────────────────────────────────────────────────
 
 interface TeamChatPanelProps {
-  team: { id: string; name: string };
+  team: { id: string; name: string; village_id?: string };
   isAdmin: boolean;
 }
 
 export const TeamChatPanel: React.FC<TeamChatPanelProps> = ({ team, isAdmin }) => {
   const { user } = useAuth();
+  const { currentVillage } = useVillage();
   const queryClient = useQueryClient();
   const [text, setText] = useState('');
   const [showScrollBtn, setShowScrollBtn] = useState(false);
@@ -184,6 +187,20 @@ export const TeamChatPanel: React.FC<TeamChatPanelProps> = ({ team, isAdmin }) =
         content: content.trim(),
       });
       if (error) throw error;
+    },
+    onSuccess: (_, variables) => {
+      const targetVillageId = team.village_id || currentVillage?.id || '';
+      if (targetVillageId) {
+        sendTeamMembersNotification({
+          teamId: team.id,
+          villageId: targetVillageId,
+          title: `💬 ${team.name}: New Message`,
+          message: variables.trim().substring(0, 100),
+          type: 'general',
+          actionUrl: `/teams?team=${team.id}&tab=chat`,
+          excludeUserId: user!.id,
+        }).catch(err => console.warn('Failed to send team chat notification:', err));
+      }
     },
     onError: (e: Error) => toast.error(e.message),
   });

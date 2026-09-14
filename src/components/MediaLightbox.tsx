@@ -219,6 +219,11 @@ const MediaLightbox: React.FC<MediaLightboxProps> = ({ items, initialIndex = 0, 
             controls
             autoPlay
             playsInline
+            crossOrigin="anonymous"
+            onPlay={(e) => {
+              e.currentTarget.muted = false;
+              e.currentTarget.volume = 1.0;
+            }}
             className="h-full w-full max-h-[calc(100dvh-8rem)] max-w-full rounded-xl object-contain"
           />
         )}

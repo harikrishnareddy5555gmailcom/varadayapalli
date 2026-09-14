@@ -24,6 +24,7 @@ import {
   updateRegisteredPushToken,
 } from "@/lib/pushNotifications";
 import { requestEssentialMobilePermissions } from "@/lib/mobilePermissions";
+import { useUpcomingReminders } from "@/hooks/useUpcomingReminders";
 import {
   getAppSecuritySettings,
   markAppUnlocked,
@@ -160,6 +161,7 @@ const queryClient = new QueryClient({
       staleTime: 5 * 60_000, // 5 minutes — reduces refetch churn
       gcTime: 10 * 60_000,   // 10 minutes cache
       refetchOnWindowFocus: false, // prevents unnecessary fetches on tab switch
+      placeholderData: (previousData: any) => previousData,
     },
   },
 });
@@ -431,6 +433,8 @@ function AppBehaviorManager() {
     void updateRegisteredPushToken(user.id, currentVillage?.id);
   }, [currentVillage?.id, profile?.status, user?.id]);
 
+  useUpcomingReminders({ villageId: currentVillage?.id, userId: user?.id });
+
   React.useEffect(() => {
     if (!user?.id || profile?.status !== "active") {
       activityStartedAtRef.current = null;
@@ -685,7 +689,13 @@ const App = () => (
             <AuthProvider>
               <VillageProvider>
                 <AppBehaviorManager />
-                <React.Suspense fallback={<LoadingScreen />}>
+                <React.Suspense
+                  fallback={
+                    <div className="flex items-center justify-center min-h-[40vh] p-6 text-emerald-600">
+                      <Loader2 size={32} className="animate-spin" />
+                    </div>
+                  }
+                >
                   <AppRoutes />
                 </React.Suspense>
               </VillageProvider>

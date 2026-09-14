@@ -3,12 +3,20 @@ import { compressVideoSilent } from "@/services/videoProcessor";
 import { recordDiagnosticEvent } from "@/services/uploadDiagnosticService";
 import {
   MediaEngine,
-  BrowserSourceAdapter,
   BrowserCapabilityDetector,
   VmeError,
+  getVmeEngine,
+  setVmeEngineForTest,
+  getVmeCapabilityDetector,
+  setVmeCapabilityDetectorForTest,
+  compressVideoWithVme,
   type QualityPolicy,
   type OperationProgress,
-} from "@universal-media-engine/media-engine";
+  type MediaAnalysis,
+  type MediaSegment,
+  type OperationOrchestrationResult,
+  type ValidationResult,
+} from "@/services/media/vme-engine";
 
 /**
  * Minimum output size savings ratio required to select compressed output over original file.
@@ -39,9 +47,6 @@ export const MIN_BITRATE_FLOOR_STANDARD_BPS = 1_000_000; // 1.0 Mbps
 export const MIN_BITRATE_FLOOR_HD_BPS = 2_000_000; // 2.0 Mbps
 
 export class StatusCompressionService {
-  private static engineInstance: MediaEngine | null = null;
-  private static capabilityDetector: BrowserCapabilityDetector | null = null;
-
   /**
    * Calculates duration-aware target bitrate in bps while maintaining quality floors
    * and respecting source bitrate caps.
@@ -149,24 +154,21 @@ export class StatusCompressionService {
    * Lazily instantiates a single reusable MediaEngine facade.
    */
   public static getEngine(): MediaEngine {
-    if (!StatusCompressionService.engineInstance) {
-      StatusCompressionService.engineInstance = MediaEngine.createDefaultBrowserEngine();
-    }
-    return StatusCompressionService.engineInstance;
+    return getVmeEngine();
   }
 
   /**
    * Allows injecting a mock/override engine for testing or custom configuration.
    */
   public static setEngineForTest(engine: MediaEngine | null): void {
-    StatusCompressionService.engineInstance = engine;
+    setVmeEngineForTest(engine);
   }
 
   /**
    * Allows resetting capability detector for testing.
    */
   public static setCapabilityDetectorForTest(detector: BrowserCapabilityDetector | null): void {
-    StatusCompressionService.capabilityDetector = detector;
+    setVmeCapabilityDetectorForTest(detector);
   }
 
   /**
@@ -177,7 +179,7 @@ export class StatusCompressionService {
   }
 
   /**
-   * Main fail-safe video compression entry point.
+   * Main fail-safe video compression entry point utilizing latest VME V3.2 integration.
    */
   static async compressVideo(
     file: File,
@@ -188,367 +190,211 @@ export class StatusCompressionService {
     quality: "standard" | "hd" = "standard",
     jobId?: string
   ): Promise<{ file: File; wasCompressed: boolean }> {
-    // Rule 1: Immediate Cancellation Check
+    // 1. Immediate Cancellation Check
     if (signal?.aborted) {
       throw new Error("Cancelled by user");
     }
 
     recordDiagnosticEvent(jobId, "COMPRESSION_START", { originalSize: file.size, quality, trimStart, trimEnd });
 
-    // Rule 2: Capability Check (WebCodecs)
-    try {
-      const detector = StatusCompressionService.capabilityDetector ?? new BrowserCapabilityDetector();
-      const caps = await detector.detect();
-      if (!caps.hasWebCodecs) {
-        recordDiagnosticEvent(jobId, "FALLBACK_START", { fallbackReason: "no_webcodecs" });
-        const fbStart = performance.now();
-        const res = await compressVideoSilent(
-          file,
-          onProgress ?? (() => {}),
-          signal,
-          trimStart,
-          trimEnd,
-          quality,
-          jobId
-        );
-        recordDiagnosticEvent(jobId, "FALLBACK_END", { fallbackReason: "no_webcodecs" }, performance.now() - fbStart);
-        recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: res.file.size, wasCompressed: res.wasCompressed });
-        recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: res.file.size });
-        return res;
-      }
-    } catch (capErr: any) {
-      // Capability detector failure → safe fallback
-      recordDiagnosticEvent(jobId, "FALLBACK_START", { fallbackReason: `capability_detector_failure: ${capErr?.message || String(capErr)}` });
-      const fbStart = performance.now();
-      const res = await compressVideoSilent(
-        file,
-        onProgress ?? (() => {}),
-        signal,
-        trimStart,
-        trimEnd,
-        quality,
-        jobId
-      );
-      recordDiagnosticEvent(jobId, "FALLBACK_END", { fallbackReason: "capability_detector_failure" }, performance.now() - fbStart);
-      recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: res.file.size, wasCompressed: res.wasCompressed });
-      recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: res.file.size });
-      return res;
-    }
+    let sourceDuration: number | undefined;
+    let srcWidth: number | undefined;
+    let srcHeight: number | undefined;
+    let srcBitrate: number | undefined;
 
-    // Rule 3: VME Execution with Smart Compression, VME 1.1 Fast Trim, & Encode-and-Compare Evaluation
-    // NOTE: isUserTrimmed is declared post-analysis (below) where sourceDuration is known.
-    // This ensures a full-duration trimEnd is never misclassified as a real user trim.
+    // 2. Pre-Analysis to discover duration & dimensions
     try {
       const engine = StatusCompressionService.getEngine();
-      const source = BrowserSourceAdapter.fromFile(file);
+      const { BrowserSourceAdapter } = await import("@universal-media-engine/media-engine");
+      const src = BrowserSourceAdapter.fromFile(file);
+      const analysis = await engine.analyze(src, { signal });
+      sourceDuration = analysis.durationSeconds ?? (analysis as any).video?.durationSeconds;
+      srcWidth = analysis.resolution?.width ?? (analysis as any).video?.width;
+      srcHeight = analysis.resolution?.height ?? (analysis as any).video?.height;
+      srcBitrate = (analysis as any).bitrateBps ?? (analysis as any).video?.bitrateBps;
+    } catch {
+      // Non-fatal pre-analysis probe failure
+    }
 
-      // Step A: Analyze Source Video Properties
-      recordDiagnosticEvent(jobId, "VME_ANALYZE_START");
-      const vmeAnalyzeStart = performance.now();
-      const analysis = await engine.analyze(source, { signal });
-      const vmeAnalyzeDuration = performance.now() - vmeAnalyzeStart;
-      recordDiagnosticEvent(jobId, "VME_ANALYZE_END", {
-        durationSeconds: analysis?.durationSeconds,
-        width: analysis?.resolution?.width,
-        height: analysis?.resolution?.height,
-        bitrateBps: analysis?.bitrateBps,
-      }, vmeAnalyzeDuration);
+    // 3. Fast Trim Calculation
+    let selectedSegment: MediaSegment | undefined;
+    let effectiveDurationSec = sourceDuration;
+    let isUserTrimmed = false;
 
-      if (signal?.aborted) {
-        throw new Error("Cancelled by user");
+    if (trimStart != null || trimEnd != null) {
+      const startSec = trimStart && trimStart > 0 ? trimStart : 0;
+      const endSec = trimEnd && trimEnd > 0 ? trimEnd : (sourceDuration ?? 0);
+
+      // Validate trim range
+      if (startSec >= endSec || (sourceDuration && startSec >= sourceDuration)) {
+        // Invalid trim range -> observable fallback
+        return StatusCompressionService.executeFallback(
+          "invalid_trim_range",
+          file,
+          onProgress,
+          signal,
+          trimStart,
+          trimEnd,
+          quality,
+          jobId,
+          sourceDuration
+        );
       }
 
-      // Step B: Trim Range Validation & Segment Selection
-      const sourceDuration = analysis?.durationSeconds;
-
-      // Definitive trim classification using the actual source duration — matches
-      // uploadQueueService.ts semantics exactly:
-      //   trimStart > 0.2 seconds → real start trim
-      //   trimEnd > 0 AND trimEnd < (sourceDuration - 0.5) → real end trim
-      // A full-duration trimEnd (trimEnd === sourceDuration, or within 0.5 s of it)
-      // is NOT a real user trim and must not bypass the encode-and-compare policy.
-      const isUserTrimmed =
-        (trimStart != null && trimStart > 0.2) ||
-        (trimEnd != null && trimEnd > 0 &&
-          (sourceDuration == null || sourceDuration <= 0 || trimEnd < sourceDuration - 0.5));
-
-      recordDiagnosticEvent(jobId, "TRIM_STATE_RESOLVED", {
-        isUserTrimmed,
-        trimStart,
-        trimEnd,
-        sourceDuration,
-        durationDiff: sourceDuration != null && trimEnd != null ? sourceDuration - trimEnd : null,
-        sourceContext: "StatusCompressionService.compressVideo",
-      });
-      let validTrimStart: number | undefined;
-      let validTrimEnd: number | undefined;
-      let selectedSegment: { startTimeSeconds: number; endTimeSeconds: number } | undefined;
+      // Check if actually trimmed
+      isUserTrimmed =
+        startSec > 0.2 ||
+        (sourceDuration != null && endSec < sourceDuration - 0.5);
 
       if (isUserTrimmed) {
-        const start = trimStart ?? 0;
-        const end = trimEnd ?? sourceDuration;
-
-        // Validate trim bounds strictly
-        const isValidRange =
-          start >= 0 &&
-          end != null &&
-          end > start &&
-          (sourceDuration == null || sourceDuration <= 0 || start < sourceDuration) &&
-          (sourceDuration == null || sourceDuration <= 0 || end <= sourceDuration + 1.0);
-
-        if (!isValidRange) {
-          // Invalid trim range -> safe fallback to legacy processor
-          recordDiagnosticEvent(jobId, "FALLBACK_START", { fallbackReason: "invalid_trim_range" });
-          const fbStart = performance.now();
-          const res = await compressVideoSilent(
-            file,
-            onProgress ?? (() => {}),
-            signal,
-            trimStart,
-            trimEnd,
-            quality,
-            jobId
-          );
-          recordDiagnosticEvent(jobId, "FALLBACK_END", { fallbackReason: "invalid_trim_range" }, performance.now() - fbStart);
-          recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: res.file.size, wasCompressed: res.wasCompressed });
-          recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: res.file.size });
-          return res;
-        }
-
-        validTrimStart = Math.max(0, start);
-        validTrimEnd = sourceDuration ? Math.min(sourceDuration, end) : end;
-        selectedSegment = {
-          startTimeSeconds: validTrimStart,
-          endTimeSeconds: validTrimEnd,
-        };
+        selectedSegment = { startTimeSeconds: startSec, endTimeSeconds: endSec };
+        effectiveDurationSec = endSec - startSec;
       }
+    }
 
-      // Step C: Smart Pre-Analysis Decision Check
-      const shouldCompress = StatusCompressionService.shouldAttemptPreAnalysisCompression(
-        file.size,
-        isUserTrimmed,
-        analysis
-      );
+    // 4. Smart Compression Bypass Check
+    const shouldCompress = StatusCompressionService.shouldAttemptPreAnalysisCompression(
+      file.size,
+      isUserTrimmed,
+      { bitrateBps: srcBitrate, durationSeconds: sourceDuration }
+    );
 
-      recordDiagnosticEvent(jobId, "COMPRESSION_DECISION", {
-        originalSize: file.size,
-        isUserTrimmed,
-        shouldCompress,
-        durationSeconds: sourceDuration,
-        bitrateBps: analysis?.bitrateBps,
-      });
-
-      if (!shouldCompress) {
-        recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: file.size, wasCompressed: false });
-        recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: file.size });
-        return { file, wasCompressed: false };
-      }
-
-      // Step D: Construct Orientation & Duration-Aware Quality Policy
-      const isHd = quality === "hd";
-      const srcWidth = analysis?.resolution?.width;
-      const srcHeight = analysis?.resolution?.height;
-      const effectiveDurationSec =
-        validTrimStart != null && validTrimEnd != null
-          ? validTrimEnd - validTrimStart
-          : sourceDuration;
-
-      const srcBitrate =
-        analysis?.bitrateBps ??
-        (sourceDuration && sourceDuration > 0 ? (file.size * 8) / sourceDuration : undefined);
-
-      const targetResolution = StatusCompressionService.getOrientationAwareResolution(srcWidth, srcHeight, quality);
-
-      const targetBps = StatusCompressionService.getDurationAwareTargetBitrate(
-        effectiveDurationSec,
-        quality,
-        srcBitrate
-      );
-
-      const qualityPolicy: QualityPolicy = {
-        qualityTarget: isHd ? "maximum" : "balanced",
-        targetResolution,
-        targetBitrateRange: {
-          targetBps,
-        },
-        maxSizeBytes: TARGET_MAX_SIZE_MB * 1024 * 1024,
-        requireAudio: true,
-        requireFrameIntegrity: true,
-        requireTimestampIntegrity: true,
-        requireAvSync: true,
-      };
-
-      // Step E: Process via VME 1.1 Engine
-      recordDiagnosticEvent(jobId, "VME_PROCESS_START");
-      const vmeProcStart = performance.now();
-      const orchestrationResult = await engine.process(source, {
-        signal,
-        qualityPolicy,
-        selectedSegment,
-        metadata: selectedSegment ? { selectedSegment } : undefined,
-        onProgress: (vmeProgress: OperationProgress) => {
-          if (typeof vmeProgress.percentage === "number" && onProgress) {
-            const clamped = Math.max(0, Math.min(99, Math.round(vmeProgress.percentage)));
-            onProgress(clamped);
-          }
-        },
-      });
-      const vmeProcDuration = performance.now() - vmeProcStart;
-      recordDiagnosticEvent(jobId, "VME_PROCESS_END", {}, vmeProcDuration);
-
-      if (signal?.aborted) {
-        throw new Error("Cancelled by user");
-      }
-
-      // Step F: Artifact Extraction
-      const producedArtifacts = orchestrationResult.processingResult?.producedArtifacts;
-      if (!producedArtifacts || producedArtifacts.length === 0) {
-        recordDiagnosticEvent(jobId, "VME_RESULT", { hasUsableBlob: false, hasUsableFile: false, artifactCount: 0 });
-        recordDiagnosticEvent(jobId, "FALLBACK_START", { fallbackReason: "vme_produced_no_artifacts" });
-        const fbStart = performance.now();
-        const res = await compressVideoSilent(
-          file,
-          onProgress ?? (() => {}),
-          signal,
-          trimStart,
-          trimEnd,
-          quality,
-          jobId
-        );
-        recordDiagnosticEvent(jobId, "FALLBACK_END", { fallbackReason: "vme_produced_no_artifacts" }, performance.now() - fbStart);
-        recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: res.file.size, wasCompressed: res.wasCompressed });
-        recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: res.file.size });
-        return res;
-      }
-
-      const primaryArtifact = producedArtifacts[0];
-      if (!primaryArtifact) {
-        return compressVideoSilent(
-          file,
-          onProgress ?? (() => {}),
-          signal,
-          trimStart,
-          trimEnd,
-          quality,
-          jobId
-        );
-      }
-
-      const rawBlob =
-        (primaryArtifact.metadata?.blob as Blob | undefined) ??
-        (primaryArtifact.metadata?.payload as Blob | undefined);
-
-      if (!rawBlob || !(rawBlob instanceof Blob) || rawBlob.size === 0) {
-        recordDiagnosticEvent(jobId, "VME_RESULT", { hasUsableBlob: false, hasUsableFile: false, artifactCount: producedArtifacts.length });
-        recordDiagnosticEvent(jobId, "FALLBACK_START", { fallbackReason: "vme_invalid_blob_payload" });
-        const fbStart = performance.now();
-        const res = await compressVideoSilent(
-          file,
-          onProgress ?? (() => {}),
-          signal,
-          trimStart,
-          trimEnd,
-          quality,
-          jobId
-        );
-        recordDiagnosticEvent(jobId, "FALLBACK_END", { fallbackReason: "vme_invalid_blob_payload" }, performance.now() - fbStart);
-        recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: res.file.size, wasCompressed: res.wasCompressed });
-        recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: res.file.size });
-        return res;
-      }
-
-      // Step G: Validate Output
-      const validationResult = await engine.validate(
-        orchestrationResult.processingResult,
-        {
-          signal,
-          metadata: selectedSegment ? { selectedSegment } : undefined,
-        }
-      );
-
-      if (validationResult.status === "INVALID") {
-        recordDiagnosticEvent(jobId, "VME_RESULT", { hasUsableBlob: true, hasUsableFile: false, validationStatus: "INVALID" });
-        recordDiagnosticEvent(jobId, "FALLBACK_START", { fallbackReason: "vme_validation_failed_invalid" });
-        const fbStart = performance.now();
-        const res = await compressVideoSilent(
-          file,
-          onProgress ?? (() => {}),
-          signal,
-          trimStart,
-          trimEnd,
-          quality,
-          jobId
-        );
-        recordDiagnosticEvent(jobId, "FALLBACK_END", { fallbackReason: "vme_validation_failed_invalid" }, performance.now() - fbStart);
-        recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: res.file.size, wasCompressed: res.wasCompressed });
-        recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: res.file.size });
-        return res;
-      }
-
-      // Step H: Convert Blob to File
-      const outputMime = primaryArtifact.mimeType || "video/mp4";
-      const ext = outputMime.includes("webm") ? ".webm" : ".mp4";
-      const safeName = (file.name || `video${ext}`).replace(/\.[^/.]+$/, "") + ext;
-      const processedFile = new File([rawBlob], safeName, { type: outputMime });
-
-      recordDiagnosticEvent(jobId, "VME_RESULT", {
-        hasUsableBlob: true,
-        hasUsableFile: true,
-        artifactCount: producedArtifacts.length,
-        outputSize: processedFile.size,
-      });
-
-      // Step I: Encode-and-Compare Evaluation
-      // For user-trimmed videos, always select trimmed output (since trimming was requested).
-      // For untrimmed videos, require output to be at least MIN_COMPRESSION_SAVINGS_RATIO (10%) smaller than input.
-      if (!isUserTrimmed) {
-        const isMeaningfullySmaller = processedFile.size < file.size * (1 - MIN_COMPRESSION_SAVINGS_RATIO);
-
-        if (!isMeaningfullySmaller) {
-          recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: file.size, wasCompressed: false, reason: "not_meaningfully_smaller" });
-          recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: file.size });
-          return {
-            file,
-            wasCompressed: false,
-          };
-        }
-      }
-
-      recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: processedFile.size, wasCompressed: true });
-      recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: processedFile.size });
+    if (!shouldCompress) {
+      console.info("[VME][PROCESS] Skipping compression — source file is small and efficiently encoded.");
+      recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: file.size, wasCompressed: false, reason: "bypass_threshold_met" });
+      recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: file.size });
       return {
-        file: processedFile,
-        wasCompressed: true,
-      };
-    } catch (err: unknown) {
-      // Re-throw user cancellation — NEVER convert cancellation into fallback
-      if (
-        signal?.aborted ||
-        (err instanceof VmeError && err.category === "CANCELLATION") ||
-        (err instanceof Error && err.message === "Cancelled by user")
-      ) {
-        throw err instanceof Error ? err : new Error("Cancelled by user");
-      }
-
-      // Any other processing error → safe fallback
-      const errMsg = err instanceof Error ? err.message : String(err);
-      recordDiagnosticEvent(jobId, "FALLBACK_START", { fallbackReason: `vme_exception: ${errMsg}` });
-      const fbStart = performance.now();
-      const res = await compressVideoSilent(
         file,
-        onProgress ?? (() => {}),
+        wasCompressed: false,
+      };
+    }
+
+    // 5. Build Duration-Aware Quality Policy
+    const isHd = quality === "hd";
+    const targetResolution = StatusCompressionService.getOrientationAwareResolution(srcWidth, srcHeight, quality);
+    const targetBps = StatusCompressionService.getDurationAwareTargetBitrate(
+      effectiveDurationSec,
+      quality,
+      srcBitrate
+    );
+
+    const qualityPolicy: QualityPolicy = {
+      qualityTarget: isHd ? "maximum" : "balanced",
+      targetResolution,
+      targetBitrateRange: {
+        targetBps,
+      },
+      maxSizeBytes: TARGET_MAX_SIZE_MB * 1024 * 1024,
+      requireAudio: true,
+      requireFrameIntegrity: true,
+      requireTimestampIntegrity: true,
+      requireAvSync: true,
+    };
+
+    // 6. Execute VME Video Compression
+    recordDiagnosticEvent(jobId, "VME_PROCESS_START");
+    const vmeResult = await compressVideoWithVme(file, {
+      qualityPolicy,
+      signal,
+      selectedSegment,
+      jobId,
+      onProgress,
+    });
+
+    if (signal?.aborted) {
+      throw new Error("Cancelled by user");
+    }
+
+    // 7. Handle VME Failure / Fallback
+    if (!vmeResult.success || !vmeResult.file) {
+      const fallbackReason = vmeResult.error?.message || "vme_processing_failed";
+      return StatusCompressionService.executeFallback(
+        fallbackReason,
+        file,
+        onProgress,
         signal,
         trimStart,
         trimEnd,
         quality,
-        jobId
+        jobId,
+        sourceDuration,
+        vmeResult.error
       );
-      recordDiagnosticEvent(jobId, "FALLBACK_END", { fallbackReason: `vme_exception: ${errMsg}` }, performance.now() - fbStart);
-      recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: res.file.size, wasCompressed: res.wasCompressed });
-      recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: res.file.size });
-      return res;
     }
+
+    const processedFile = vmeResult.file;
+
+    // 8. Encode-and-Compare Evaluation
+    // For user-trimmed videos, always select trimmed output.
+    // For untrimmed videos, require output to be at least MIN_COMPRESSION_SAVINGS_RATIO (10%) smaller than input.
+    if (!isUserTrimmed) {
+      const isMeaningfullySmaller = processedFile.size < file.size * (1 - MIN_COMPRESSION_SAVINGS_RATIO);
+      if (!isMeaningfullySmaller) {
+        console.info("[VME][OUTPUT] Compressed file not meaningfully smaller than input. Preserving original file.", {
+          originalSize: file.size,
+          compressedSize: processedFile.size,
+          savingsRatioRequired: MIN_COMPRESSION_SAVINGS_RATIO,
+        });
+        recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: file.size, wasCompressed: false, reason: "not_meaningfully_smaller" });
+        recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: file.size });
+        return {
+          file,
+          wasCompressed: false,
+        };
+      }
+    }
+
+    recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: processedFile.size, wasCompressed: true });
+    recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: processedFile.size });
+    return {
+      file: processedFile,
+      wasCompressed: true,
+    };
+  }
+
+  /**
+   * Observable fallback handler with comprehensive diagnostic logging.
+   */
+  private static async executeFallback(
+    reason: string,
+    file: File,
+    onProgress?: (p: number) => void,
+    signal?: AbortSignal,
+    trimStart?: number,
+    trimEnd?: number,
+    quality: "standard" | "hd" = "standard",
+    jobId?: string,
+    durationSeconds?: number,
+    errorDetails?: { message: string; category?: string; code?: string }
+  ): Promise<{ file: File; wasCompressed: boolean }> {
+    console.warn("[VME][FALLBACK]", {
+      reason,
+      sourceMediaType: file.type || "video/mp4",
+      sourceSize: file.size,
+      durationSeconds,
+      vmeErrorCode: errorDetails?.code,
+      vmeErrorMessage: errorDetails?.message,
+      timestamp: new Date().toISOString(),
+    });
+
+    recordDiagnosticEvent(jobId, "FALLBACK_START", { fallbackReason: reason });
+    const fbStart = performance.now();
+
+    const res = await compressVideoSilent(
+      file,
+      onProgress ?? (() => {}),
+      signal,
+      trimStart,
+      trimEnd,
+      quality,
+      jobId
+    );
+
+    const fbDuration = performance.now() - fbStart;
+    recordDiagnosticEvent(jobId, "FALLBACK_END", { fallbackReason: reason }, fbDuration);
+    recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: res.file.size, wasCompressed: res.wasCompressed });
+    recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: res.file.size });
+
+    return res;
   }
 }
-
-

@@ -213,7 +213,9 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
             </div>
             <div className="flex-1 min-w-0">
               <p className="text-xs font-semibold text-sidebar-foreground truncate">{profile.full_name}</p>
-              <p className="text-[10px] text-sidebar-foreground/60 capitalize">{role?.replace('_', ' ') ?? 'User'}</p>
+              <p className="text-[10px] text-sidebar-foreground/60 capitalize">
+                {role === 'super_admin' || role === 'admin' ? 'Admin' : (role?.replace('_', ' ') ?? 'User')}
+              </p>
             </div>
             <button onClick={handleSignOut} title="Sign Out" className="text-sidebar-foreground/50 hover:text-sidebar-foreground">
               <LogOut size={14} />

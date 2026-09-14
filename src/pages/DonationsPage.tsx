@@ -1083,7 +1083,7 @@ import {
   Search, Download, Edit, Trash2, Eye,
   User, Shield, AlertTriangle,
   Clock, ArrowLeft, LayoutGrid,
-  PieChart, Wallet, IndianRupee, Building2, Award
+  PieChart, Wallet, IndianRupee, Building2, Award, FileText
 } from 'lucide-react';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
@@ -1105,6 +1105,7 @@ import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 import { uploadFile } from '@/services/storageService';
 import { formatIndiaDate, formatIndiaDateTime, getIndiaTodayDateInputValue } from '@/lib/dateTime';
 import MediaLightbox, { MediaItem } from '@/components/MediaLightbox';
+import { FinancialAuditExportModal } from '@/components/FinancialAuditExportModal';
 
 // ─── Bilingual labels (Telugu + English) ─────────────────────────────────────
 const LABELS = {
@@ -2822,6 +2823,7 @@ const DonationsPageInner: React.FC = () => {
   const [expDlg,  setExpDlg]  = useState<{ open: boolean; edit?: Expense | null }>({ open: false });
   const [campDlg, setCampDlg] = useState<{ open: boolean; edit?: Campaign | null }>({ open: false });
   const [showPerms, setShowPerms] = useState(false);
+  const [showAuditModal, setShowAuditModal] = useState(false);
   const [delTarget, setDelTarget] = useState<{ type: 'campaign' | 'donation' | 'expense'; item: Campaign | Donation | Expense } | null>(null);
 
   const closeCampaignDetail = useCallback(() => {
@@ -2998,6 +3000,15 @@ const DonationsPageInner: React.FC = () => {
           <div className="col-span-2 sm:col-span-1 sm:w-auto flex justify-end sm:justify-start">
             <LangToggle />
           </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setShowAuditModal(true)}
+            className="w-full sm:w-auto text-xs whitespace-nowrap border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10"
+          >
+            <FileText size={14} className="mr-1.5 shrink-0" />
+            ఆడిట్ నివేదిక (Audit Report)
+          </Button>
           {isSuperAdmin && (
             <Button variant="outline" size="sm" onClick={() => setShowPerms(true)} className="w-full sm:w-auto text-xs whitespace-nowrap">
               <Shield size={14} className="mr-1.5 shrink-0" />{T.permissions}
@@ -3062,6 +3073,14 @@ const DonationsPageInner: React.FC = () => {
       <DonationDialog open={donDlg.open} onClose={() => setDonDlg({ open: false })} campaigns={campaigns} upiId={upiId} qrCodeUrl={qrCodeUrl} villageId={villageId!} editData={donDlg.edit} onSubmit={handleDonSubmit} loading={addDon.isPending || updDon.isPending} />
       <ExpenseDialog open={expDlg.open} onClose={() => setExpDlg({ open: false })} campaigns={campaigns} villageId={villageId!} currentBalance={globalBalance} editData={expDlg.edit} onSubmit={handleExpSubmit} loading={addExp.isPending || updExp.isPending} />
       {isSuperAdmin && <PermissionManagerDialog open={showPerms} onClose={() => setShowPerms(false)} villageId={villageId!} />}
+      <FinancialAuditExportModal
+        isOpen={showAuditModal}
+        onClose={() => setShowAuditModal(false)}
+        villageName={currentVillage?.name ?? 'Village'}
+        campaigns={campaigns}
+        donations={allDonations}
+        expenses={allExpenses}
+      />
       <ConfirmDialog open={!!delTarget} onClose={() => setDelTarget(null)} onConfirm={handleConfirmDel} loading={delLoading}
         title={delTarget?.type === 'campaign' ? T.deleteCampaign : delTarget?.type === 'donation' ? T.deleteDonation : T.deleteExpense}
         description={delTarget?.type === 'campaign'

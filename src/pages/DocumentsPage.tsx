@@ -24,10 +24,12 @@ import {
 import { supabase } from '@/services/supabaseService';
 import {
   cacheDocument,
+  createFileAccessUrl,
   getCachedDocument,
-  removeCachedDocument,
   getCachedDocumentIds,
+  removeCachedDocument,
 } from '@/services/documentCacheService';
+import { PdfViewerModal } from '@/components/PdfViewerModal';
 import { uploadFile } from '@/services/storageService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
@@ -140,6 +142,7 @@ const DocumentsPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [uploading, setUploading] = useState(false);
   const [preview, setPreview] = useState<PreviewState>(null);
+  const [pdfModal, setPdfModal] = useState<{ url: string; doc: VillageDocument } | null>(null);
 
   const [cachedIds, setCachedIds] = useState<Set<string>>(new Set());
   const [cachingIds, setCachingIds] = useState<Set<string>>(new Set());
@@ -378,6 +381,10 @@ const DocumentsPage: React.FC = () => {
       }
 
       const kind = getFileKind(doc);
+      if (kind === 'pdf') {
+        setPdfModal({ url, doc });
+        return;
+      }
       if (kind === 'spreadsheet' || kind === 'other') {
         window.open(url, '_blank', 'noopener,noreferrer');
         return;
@@ -731,6 +738,15 @@ const DocumentsPage: React.FC = () => {
           )}
         </DialogContent>
       </Dialog>
+
+      <PdfViewerModal
+        isOpen={!!pdfModal}
+        url={pdfModal?.url ?? null}
+        fileName={pdfModal?.doc.file_name ?? 'Document.pdf'}
+        fileSize={pdfModal?.doc.file_size}
+        onClose={() => setPdfModal(null)}
+        onDownload={() => pdfModal && handleDownload(pdfModal.doc)}
+      />
     </div>
   );
 };

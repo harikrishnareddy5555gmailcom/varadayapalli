@@ -647,7 +647,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setRoleState(r);
   }, []);
 
-  const [loading, setLoading] = useState<boolean>(() => !isOffline());
+  const [loading, setLoading] = useState<boolean>(() => !initialSnapshot?.user && !isOffline());
 
   const mountedRef = useRef(true);
 
@@ -722,7 +722,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     const timeout = setTimeout(() => {
       if (mountedRef.current) setLoading(false);
-    }, 8000);
+    }, 1500);
 
     supabase.auth.getSession().then(({ data: { session }, error }) => {
       if (!mountedRef.current) return;

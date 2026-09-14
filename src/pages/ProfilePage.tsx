@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/services/supabaseService';
 import { useMutation } from '@tanstack/react-query';
@@ -23,6 +23,9 @@ import {
   setPinLock,
 } from '@/lib/appSecurity';
 import MediaLightbox from '@/components/MediaLightbox';
+import { WhatsAppAvatarEditorModal } from '@/components/profile/WhatsAppAvatarEditorModal';
+import { WhatsAppProfileViewerModal } from '@/components/profile/WhatsAppProfileViewerModal';
+import { Image as ImageIcon } from 'lucide-react';
 
 const ProfilePage: React.FC = () => {
   const { profile, role, refreshProfile } = useAuth();
@@ -33,6 +36,11 @@ const ProfilePage: React.FC = () => {
   const [uploading, setUploading] = useState(false);
   const [removingAvatar, setRemovingAvatar] = useState(false);
   const [localAvatarUrl, setLocalAvatarUrl] = useState<string | null | undefined>(undefined);
+  const [actionSheetOpen, setActionSheetOpen] = useState(false);
+  const [editorImageSrc, setEditorImageSrc] = useState<string | null>(null);
+  const [editorOpen, setEditorOpen] = useState(false);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  const galleryInputRef = useRef<HTMLInputElement>(null);
 
   // Password change state
   const [pwOpen, setPwOpen] = useState(false);
@@ -208,35 +216,62 @@ const ProfilePage: React.FC = () => {
       <div className="vcp-card p-6">
         <div className="flex flex-col sm:flex-row items-center gap-5">
           <div className="relative group">
+            {/* WhatsApp Profile Avatar with Click-to-View */}
             <button
               type="button"
               disabled={!avatarUrl}
               onClick={() => avatarUrl && setAvatarZoomOpen(true)}
-              className={cn('rounded-full', avatarUrl && 'cursor-zoom-in')}
+              className={cn('rounded-full transition-transform active:scale-95 block', avatarUrl ? 'cursor-zoom-in' : 'cursor-default')}
               aria-label="Open full profile photo"
             >
-              <Avatar className="w-24 h-24 ring-4 ring-primary/20">
-                <AvatarImage src={avatarUrl ?? ''} />
+              <Avatar className="w-24 h-24 ring-4 ring-primary/20 shadow-md">
+                <AvatarImage src={avatarUrl ?? ''} className="object-cover" />
                 <AvatarFallback className="bg-primary text-primary-foreground text-3xl font-bold">
                   {profile.full_name?.charAt(0)?.toUpperCase() ?? 'U'}
                 </AvatarFallback>
               </Avatar>
             </button>
-            <label className="absolute inset-0 rounded-full flex items-center justify-center cursor-pointer bg-foreground/0 group-hover:bg-foreground/40 transition-all duration-200">
-              {uploading
-                ? <Loader2 size={20} className="text-background animate-spin" />
-                : <Camera size={20} className="text-background opacity-0 group-hover:opacity-100 transition-opacity" />}
-              <input type="file" accept="image/*" className="hidden" onChange={handleAvatarUpload} disabled={uploading} />
-            </label>
-            <div className="absolute -bottom-1 -right-1 w-7 h-7 bg-primary rounded-full flex items-center justify-center border-2 border-background pointer-events-none">
-              {uploading ? <Loader2 size={12} className="text-primary-foreground animate-spin" /> : <Camera size={12} className="text-primary-foreground" />}
-            </div>
+
+            {/* WhatsApp Camera Icon Badge to open Action Sheet */}
+            <button
+              type="button"
+              onClick={() => setActionSheetOpen(true)}
+              disabled={uploading}
+              className="absolute -bottom-1 -right-1 w-9 h-9 bg-[#25d366] hover:bg-[#20bd5a] text-black rounded-full flex items-center justify-center border-2 border-background shadow-lg transition-all active:scale-90 hover:scale-105"
+              title="Profile photo options"
+              aria-label="Profile photo options"
+            >
+              {uploading ? (
+                <Loader2 size={16} className="animate-spin text-black" />
+              ) : (
+                <Camera size={16} className="text-black" />
+              )}
+            </button>
+
+            {/* Hidden file inputs for Camera and Gallery */}
+            <input
+              ref={cameraInputRef}
+              type="file"
+              accept="image/*"
+              capture="user"
+              className="hidden"
+              onChange={handleFileSelected}
+            />
+            <input
+              ref={galleryInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleFileSelected}
+            />
+
             {avatarUrl && (
               <button
                 type="button"
                 onClick={() => setAvatarZoomOpen(true)}
-                className="absolute -bottom-1 -left-1 w-7 h-7 bg-background rounded-full flex items-center justify-center border-2 border-primary/30 text-primary shadow-sm"
+                className="absolute -bottom-1 -left-1 w-7 h-7 bg-background rounded-full flex items-center justify-center border-2 border-primary/30 text-primary shadow-sm hover:scale-105 transition-transform"
                 aria-label="View profile photo"
+                title="View full photo"
               >
                 <Eye size={12} />
               </button>
@@ -270,17 +305,27 @@ const ProfilePage: React.FC = () => {
           </Button>
         </div>
         {avatarUrl && (
-          <div className="mt-4 flex justify-center sm:justify-start sm:pl-[116px]">
+          <div className="mt-4 flex justify-center sm:justify-start sm:pl-[116px] gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setActionSheetOpen(true)}
+              className="text-xs"
+            >
+              <Camera size={13} className="mr-1.5 text-[#25d366]" />
+              Change Photo
+            </Button>
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={handleRemoveAvatar}
               disabled={uploading || removingAvatar}
-              className="text-destructive hover:text-destructive"
+              className="text-destructive hover:text-destructive text-xs"
             >
-              {removingAvatar ? <Loader2 size={14} className="mr-2 animate-spin" /> : <Trash2 size={14} className="mr-2" />}
-              Remove Profile Photo
+              {removingAvatar ? <Loader2 size={13} className="mr-1.5 animate-spin" /> : <Trash2 size={13} className="mr-1.5" />}
+              Remove Photo
             </Button>
           </div>
         )}
@@ -563,8 +608,125 @@ const ProfilePage: React.FC = () => {
           <span className="text-xs text-muted-foreground">Joined {formatIndiaMonthYear(profile.created_at)}</span>
         </div>
       </div>
+      {/* WhatsApp-style Profile Photo Action Sheet Dialog */}
+      {actionSheetOpen && (
+        <div
+          className="fixed inset-0 z-[10010] bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 animate-in fade-in"
+          onClick={() => setActionSheetOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm bg-card border border-border rounded-2xl shadow-2xl p-5 space-y-4 animate-in slide-in-from-bottom-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <h3 className="font-semibold text-foreground text-base">Profile photo</h3>
+              <button
+                type="button"
+                onClick={() => setActionSheetOpen(false)}
+                className="p-1 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* WhatsApp-style Grid of Actions */}
+            <div className="grid grid-cols-3 gap-4 pt-1 text-center">
+              {/* Camera Option */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActionSheetOpen(false);
+                  cameraInputRef.current?.click();
+                }}
+                className="flex flex-col items-center gap-2 group p-2 rounded-xl hover:bg-muted transition-colors"
+              >
+                <div className="w-13 h-13 w-12 h-12 rounded-full bg-[#25d366]/15 text-[#25d366] flex items-center justify-center group-hover:scale-105 transition-transform shadow-sm">
+                  <Camera size={22} />
+                </div>
+                <span className="text-xs font-medium text-foreground">Camera</span>
+              </button>
+
+              {/* Gallery Option */}
+              <button
+                type="button"
+                onClick={() => {
+                  setActionSheetOpen(false);
+                  galleryInputRef.current?.click();
+                }}
+                className="flex flex-col items-center gap-2 group p-2 rounded-xl hover:bg-muted transition-colors"
+              >
+                <div className="w-12 h-12 rounded-full bg-blue-500/15 text-blue-500 flex items-center justify-center group-hover:scale-105 transition-transform shadow-sm">
+                  <ImageIcon size={22} />
+                </div>
+                <span className="text-xs font-medium text-foreground">Gallery</span>
+              </button>
+
+              {/* View Full Photo (if exists) */}
+              {avatarUrl ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionSheetOpen(false);
+                    setAvatarZoomOpen(true);
+                  }}
+                  className="flex flex-col items-center gap-2 group p-2 rounded-xl hover:bg-muted transition-colors"
+                >
+                  <div className="w-12 h-12 rounded-full bg-purple-500/15 text-purple-500 flex items-center justify-center group-hover:scale-105 transition-transform shadow-sm">
+                    <Eye size={22} />
+                  </div>
+                  <span className="text-xs font-medium text-foreground">View</span>
+                </button>
+              ) : (
+                <div />
+              )}
+
+              {/* Remove Photo (if exists) */}
+              {avatarUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActionSheetOpen(false);
+                    handleRemoveAvatar();
+                  }}
+                  className="flex flex-col items-center gap-2 group p-2 rounded-xl hover:bg-muted transition-colors col-span-3 mt-1 border-t border-border pt-3 text-destructive"
+                >
+                  <div className="flex items-center gap-2">
+                    <Trash2 size={16} />
+                    <span className="text-xs font-medium">Remove profile photo</span>
+                  </div>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* WhatsApp-style Interactive Avatar Cropper & Adjuster Modal */}
+      {editorOpen && editorImageSrc && (
+        <WhatsAppAvatarEditorModal
+          imageSrc={editorImageSrc}
+          saving={uploading}
+          onCancel={() => {
+            setEditorOpen(false);
+            setEditorImageSrc(null);
+          }}
+          onDone={handleSaveCroppedAvatar}
+        />
+      )}
+
+      {/* WhatsApp Full-Screen Profile Photo Viewer Modal */}
       {avatarZoomOpen && avatarUrl && (
-        <MediaLightbox items={[{ url: avatarUrl, type: 'image' }]} onClose={() => setAvatarZoomOpen(false)} />
+        <WhatsAppProfileViewerModal
+          avatarUrl={avatarUrl}
+          fullName={profile.full_name || 'Profile photo'}
+          onClose={() => setAvatarZoomOpen(false)}
+          onEditPhoto={() => {
+            setAvatarZoomOpen(false);
+            setActionSheetOpen(true);
+          }}
+          onDeletePhoto={handleRemoveAvatar}
+          canEdit={true}
+        />
       )}
     </div>
   );

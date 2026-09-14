@@ -35,10 +35,12 @@ import {
   estimateProcessingTime,
   getMaxClipSeconds,
 } from '@/services/videoProcessor';
+import { deleteCloudinaryAsset, deleteCloudinaryAssets } from '@/services/cloudinaryDeleteService';
 
 // Scaffolds imported for Phase 1 modular architecture verification
 import { StatusRing } from '@/features/status/components/StatusRing';
 import { StatusAvatar } from '@/features/status/components/StatusAvatar';
+import { StatusPreloader } from '@/features/status/services/StatusPreloader';
 import { StatusProgressBar } from '@/features/status/components/StatusProgressBar';
 import { StatusPlayer } from '@/features/status/components/StatusPlayer';
 import { StatusViewer } from '@/features/status/components/StatusViewer';
@@ -617,6 +619,7 @@ export default function VillageStatusBar() {
   const [statusManagerOpen, setStatusManagerOpen] = useState(false);
   const [managerGroup, setManagerGroup] = useState<AuthorStatuses | null>(null);
   const [deleteConfirmStatusId, setDeleteConfirmStatusId] = useState<string | null>(null);
+  const [deletingStatusIds, setDeletingStatusIds] = useState<Set<string>>(new Set());
   const [content, setContent] = useState('');
   const [durationHours, setDurationHours] = useState(DEFAULT_DURATION_HOURS);
   const [background, setBackground] = useState(STATUS_BACKGROUNDS[0]);
@@ -744,6 +747,20 @@ export default function VillageStatusBar() {
     return () => window.removeEventListener('village-status-uploaded', handler);
   }, [currentVillage?.id, queryClient]);
 
+  // Instant cache load: populate React Query cache immediately on mount from IndexedDB
+  useEffect(() => {
+    if (!currentVillage?.id) return;
+    let active = true;
+    getCachedStatuses(currentVillage.id).then((cached) => {
+      if (!active || !cached || cached.length === 0) return;
+      const current = queryClient.getQueryData<VillageStatus[]>(['village-statuses', currentVillage.id]);
+      if (!current || current.length === 0) {
+        queryClient.setQueryData(['village-statuses', currentVillage.id], cached);
+      }
+    });
+    return () => { active = false; };
+  }, [currentVillage?.id, queryClient]);
+
   // Trigger client-side Cloudinary+DB cleanup on startup (best-effort fallback to pg_cron)
   useEffect(() => {
     triggerClientSideCleanup();
@@ -752,9 +769,13 @@ export default function VillageStatusBar() {
   const { data: statuses = [], isLoading } = useQuery<VillageStatus[]>({
     queryKey: ['village-statuses', currentVillage?.id],
     enabled: featureAvailable && !!currentVillage?.id && !!user,
-    retry: false,
-    refetchInterval: 30000,
+    retry: 1,
+    staleTime: 60_000,
+    gcTime: 10 * 60_000,
+    refetchInterval: false,
+    placeholderData: (previous) => previous,
     queryFn: async () => {
+      if (!currentVillage?.id) return [];
       try {
         const { data, error } = await (supabase as any)
           .from('village_statuses')
@@ -763,7 +784,7 @@ export default function VillageStatusBar() {
             is_announcement, is_emergency, priority_level, is_pinned, pin_priority, pin_until, highlight_color, admin_verified,
             profiles:profiles!village_statuses_author_id_fkey(full_name, avatar_url)
           `)
-          .eq('village_id', currentVillage!.id)
+          .eq('village_id', currentVillage.id)
           .or(`is_pinned.eq.true,expires_at.gt.${new Date().toISOString()}`)
           .order('created_at', { ascending: false });
         if (error) {
@@ -818,6 +839,25 @@ export default function VillageStatusBar() {
       }
     },
   });
+
+  // Preload upcoming status media and thumbnails for instant zero-lag playback
+  useEffect(() => {
+    if (!statuses || statuses.length === 0) return;
+    const mediaToPreload: string[] = [];
+    statuses.slice(0, 10).forEach((s) => {
+      if (s.thumbnail_url) mediaToPreload.push(s.thumbnail_url);
+      if (s.media_url) {
+        if (s.media_type === 'video') {
+          mediaToPreload.push(getCloudinaryThumbnailUrl(s.media_url));
+        } else {
+          mediaToPreload.push(optimizeCloudinaryUrl(s.media_url));
+        }
+      }
+    });
+    if (mediaToPreload.length > 0) {
+      StatusPreloader.preload(mediaToPreload);
+    }
+  }, [statuses]);
 
   const { data: viewedStatusIds = [] } = useQuery<string[]>({
     queryKey: ['village-statuses-viewed', currentVillage?.id, user?.id],
@@ -1698,77 +1738,92 @@ export default function VillageStatusBar() {
     }
   };
 
-  const deleteStatus = useMutation({
-    mutationFn: async (statusId: string) => {
-      // 1. Direct Cloudinary Destroy from client (immediate guarantee)
-      try {
-        const { data: stData } = await supabase
-          .from('village_statuses')
-          .select('media_url')
-          .eq('id', statusId)
-          .maybeSingle();
+  const executeDeleteStatus = async (statusId: string) => {
+    if (!statusId || deletingStatusIds.has(statusId)) return;
 
-        if (stData?.media_url) {
-          await deleteCloudinaryMediaDirect(stData.media_url);
-        }
-      } catch (e) {
-        console.warn('Client-side Cloudinary delete fallback error', e);
+    // Grab media_url from current memory before removal
+    const targetStatus =
+      statuses.find((s) => s.id === statusId) ||
+      managerGroup?.statuses.find((s) => s.id === statusId);
+    const mediaUrlToDelete = targetStatus?.media_url;
+
+    setDeletingStatusIds((prev) => {
+      const next = new Set(prev);
+      next.add(statusId);
+      return next;
+    });
+
+    // ── 1. INSTANT OPTIMISTIC UI REMOVAL (< 1ms) ──────────────────────────
+    // Remove immediately from managerGroup modal list
+    setManagerGroup((prev) => {
+      if (!prev) return null;
+      const nextStatuses = prev.statuses.filter((s) => s.id !== statusId);
+      if (nextStatuses.length === 0) {
+        setStatusManagerOpen(false);
+        return null;
       }
+      return { ...prev, statuses: nextStatuses };
+    });
 
-      // 2. Call Server-Side Edge Function for DB Cascade & Server Cloudinary Purge
-      const { data: sessionData } = await supabase.auth.getSession();
-      const token = sessionData?.session?.access_token;
+    // Remove immediately from React Query memory cache so story avatars update with 0 delay
+    queryClient.setQueryData<VillageStatus[]>(
+      ['village-statuses', currentVillage?.id],
+      (old = []) => old.filter((s) => s.id !== statusId)
+    );
 
-      const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-      const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-      const cloudinaryAccounts = [
-        {
-          cloudName: import.meta.env.VITE_CLOUDINARY_NAME,
-          apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY,
-          apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET,
-        },
-        {
-          cloudName: import.meta.env.VITE_CLOUDINARY_NAME_1,
-          apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY1,
-          apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET1,
-        },
-        {
-          cloudName: import.meta.env.VITE_CLOUDINARY_NAME_2,
-          apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY2,
-          apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET2,
-        },
-        {
-          cloudName: import.meta.env.VITE_CLOUDINARY_NAME_3,
-          apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY3,
-          apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET3,
-        },
-      ].filter((a) => a.cloudName && a.apiKey && a.apiSecret);
-
-      const res = await fetch(
-        `${supabaseUrl}/functions/v1/village-status-delete`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "apikey": anonKey,
-            "Authorization": `Bearer ${token ?? anonKey}`,
-          },
-          body: JSON.stringify({ statusId, cloudinaryAccounts }),
-        }
-      );
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
-      if (data?.error) throw new Error(data.error);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['village-statuses', currentVillage?.id] });
+    // If viewer was currently showing this deleted story, close it instantly
+    if (viewerStatus?.id === statusId) {
       closeViewer();
+    }
+
+    // Update IndexedDB cache asynchronously
+    if (currentVillage?.id) {
+      getCachedStatuses(currentVillage.id).then((cached) => {
+        const nextCached = cached.filter((s) => s.id !== statusId);
+        void saveCachedStatuses(currentVillage.id, nextCached);
+      });
+    }
+
+    try {
+      // ── 2. FAST DB DELETION (~100-200ms) ──────────────────────────────────
+      const { error: dbErr } = await (supabase as any)
+        .from('village_statuses')
+        .delete()
+        .eq('id', statusId);
+
+      if (dbErr) throw dbErr;
+
       toast.success('Status deleted');
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
+
+      // ── 3. NON-BLOCKING BACKGROUND MEDIA CLEANUP (never freezes the UI!) ──
+      if (mediaUrlToDelete) {
+        void (async () => {
+          try {
+            await deleteCloudinaryMediaDirect(mediaUrlToDelete);
+          } catch (mediaErr) {
+            console.warn('Background Cloudinary purge notice:', mediaErr);
+          }
+        })();
+      }
+    } catch (error: any) {
+      console.error('Failed to delete status:', error);
+      // Revert optimistic cache on failure
+      queryClient.invalidateQueries({ queryKey: ['village-statuses', currentVillage?.id] });
+      toast.error(error?.message || 'Failed to delete status');
+    } finally {
+      setDeletingStatusIds((prev) => {
+        const next = new Set(prev);
+        next.delete(statusId);
+        return next;
+      });
+    }
+  };
+
+  const deleteStatus = {
+    isPending: deletingStatusIds.size > 0,
+    mutate: (id: string) => { void executeDeleteStatus(id); },
+    mutateAsync: (id: string) => executeDeleteStatus(id),
+  };
 
 
   const openStatusGroup = (group: AuthorStatuses) => {
@@ -2438,15 +2493,15 @@ export default function VillageStatusBar() {
                         onClick={(e) => {
                           e.stopPropagation();
                           if (window.confirm('Delete this status? This cannot be undone.')) {
-                            deleteStatus.mutate(firstStatus.id);
+                            void executeDeleteStatus(firstStatus.id);
                           }
                         }}
-                        disabled={deleteStatus.isPending}
+                        disabled={deletingStatusIds.has(firstStatus.id)}
                         className="absolute -top-1 -right-1 z-20 flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white shadow-md ring-1 ring-white transition-opacity duration-200 active:scale-90"
                         title="Delete status"
                         aria-label="Delete status"
                       >
-                        {deleteStatus.isPending ? (
+                        {deletingStatusIds.has(firstStatus.id) ? (
                           <Loader2 size={9} className="animate-spin" />
                         ) : (
                           <Trash2 size={9} />
@@ -3329,10 +3384,10 @@ export default function VillageStatusBar() {
                     onClick={() => {
                       setDeleteConfirmStatusId(status.id);
                     }}
-                    disabled={deleteStatus.isPending}
+                    disabled={deletingStatusIds.has(status.id)}
                     className="flex h-8 w-8 items-center justify-center rounded-xl bg-red-500/10 hover:bg-red-500 text-red-500 hover:text-white transition-all disabled:opacity-50"
                   >
-                    {deleteStatus.isPending ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={14} />}
+                    {deletingStatusIds.has(status.id) ? <Loader2 size={12} className="animate-spin" /> : <Trash2 size={14} />}
                   </button>
                 </div>
               ))}
@@ -3378,7 +3433,7 @@ export default function VillageStatusBar() {
               isSpeaking={isSpeaking}
               onSpeakToggle={(e) => speakStatusText(e, viewerStatus.content ?? '')}
               canDelete={canDeleteStatus(viewerStatus)}
-              isDeleting={deleteStatus.isPending}
+              isDeleting={viewerStatus ? deletingStatusIds.has(viewerStatus.id) : false}
               onDelete={(e) => {
                 e.stopPropagation();
                 setViewerPaused(true);
@@ -3486,26 +3541,22 @@ export default function VillageStatusBar() {
                 Cancel
               </button>
               <button
-                onClick={async () => {
+                onClick={() => {
                   const targetId = deleteConfirmStatusId;
                   setDeleteConfirmStatusId(null);
+                  setViewerPaused(false);
                   if (targetId) {
-                    await deleteStatus.mutateAsync(targetId);
-                    setManagerGroup(prev => {
-                      if (!prev) return null;
-                      const nextStatuses = prev.statuses.filter(s => s.id !== targetId);
-                      if (nextStatuses.length === 0) {
-                        setStatusManagerOpen(false);
-                        return null;
-                      }
-                      return { ...prev, statuses: nextStatuses };
-                    });
+                    void executeDeleteStatus(targetId);
                   }
                 }}
-                disabled={deleteStatus.isPending}
+                disabled={deleteConfirmStatusId ? deletingStatusIds.has(deleteConfirmStatusId) : false}
                 className="flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-bold text-white hover:bg-red-700 active:scale-95 transition-all disabled:opacity-50 shadow-sm"
               >
-                {deleteStatus.isPending ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                {deleteConfirmStatusId && deletingStatusIds.has(deleteConfirmStatusId) ? (
+                  <Loader2 size={13} className="animate-spin" />
+                ) : (
+                  <Trash2 size={13} />
+                )}
                 <span>Delete</span>
               </button>
             </div>

@@ -15,7 +15,7 @@ export async function compressImage(file: File, preset: 'avatar' | 'post' | 'mem
   if (!file.type.startsWith('image/')) return file;
 
   const presetOptions: Record<string, CompressOptions> = {
-    avatar: { maxSizeMB: 0.15, maxWidthOrHeight: 400,  quality: 0.80 },
+    avatar: { maxSizeMB: 0.8,  maxWidthOrHeight: 1024, quality: 0.92 },
     post:   { maxSizeMB: 0.5,  maxWidthOrHeight: 1200, quality: 0.82 },
     memory: { maxSizeMB: 0.6,  maxWidthOrHeight: 1600, quality: 0.85 },
     proof:  { maxSizeMB: 0.8,  maxWidthOrHeight: 1800, quality: 0.85 },

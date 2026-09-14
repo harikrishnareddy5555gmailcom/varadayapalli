@@ -29,7 +29,7 @@ export interface SendPushArgs {
   actionUrl?: string | null;
   referenceId?: string | null;
   excludeUserId?: string | null;
-  audience?: 'registration_admins';
+  audience?: 'registration_admins' | 'event_admins';
 }
 
 const nativeListenerHandles: Array<{ remove: () => Promise<void> }> = [];
@@ -215,7 +215,32 @@ export async function showMobileNotification({
   body: string;
   data?: Record<string, unknown>;
 }) {
-  if (!Capacitor.isNativePlatform()) return;
+  if (!Capacitor.isNativePlatform()) {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'granted') {
+        try {
+          const n = new Notification(title || 'Village update', {
+            body: body || '',
+            icon: '/pwa-192x192.png',
+            badge: '/favicon.ico',
+            data,
+          });
+          n.onclick = () => {
+            window.focus();
+            const targetUrl = (data?.action_url as string) || '';
+            if (targetUrl) {
+              if (/^https?:\/\//i.test(targetUrl)) {
+                window.location.assign(targetUrl);
+              } else {
+                window.location.href = targetUrl.startsWith('/') ? targetUrl : `/${targetUrl}`;
+              }
+            }
+          };
+        } catch (_) {}
+      }
+    }
+    return;
+  }
 
   const permission = await requestNotificationPermissions({ force: true });
   if (!permission.granted) return;
@@ -230,6 +255,7 @@ export async function showMobileNotification({
         extra: data,
         channelId: ANDROID_NOTIFICATION_CHANNEL_ID,
         sound: 'default',
+        smallIcon: 'ic_stat_notification',
       },
     ],
   });

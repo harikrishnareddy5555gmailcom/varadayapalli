@@ -27,6 +27,7 @@ import {
   formatIndiaTimeForInput,
   formatTimeValue12Hour,
 } from '@/lib/dateTime';
+import { notifyAdminsNewEvent } from '@/lib/notifications';
 
 interface Event {
   id: string;
@@ -240,13 +241,27 @@ const EventsPage: React.FC = () => {
       if (endDateTime && new Date(endDateTime) < new Date(dateTime)) {
         throw new Error('End date/time must be after start date/time');
       }
-      const { error } = await (supabase as any).from('events').insert({
+      const { data: insertedEvent, error } = await (supabase as any).from('events').insert({
         village_id: currentVillage!.id,
         created_by: user!.id,
         title, description: description || null,
         event_date: dateTime, end_date: endDateTime, location_tag: location || null,
-      });
+      }).select().single();
       if (error) throw error;
+
+      // Notify super admins and village admins
+      if (insertedEvent?.id) {
+        notifyAdminsNewEvent({
+          villageId: currentVillage!.id,
+          eventId: insertedEvent.id,
+          title: title.trim(),
+          eventDate: dateTime,
+          locationTag: location || null,
+          excludeUserId: user?.id,
+        }).catch(err => console.warn('Failed to dispatch event admin push notification:', err));
+      }
+
+      return insertedEvent;
     },
     onSuccess: () => {
       setShowForm(false); setTitle(''); setDescription(''); setEventDate(''); setEventTime(''); setEndEventDate(''); setEndEventTime(''); setLocation('');
@@ -283,6 +298,8 @@ const EventsPage: React.FC = () => {
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
       const ev = events.find(e => e.id === id);
+      await (supabase as any).from('event_programs').delete().eq('event_id', id);
+      await (supabase as any).from('event_rsvps').delete().eq('event_id', id);
       const { error } = await (supabase as any).from('events').delete().eq('id', id);
       if (error) throw error;
       await writeAuditLog({

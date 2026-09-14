@@ -9,6 +9,8 @@ export type GameRow = {
   overs_limit: number | null;
   status: 'planned' | 'ongoing' | 'completed';
   winner_team_id: string | null;
+  rules_summary?: string | null;
+  max_players_per_team?: number | null;
 };
 
 export type TeamRow = {

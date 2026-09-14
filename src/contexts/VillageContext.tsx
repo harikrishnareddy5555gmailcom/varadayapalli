@@ -55,6 +55,11 @@ export const VillageProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const { data: villages = [], isLoading } = useQuery({
     queryKey: ['villages'],
+    initialData: () => {
+      const stored = readStoredVillage();
+      return stored ? [stored] : [];
+    },
+    staleTime: 10 * 60_000,
     queryFn: async () => {
       const { data, error } = await supabase
         .from('villages')

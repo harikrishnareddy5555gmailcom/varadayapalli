@@ -17,7 +17,7 @@ type PushBody = {
   actionUrl?: string | null;
   referenceId?: string | null;
   excludeUserId?: string | null;
-  audience?: "registration_admins";
+  audience?: "registration_admins" | "event_admins";
 };
 
 type CategoryPreference = {
@@ -89,9 +89,13 @@ serve(async (req) => {
     }
 
     const isRegistrationAdminAlert = body.type === "new_registration" && body.audience === "registration_admins";
+    const isEventAdminAlert = body.type === "event" && body.audience === "event_admins";
 
     if (isRegistrationAdminAlert) {
       const allowed = await canSendRegistrationAlert(adminClient, authData.user.id, body.villageId, body.referenceId);
+      if (!allowed) return json({ error: "Forbidden" }, 403);
+    } else if (isEventAdminAlert) {
+      const allowed = await canSendForVillage(adminClient, authData.user.id, body.villageId ?? "");
       if (!allowed) return json({ error: "Forbidden" }, 403);
     } else if (body.villageId) {
       const allowed = await canSendForVillage(adminClient, authData.user.id, body.villageId);
@@ -107,6 +111,10 @@ serve(async (req) => {
 
     if (isRegistrationAdminAlert) {
       const recipientIds = await getRegistrationAlertRecipientIds(adminClient, body.villageId);
+      if (recipientIds.length === 0) return json({ sent: 0, failed: 0 });
+      tokenQuery = tokenQuery.in("user_id", recipientIds);
+    } else if (isEventAdminAlert) {
+      const recipientIds = await getEventAlertRecipientIds(adminClient, body.villageId);
       if (recipientIds.length === 0) return json({ sent: 0, failed: 0 });
       tokenQuery = tokenQuery.in("user_id", recipientIds);
     } else if (body.userId) {
@@ -326,6 +334,22 @@ async function getRegistrationAlertRecipientIds(adminClient: ReturnType<typeof c
     ...new Set([
       ...(superAdmins ?? []).map((row: { user_id: string }) => row.user_id),
       ...(selectedAdmins ?? []).map((row: { user_id: string }) => row.user_id),
+    ]),
+  ];
+}
+
+async function getEventAlertRecipientIds(adminClient: ReturnType<typeof createClient>, villageId?: string | null) {
+  const [{ data: superAdmins }, { data: villageAdmins }] = await Promise.all([
+    adminClient.from("user_roles").select("user_id").eq("role", "super_admin"),
+    villageId
+      ? adminClient.from("user_roles").select("user_id").eq("role", "admin").eq("village_id", villageId)
+      : adminClient.from("user_roles").select("user_id").eq("role", "admin"),
+  ]);
+
+  return [
+    ...new Set([
+      ...(superAdmins ?? []).map((row: { user_id: string }) => row.user_id),
+      ...(villageAdmins ?? []).map((row: { user_id: string }) => row.user_id),
     ]),
   ];
 }

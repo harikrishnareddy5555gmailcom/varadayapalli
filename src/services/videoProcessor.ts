@@ -269,11 +269,16 @@ export async function compressVideoSilent(
     let recorder: MediaRecorder | null = null;
     let video: HTMLVideoElement | null = null;
     let objUrl = "";
+    let audioCtx: AudioContext | null = null;
 
     // Fix 4: cleanupVideo is DOM-only; called ONLY inside recorder.onstop after chunks collected
     const cleanupVideo = () => {
       if (stallIntervalId) { clearInterval(stallIntervalId); stallIntervalId = 0; }
       if (safetyTimerId) { clearTimeout(safetyTimerId); safetyTimerId = 0; }
+      if (audioCtx) {
+        try { audioCtx.close(); } catch { }
+        audioCtx = null;
+      }
       if (video) {
         try { video.pause(); } catch { }
         if (document.body.contains(video)) {
@@ -366,10 +371,25 @@ export async function compressVideoSilent(
         const cStream = canvas.captureStream(30);
         const vTrack = cStream.getVideoTracks()[0] as any;
 
-        const sourceStream = typeof (video as any).captureStream === "function"
-          ? (video as any).captureStream() as MediaStream
-          : null;
-        const audioTracks = sourceStream?.getAudioTracks?.() ?? [];
+        let audioTracks: MediaStreamTrack[] = [];
+        try {
+          const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
+          if (AudioCtxClass) {
+            audioCtx = new AudioCtxClass();
+            const sourceNode = audioCtx.createMediaElementSource(video);
+            const destNode = audioCtx.createMediaStreamDestination();
+            sourceNode.connect(destNode);
+            // Crucial: do NOT connect to audioCtx.destination! Speaker stays silent while capturing 100% full audio.
+            video.muted = false;
+            video.volume = 1.0;
+            audioTracks = destNode.stream.getAudioTracks();
+          }
+        } catch {
+          const sourceStream = typeof (video as any).captureStream === "function"
+            ? (video as any).captureStream() as MediaStream
+            : null;
+          audioTracks = sourceStream?.getAudioTracks?.() ?? [];
+        }
         const fStream = new MediaStream([...cStream.getVideoTracks(), ...audioTracks]);
 
         if (startSec > 0.1) {

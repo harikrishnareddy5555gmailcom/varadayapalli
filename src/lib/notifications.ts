@@ -222,3 +222,146 @@ export const buildNotificationPath = (basePath: string, entityKey?: string, enti
   const params = new URLSearchParams({ [entityKey]: entityId });
   return `${basePath}?${params.toString()}`;
 };
+
+export const sendTeamMembersNotification = async ({
+  teamId,
+  villageId,
+  title,
+  message,
+  type = 'announcement',
+  actionUrl = '/teams',
+  excludeUserId = null,
+}: {
+  teamId: string;
+  villageId: string;
+  title: string;
+  message: string;
+  type?: string;
+  actionUrl?: string;
+  excludeUserId?: string | null;
+}) => {
+  try {
+    let members: Array<{ user_id: string; notifications_enabled?: boolean }> = [];
+    const { data: rawMembers, error: colError } = await (supabase as any)
+      .from('team_members')
+      .select('user_id, notifications_enabled')
+      .eq('team_id', teamId);
+
+    if (colError) {
+      // Fallback if notifications_enabled column is not yet migrated
+      const { data: fallbackMembers } = await (supabase as any)
+        .from('team_members')
+        .select('user_id')
+        .eq('team_id', teamId);
+      members = fallbackMembers ?? [];
+    } else {
+      members = rawMembers ?? [];
+    }
+
+    if (!members || members.length === 0) return;
+
+    const recipientIds = members
+      .filter((m) => {
+        if (!m.user_id || m.user_id === excludeUserId) return false;
+        if (m.notifications_enabled === false) return false;
+        // Check local storage mute cache
+        try {
+          if (typeof window !== 'undefined' && localStorage.getItem(`vc_team_notif_muted_${teamId}_${m.user_id}`) === 'true') {
+            return false;
+          }
+        } catch (_) {}
+        return true;
+      })
+      .map((m) => m.user_id);
+
+    if (recipientIds.length === 0) return;
+
+    for (const uid of recipientIds) {
+      try {
+        await sendUserNotification({
+          userId: uid,
+          villageId,
+          title,
+          message,
+          type: type as any,
+          actionUrl,
+          referenceId: teamId,
+        });
+      } catch (e) {
+        console.warn(`Failed sending team notification to ${uid}:`, e);
+      }
+    }
+  } catch (err) {
+    console.error('Error broadcasting team notification:', err);
+  }
+};
+
+export const notifyAdminsNewEvent = async ({
+  villageId,
+  eventId,
+  title,
+  eventDate,
+  locationTag,
+  excludeUserId,
+}: {
+  villageId: string;
+  eventId: string;
+  title: string;
+  eventDate: string;
+  locationTag?: string | null;
+  excludeUserId?: string | null;
+}) => {
+  try {
+    const formattedDate = new Date(eventDate).toLocaleString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+
+    const notifTitle = '📅 New Event Created';
+    const notifMessage = `"${title}" scheduled for ${formattedDate}${locationTag ? ` at ${locationTag}` : ''}.`;
+    const actionUrl = '/events';
+
+    const [{ data: superAdmins }, { data: villageAdmins }] = await Promise.all([
+      (supabase as any).from('user_roles').select('user_id').eq('role', 'super_admin'),
+      villageId
+        ? (supabase as any).from('user_roles').select('user_id').eq('role', 'admin').eq('village_id', villageId)
+        : (supabase as any).from('user_roles').select('user_id').eq('role', 'admin'),
+    ]);
+
+    const adminUserIds = Array.from(new Set([
+      ...(superAdmins ?? []).map((r: any) => r.user_id),
+      ...(villageAdmins ?? []).map((r: any) => r.user_id),
+    ])).filter((uid: string) => uid && uid !== excludeUserId);
+
+    for (const adminId of adminUserIds) {
+      try {
+        await (supabase as any).from('notifications').insert({
+          user_id: adminId,
+          village_id: villageId,
+          title: notifTitle,
+          message: notifMessage,
+          type: 'event',
+          action_url: actionUrl,
+          reference_id: eventId,
+        });
+      } catch (_) {}
+    }
+
+    await sendPushNotification({
+      villageId,
+      title: notifTitle,
+      message: notifMessage,
+      type: 'event',
+      actionUrl,
+      referenceId: eventId,
+      excludeUserId,
+      audience: 'event_admins',
+    });
+  } catch (err) {
+    console.error('Failed to notify admins of new event:', err);
+  }
+};
+

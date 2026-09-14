@@ -58,3 +58,116 @@ CREATE POLICY "Allow public select kabaddi states"
   FOR SELECT
   TO public
   USING (true);
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 7. NOTIFICATIONS & TEAMS UPGRADE: MUTE PREFERENCE, EVENT ADMIN NOTIFICATION
+-- ═══════════════════════════════════════════════════════════════════════════
+
+-- Add notifications_enabled column to team_members
+ALTER TABLE public.team_members
+  ADD COLUMN IF NOT EXISTS notifications_enabled BOOLEAN NOT NULL DEFAULT true;
+
+-- Ensure RLS allows members to update their own notification preferences
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies 
+    WHERE tablename = 'team_members' 
+      AND policyname = 'Users can update own team notification preference'
+  ) THEN
+    CREATE POLICY "Users can update own team notification preference"
+      ON public.team_members
+      FOR UPDATE
+      USING (auth.uid() = user_id)
+      WITH CHECK (auth.uid() = user_id);
+  END IF;
+END $$;
+
+-- Helper function to fetch Super Admin and Village Admin user IDs
+CREATE OR REPLACE FUNCTION public.get_event_admin_recipients(p_village_id UUID)
+RETURNS TABLE (user_id UUID)
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+BEGIN
+  RETURN QUERY
+  SELECT DISTINCT ur.user_id
+  FROM public.user_roles ur
+  WHERE ur.role = 'super_admin'
+     OR (ur.role = 'admin' AND (ur.village_id IS NULL OR ur.village_id = p_village_id));
+END;
+$$;
+
+-- Trigger to notify Super Admins and Village Admins when an event is created
+CREATE OR REPLACE FUNCTION public.notify_new_event_created()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+AS $$
+DECLARE
+  v_admin RECORD;
+  v_formatted_date TEXT;
+BEGIN
+  v_formatted_date := to_char(NEW.event_date AT TIME ZONE 'Asia/Kolkata', 'DD Mon YYYY, HH12:MI AM');
+
+  FOR v_admin IN SELECT * FROM public.get_event_admin_recipients(NEW.village_id) LOOP
+    IF v_admin.user_id <> NEW.created_by THEN
+      INSERT INTO public.notifications (
+        user_id,
+        village_id,
+        title,
+        message,
+        type,
+        action_url,
+        reference_id
+      ) VALUES (
+        v_admin.user_id,
+        NEW.village_id,
+        '📅 New Event Created',
+        '"' || NEW.title || '" scheduled for ' || v_formatted_date || '.',
+        'event',
+        '/events',
+        NEW.id::text
+      );
+    END IF;
+  END LOOP;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_notify_new_event ON public.events;
+CREATE TRIGGER trg_notify_new_event
+  AFTER INSERT ON public.events
+  FOR EACH ROW
+  EXECUTE FUNCTION public.notify_new_event_created();
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- 8. HIGH-CONCURRENCY INDEXES (20 TO 100+ CONCURRENT MEMBERS)
+-- ═══════════════════════════════════════════════════════════════════════════
+
+CREATE INDEX IF NOT EXISTS idx_posts_feed_composite
+  ON public.posts (village_id, is_deleted, is_pinned DESC, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_likes_post_user
+  ON public.likes (post_id, user_id);
+
+CREATE INDEX IF NOT EXISTS idx_comments_post_active
+  ON public.comments (post_id, is_deleted, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_user_created_at
+  ON public.notifications (user_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_events_village_timeline
+  ON public.events (village_id, event_date ASC);
+
+CREATE INDEX IF NOT EXISTS idx_games_village_status_created
+  ON public.games (village_id, status, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_team_messages_team_recent
+  ON public.team_messages (team_id, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_village_statuses_active
+  ON public.village_statuses (village_id, expires_at DESC);
+
+

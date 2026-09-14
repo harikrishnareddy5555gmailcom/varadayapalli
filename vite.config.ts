@@ -13,6 +13,9 @@ export default defineConfig(({ mode }) => ({
     },
   },
   plugins: [react(), mode === "development" && componentTagger()].filter(Boolean),
+  optimizeDeps: {
+    exclude: ["@universal-media-engine/media-engine"],
+  },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

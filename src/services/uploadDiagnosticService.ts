@@ -353,13 +353,13 @@ durationDiff: ${trimEvt?.durationDiff != null ? trimEvt.durationDiff.toFixed(3) 
 sourceContext: ${trimEvt?.sourceContext ?? "N/A"}
 
 QUEUE
-queue start: ${queueStart != null ? queueStart.toFixed(1) + " ms" : "N/A"}
+queue start: ${queueStart != null ? queueStart ? Number(d.speedMBs).toFixed(1) : undefined + " ms" : "N/A"}
 
 COMPRESSION
 decision: ${compDecision ? JSON.stringify(compDecision) : "N/A"}
-start: ${compStart != null ? compStart.toFixed(1) + " ms" : "N/A"}
-end: ${compEnd != null ? compEnd.toFixed(1) + " ms" : "N/A"}
-duration: ${compStart != null && compEnd != null ? (compEnd - compStart).toFixed(1) + " ms" : "N/A"}
+start: ${compStart != null ? compStart ? Number(d.speedMBs).toFixed(1) : undefined + " ms" : "N/A"}
+end: ${compEnd != null ? compEnd ? Number(d.speedMBs).toFixed(1) : undefined + " ms" : "N/A"}
+duration: ${compStart != null && compEnd != null ? (compEnd - compStart) ? Number(d.speedMBs).toFixed(1) : undefined + " ms" : "N/A"}
 
 VME
 analyze duration: ${vmeAnalyzeDuration != null ? vmeAnalyzeDuration + " ms" : "N/A"}
@@ -379,16 +379,16 @@ max duration: ${idb.maxDurationMs} ms
 average duration: ${idb.avgDurationMs} ms
 
 CLOUDINARY NATIVE
-upload start: ${uploadStart != null ? uploadStart.toFixed(1) + " ms" : "N/A"}
-XHR created: ${uploadXhrCreated != null ? uploadXhrCreated.toFixed(1) + " ms" : "N/A"}
-request sent: ${uploadReqSent != null ? uploadReqSent.toFixed(1) + " ms" : "N/A"}
-first progress: ${uploadFirstProg != null ? uploadFirstProg.toFixed(1) + " ms" : "N/A"}
-upload complete: ${uploadComplete != null ? uploadComplete.toFixed(1) + " ms" : "N/A"}
+upload start: ${uploadStart != null ? uploadStart ? Number(d.speedMBs).toFixed(1) : undefined + " ms" : "N/A"}
+XHR created: ${uploadXhrCreated != null ? uploadXhrCreated ? Number(d.speedMBs).toFixed(1) : undefined + " ms" : "N/A"}
+request sent: ${uploadReqSent != null ? uploadReqSent ? Number(d.speedMBs).toFixed(1) : undefined + " ms" : "N/A"}
+first progress: ${uploadFirstProg != null ? uploadFirstProg ? Number(d.speedMBs).toFixed(1) : undefined + " ms" : "N/A"}
+upload complete: ${uploadComplete != null ? uploadComplete ? Number(d.speedMBs).toFixed(1) : undefined + " ms" : "N/A"}
 upload duration: ${uploadDuration != null ? uploadDuration + " ms" : "N/A"}
 
 VILLAGE UI PROGRESS
-UI 40%: ${ui40 != null ? ui40.toFixed(1) + " ms (State: " + (run.ui40State || "N/A") + ")" : "N/A"}
-UI 41%: ${ui41 != null ? ui41.toFixed(1) + " ms (State: " + (run.ui41State || "N/A") + ")" : "N/A"}
+UI 40%: ${ui40 != null ? ui40 ? Number(d.speedMBs).toFixed(1) : undefined + " ms (State: " + (run.ui40State || "N/A") + ")" : "N/A"}
+UI 41%: ${ui41 != null ? ui41 ? Number(d.speedMBs).toFixed(1) : undefined + " ms (State: " + (run.ui41State || "N/A") + ")" : "N/A"}
 UI 40->41 DELTA: ${ui40To41Delta != null ? ui40To41Delta + " ms" : "N/A"}
 
 SUPABASE
@@ -403,7 +403,7 @@ TIMELINE:
 
   for (const evt of run.events) {
     const dataStr = evt.data ? ` | ${JSON.stringify(evt.data)}` : "";
-    reportText += `\n  T+${evt.relativeMs.toFixed(1).padStart(8, " ")} ms : ${evt.event}${dataStr}`;
+    reportText += `\n  T+${evt.relativeMs ? Number(d.speedMBs).toFixed(1) : undefined.padStart(8, " ")} ms : ${evt.event}${dataStr}`;
   }
 
   reportText += `\n============================================================\n`;

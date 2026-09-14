@@ -59,15 +59,17 @@ export const StatusViewer: React.FC<StatusViewerProps> = React.memo(({
   // Explicit unmount cleanup to release hardware video decoders and audio streams
   useEffect(() => {
     return () => {
-      if (videoRef.current) {
-        releaseVideoElement(videoRef.current);
+      const currentVideo = videoRef.current;
+      const currentAudio = audioRef.current;
+      if (currentVideo) {
+        releaseVideoElement(currentVideo);
       }
-      if (audioRef.current) {
+      if (currentAudio) {
         try {
-          audioRef.current.pause();
-          audioRef.current.removeAttribute('src');
-          audioRef.current.src = '';
-          audioRef.current.load();
+          currentAudio.pause();
+          currentAudio.removeAttribute('src');
+          currentAudio.src = '';
+          currentAudio.load();
         } catch {}
       }
     };
@@ -146,6 +148,7 @@ export const StatusViewer: React.FC<StatusViewerProps> = React.memo(({
           <video
             ref={videoRef}
             src={mediaUrl}
+            crossOrigin="anonymous"
             poster={posterUrl || undefined}
             className={`max-h-full max-w-full object-contain rounded-lg transition-opacity duration-300 relative z-10 ${
               isLoaded ? 'opacity-100' : 'opacity-0'

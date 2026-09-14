@@ -3032,6 +3032,9 @@ const FeedPage: React.FC = () => {
   const { data: posts = [], isLoading, error } = useQuery({
     queryKey: ['posts', currentVillage?.id],
     enabled: !!currentVillage?.id,
+    staleTime: 60_000,
+    gcTime: 10 * 60_000,
+    placeholderData: (prev) => prev,
     queryFn: async () => {
       const { data, error } = await (supabase as any)
         .from('posts')
@@ -3039,55 +3042,52 @@ const FeedPage: React.FC = () => {
         .eq('village_id', currentVillage!.id)
         .eq('is_deleted', false)
         .order('is_pinned', { ascending: false })
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .limit(50);
 
       if (error) throw error;
 
       if (!data || data.length === 0) return [];
 
-      // Fetch actual likes and comments counts
-      const { data: likesData } = await (supabase as any)
-        .from('likes')
-        .select('post_id');
-      
-      const { data: commentsData } = await (supabase as any)
-        .from('comments')
-        .select('post_id')
-        .eq('is_deleted', false);
+      const postIds = (data as any[]).map((p) => p.id);
+
+      // Fetch actual likes and comments counts scoped to the current batch of posts in parallel
+      const [likesRes, commentsRes, userLikesRes] = await Promise.all([
+        postIds.length > 0
+          ? (supabase as any).from('likes').select('post_id').in('post_id', postIds)
+          : Promise.resolve({ data: [] }),
+        postIds.length > 0
+          ? (supabase as any).from('comments').select('post_id').eq('is_deleted', false).in('post_id', postIds)
+          : Promise.resolve({ data: [] }),
+        user && postIds.length > 0
+          ? (supabase as any).from('likes').select('post_id').eq('user_id', user.id).in('post_id', postIds)
+          : Promise.resolve({ data: [] }),
+      ]);
+
+      const likesData = (likesRes.data ?? []) as Array<{ post_id: string }>;
+      const commentsData = (commentsRes.data ?? []) as Array<{ post_id: string }>;
+      const userLikes = (userLikesRes.data ?? []) as Array<{ post_id: string }>;
 
       const likesCounts = new Map<string, number>();
       const commentsCounts = new Map<string, number>();
 
       // Count likes per post
-      (likesData ?? []).forEach((like: { post_id: string }) => {
+      likesData.forEach((like) => {
         likesCounts.set(like.post_id, (likesCounts.get(like.post_id) || 0) + 1);
       });
 
       // Count comments per post
-      (commentsData ?? []).forEach((comment: { post_id: string }) => {
+      commentsData.forEach((comment) => {
         commentsCounts.set(comment.post_id, (commentsCounts.get(comment.post_id) || 0) + 1);
       });
 
-      if (user) {
-        const { data: userLikes } = await (supabase as any)
-          .from('likes')
-          .select('post_id')
-          .eq('user_id', user.id);
-        const likedIds = new Set((userLikes as Array<{ post_id: string }> | null)?.map(l => l.post_id) ?? []);
-        
-        return (data as any[]).map(p => ({
-          ...p,
-          likes_count: likesCounts.get(p.id) || 0,
-          comments_count: commentsCounts.get(p.id) || 0,
-          liked_by_user: likedIds.has(p.id),
-        }));
-      }
-      
-      return (data as any[]).map(p => ({
+      const likedIds = new Set(userLikes.map((l) => l.post_id));
+
+      return (data as any[]).map((p) => ({
         ...p,
         likes_count: likesCounts.get(p.id) || 0,
         comments_count: commentsCounts.get(p.id) || 0,
-        liked_by_user: false,
+        liked_by_user: likedIds.has(p.id),
       }));
     },
   });

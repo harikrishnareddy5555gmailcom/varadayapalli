@@ -29,12 +29,11 @@ class MockIDBDatabase {
   };
 
   transaction(storeNames: string | string[], mode: "readonly" | "readwrite") {
-    const db = this;
     const tx = {
       oncomplete: null as null | (() => void),
       onerror: null as null | (() => void),
-      objectStore(name: string) {
-        const storeMap = name === "upload_jobs" ? db.upload_jobs : db.upload_artifacts;
+      objectStore: (name: string) => {
+        const storeMap = name === "upload_jobs" ? this.upload_jobs : this.upload_artifacts;
         return {
           put(item: any) {
             storeMap.set(item.id, JSON.parse(JSON.stringify(item)));

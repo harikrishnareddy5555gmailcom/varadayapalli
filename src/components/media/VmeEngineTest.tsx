@@ -3,12 +3,8 @@
  *
  * DEVELOPMENT TEST COMPONENT — NOT FOR PRODUCTION USE.
  *
- * This component is an isolated smoke test panel for the VME integration.
- * It does NOT connect to any existing Village upload or compression flow.
- * The existing compressVideoSilent() pipeline is completely unchanged.
- *
- * It must only be rendered inside a dev/debug/admin area.
- * It must never appear in the normal user experience.
+ * This component is an isolated smoke test and diagnostic panel for the VME V3.2 integration.
+ * It does NOT connect to normal user video flows.
  */
 
 import React, { useState, useCallback } from 'react';
@@ -18,11 +14,7 @@ import {
   type WebCodecsCapabilityFlags,
 } from '@/services/media/vme-smoke-test';
 
-// ─── Types ────────────────────────────────────────────────────────────────────
-
 type TestStatus = 'idle' | 'running' | 'success' | 'error';
-
-// ─── Sub-components ───────────────────────────────────────────────────────────
 
 interface StatusBadgeProps {
   status: TestStatus;
@@ -37,10 +29,10 @@ const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {
   };
 
   const labels: Record<TestStatus, string> = {
-    idle: '⬜ Not tested',
-    running: '⏳ Running…',
-    success: '✅ Success',
-    error: '❌ Error',
+    idle: '⚪ Not tested',
+    running: '⏳ Running...',
+    success: '✓ Success',
+    error: '✗ Error',
   };
 
   return (
@@ -62,7 +54,7 @@ interface ChecklistRowProps {
 
 const ChecklistRow: React.FC<ChecklistRowProps> = ({ label, value, id }) => (
   <div id={id} className="vme-checklist-row">
-    <span className="vme-checklist-icon">{value === true ? '✅' : value === false ? '❌' : '—'}</span>
+    <span className="vme-checklist-icon">{value === true ? '✓' : value === false ? '✗' : '—'}</span>
     <span className="vme-checklist-label">{label}</span>
   </div>
 );
@@ -94,53 +86,46 @@ interface CapabilityProfilePanelProps {
 
 const CapabilityProfilePanel: React.FC<CapabilityProfilePanelProps> = ({ result }) => {
   const profile = result.capabilityProfile;
+  const pb = result.playbackSnapshot;
 
   return (
     <div id="vme-capability-panel" className="vme-section">
-      <h3 className="vme-section-title">VME Capability Profile</h3>
+      <h3 className="vme-section-title">VME V3.2 Capability Profile</h3>
       <div className="vme-checklist">
         <ChecklistRow
           id="vme-cap-webcodecs"
-          label="WebCodecs (VME detected)"
+          label="WebCodecs Transcoding"
           value={profile?.hasWebCodecs}
         />
         <ChecklistRow
-          id="vme-cap-webworkers"
-          label="Web Workers"
-          value={profile?.hasWebWorkers}
+          id="vme-cap-hw-accel"
+          label="Hardware Acceleration"
+          value={profile?.hasHardwareAcceleration}
         />
         <ChecklistRow
-          id="vme-cap-offscreencanvas"
-          label="OffscreenCanvas"
-          value={profile?.hasOffscreenCanvas}
+          id="vme-cap-mse"
+          label="MSE Playback (MediaSource)"
+          value={pb?.supportsMediaSource}
         />
         <ChecklistRow
-          id="vme-cap-wasm"
-          label="WebAssembly"
-          value={profile?.hasWasm}
+          id="vme-cap-rvfc"
+          label="Frame Callback (requestVideoFrameCallback)"
+          value={pb?.supportsRequestVideoFrameCallback}
+        />
+        <ChecklistRow
+          id="vme-cap-seamless"
+          label="Seamless Representation Switching"
+          value={pb?.supportsSeamlessSwitching}
         />
       </div>
-      {profile && (
-        <div className="vme-profile-meta">
-          {profile.cpuCores !== undefined && (
-            <span className="vme-meta-chip">CPU Cores: {profile.cpuCores}</span>
-          )}
-          {profile.memoryBudgetMb !== undefined && (
-            <span className="vme-meta-chip">Memory Budget: {profile.memoryBudgetMb} MB</span>
-          )}
-          {profile.hardwareAcceleration && (
-            <span className="vme-meta-chip">HW Accel: {profile.hardwareAcceleration}</span>
-          )}
-          {profile.networkType && (
-            <span className="vme-meta-chip">Network: {profile.networkType}</span>
-          )}
-        </div>
-      )}
-      {profile && profile.supportedEncoders.length > 0 && (
+
+      {profile?.supportedCodecs && profile.supportedEncoders.length > 0 && (
         <div className="vme-codec-list">
-          <span className="vme-codec-label">Supported Encoders:</span>
-          {profile.supportedEncoders.map((enc) => (
-            <span key={enc} className="vme-meta-chip">{enc}</span>
+          <span className="vme-codec-label">Supported Transcoding Codecs:</span>
+          {profile.supportedEncoders.map((codec) => (
+            <span key={codec} className="vme-meta-chip">
+              {codec}
+            </span>
           ))}
         </div>
       )}
@@ -148,9 +133,7 @@ const CapabilityProfilePanel: React.FC<CapabilityProfilePanelProps> = ({ result 
   );
 };
 
-// ─── Main Component ───────────────────────────────────────────────────────────
-
-const VmeEngineTest: React.FC = () => {
+export const VmeEngineTest: React.FC = () => {
   const [status, setStatus] = useState<TestStatus>('idle');
   const [result, setResult] = useState<VmeSmokeTestResult | null>(null);
 
@@ -158,40 +141,55 @@ const VmeEngineTest: React.FC = () => {
     setStatus('running');
     setResult(null);
 
-    const testResult = await runVmeSmokeTest();
-    setResult(testResult);
-    setStatus(testResult.success ? 'success' : 'error');
+    try {
+      const testResult = await runVmeSmokeTest();
+      setResult(testResult);
+      setStatus(testResult.success ? 'success' : 'error');
+    } catch (err) {
+      setStatus('error');
+      setResult({
+        success: false,
+        packageImportable: false,
+        engineCreated: false,
+        capabilityDetectionRan: false,
+        playbackProbeRan: false,
+        message: `Unexpected error during smoke test: ${String(err)}`,
+        webCodecsFlags: {
+          videoDecoder: false,
+          videoEncoder: false,
+          audioDecoder: false,
+          audioEncoder: false,
+          videoFrame: false,
+          audioData: false,
+        },
+      });
+    }
   }, []);
 
   return (
     <>
       <style>{VME_TEST_STYLES}</style>
-      <div id="vme-engine-test-panel" className="vme-panel" role="region" aria-label="VME Engine Test">
-
-        {/* Dev-only warning banner */}
-        <div id="vme-dev-banner" className="vme-dev-banner" role="note">
-          🛠️ <strong>Development test only</strong> — existing video processing is unchanged.
-          This panel tests the VME package import chain in isolation.
+      <div id="vme-test-panel" className="vme-panel" role="region" aria-labelledby="vme-panel-title">
+        <div className="vme-dev-banner" role="status">
+          <strong>DEVELOPMENT TEST PANEL ONLY</strong> —
+          This panel verifies the latest VME V3.2 package import chain and hardware capabilities.
         </div>
 
-        {/* Header */}
         <div className="vme-header">
           <div className="vme-header-title-row">
-            <span className="vme-icon" aria-hidden="true">🎬</span>
+            <span className="vme-icon" aria-hidden="true">⚙️</span>
             <h2 id="vme-panel-title" className="vme-title">VME Engine Test</h2>
           </div>
           <p className="vme-subtitle">
-            @universal-media-engine/media-engine · Integration Smoke Test
+            @universal-media-engine/media-engine V3.2 Integration Smoke Test
           </p>
         </div>
 
-        {/* Status */}
         <div className="vme-status-row">
           <span className="vme-status-label">Status:</span>
           <StatusBadge status={status} />
         </div>
 
-        {/* Engine info (shown once package is importable) */}
         {result?.engineInfo && (
           <div id="vme-engine-info" className="vme-engine-info">
             <span className="vme-meta-chip">
@@ -200,7 +198,6 @@ const VmeEngineTest: React.FC = () => {
           </div>
         )}
 
-        {/* Action button */}
         <button
           id="vme-init-button"
           className={`vme-button ${status === 'running' ? 'vme-button-loading' : ''}`}
@@ -209,22 +206,20 @@ const VmeEngineTest: React.FC = () => {
           type="button"
           aria-busy={status === 'running'}
         >
-          {status === 'running' ? '⏳ Initializing…' : '▶ Initialize VME Engine'}
+          {status === 'running' ? '⏳ Initializing...' : '▶ Initialize VME Engine'}
         </button>
 
-        {/* Result message */}
         {result && (
           <div
             id="vme-result-message"
             className={`vme-result-message ${result.success ? 'vme-result-success' : 'vme-result-error'}`}
             role="alert"
           >
-            {result.success ? '✅ SUCCESS' : '❌ ERROR'}
+            {result.success ? '✓ SUCCESS' : '✗ ERROR'}
             <p className="vme-result-detail">{result.message}</p>
           </div>
         )}
 
-        {/* Error detail */}
         {result && !result.success && result.error && (
           <div id="vme-error-detail" className="vme-error-box">
             <p className="vme-error-title">Error Details</p>
@@ -238,7 +233,6 @@ const VmeEngineTest: React.FC = () => {
           </div>
         )}
 
-        {/* Checklist (always shown after first run) */}
         {result && (
           <div id="vme-checklist-panel" className="vme-section">
             <h3 className="vme-section-title">Test Steps</h3>
@@ -258,30 +252,30 @@ const VmeEngineTest: React.FC = () => {
                 label="BrowserCapabilityDetector.detect()"
                 value={result.capabilityDetectionRan}
               />
+              <ChecklistRow
+                id="vme-step-playback-probe"
+                label="BrowserCapabilityProbe.getSnapshot() (Stage 6A)"
+                value={result.playbackProbeRan}
+              />
             </div>
           </div>
         )}
 
-        {/* WebCodecs flags (always shown after first run) */}
         {result && (
           <WebCodecsFlagsTable flags={result.webCodecsFlags} />
         )}
 
-        {/* Full capability profile (only on success) */}
         {result?.success && result.capabilityProfile && (
           <CapabilityProfilePanel result={result} />
         )}
 
-        {/* Footer */}
         <div className="vme-footer">
-          No video was processed. No existing compression was changed.
+          No user video was modified. Fallback compressor preserved.
         </div>
       </div>
     </>
   );
 };
-
-// ─── Inline styles (scoped, no Tailwind classes used here to keep isolation) ──
 
 const VME_TEST_STYLES = `
   .vme-panel {
@@ -362,7 +356,6 @@ const VME_TEST_STYLES = `
   .vme-checklist-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
   .vme-checklist-icon { font-size: 14px; width: 20px; text-align: center; }
   .vme-checklist-label { color: #cbd5e1; }
-  .vme-profile-meta { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
   .vme-codec-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px; }
   .vme-codec-label { font-size: 11px; color: #64748b; }
   .vme-meta-chip { background: #0f172a; color: #7dd3fc; border: 1px solid #164e63; border-radius: 20px; padding: 2px 8px; font-size: 11px; font-family: monospace; }
