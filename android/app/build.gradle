@@ -25,6 +25,8 @@ android {
                 keyAlias project.findProperty('RELEASE_KEY_ALIAS') ?: System.getenv('RELEASE_KEY_ALIAS')
                 storePassword project.findProperty('RELEASE_STORE_PASSWORD') ?: System.getenv('RELEASE_STORE_PASSWORD')
                 keyPassword project.findProperty('RELEASE_KEY_PASSWORD') ?: System.getenv('RELEASE_KEY_PASSWORD')
+                v1SigningEnabled true
+                v2SigningEnabled true
             }
         }
     }
@@ -48,6 +50,11 @@ android {
         if (variant.buildType.name == 'release') {
             variant.outputs.all { output ->
                 outputFileName = 'Varadayapalli_Village.apk'
+            }
+        }
+        if (variant.buildType.name == 'debug') {
+            variant.outputs.all { output ->
+                outputFileName = 'Varadayapalli_Village_Debug.apk'
             }
         }
     }

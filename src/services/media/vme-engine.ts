@@ -113,7 +113,10 @@ export function getVmeEngine(): MediaEngine {
   if (!engineInstance) {
     const info = getEngineInfo();
     console.info(`[VME][INTEGRATION] Initializing ${info.name} v${info.version}`);
-    engineInstance = MediaEngine.createDefaultBrowserEngine();
+    engineInstance = MediaEngine.createDefaultBrowserEngine({
+      backendPreference: 'direct',
+      enableWorker: false,
+    });
   }
   return engineInstance;
 }
