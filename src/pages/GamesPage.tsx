@@ -4514,7 +4514,7 @@ const GameMemoriesTab: React.FC<{
 
         if (isVideo) {
           setUploadStage('compressing');
-          setProgress(0);
+          setProgress(1);
           try {
             const { file: compressedVideo, wasCompressed } = await StatusCompressionService.compressVideo(
               mediaFile,

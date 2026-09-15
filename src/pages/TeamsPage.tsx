@@ -237,7 +237,7 @@ const TeamMediaPanel: React.FC<{ team: any; isAdmin: boolean }> = ({ team, isAdm
 
       if (isVideo) {
         setUploadStage('compressing');
-        setUploadProgress(0);
+        setUploadProgress(1);
         try {
           const { file: compressedVideo, wasCompressed } = await StatusCompressionService.compressVideo(
             file,

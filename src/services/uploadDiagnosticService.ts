@@ -263,8 +263,11 @@ export function completeUploadDiagnosticRun(runId: string | undefined): void {
   completedRuns.push(run);
   activeRuns.delete(runId);
 
-  // Emit compact report automatically in dev console
-  console.log(formatDiagnosticReportText(run));
+  // Diagnostic report is stored in completedRuns and accessible via getUploadDiagnosticReportText()
+  // Suppressed from unconditional console spam to keep browser console clean.
+  if (typeof window !== 'undefined' && (window as any).__VME_DEBUG_LOGS__) {
+    console.log(formatDiagnosticReportText(run));
+  }
 }
 
 export function calculateIDBSummary(run: UploadDiagnosticRun): IDBSaveSummary {

@@ -324,10 +324,10 @@ export async function saveQueueItem(item: QueueItem): Promise<void> {
         if (normalizedItem.status === "completed") uiPct = 100;
         else if (normalizedItem.status === "processing" || normalizedItem.status === "publishing") uiPct = 95;
         else if (hadCompressStep) {
-          if (normalizedItem.status === "compressing") uiPct = Math.min(40, Math.round(normalizedItem.compressProgress * 0.4));
+          if (normalizedItem.status === "compressing") uiPct = Math.max(1, Math.min(40, Math.round((normalizedItem.compressProgress || 1) * 0.4)));
           else if (normalizedItem.status === "uploading") uiPct = Math.min(99, 40 + Math.round(normalizedItem.progress * 0.6));
         } else {
-          if (normalizedItem.status === "compressing") uiPct = normalizedItem.compressProgress;
+          if (normalizedItem.status === "compressing") uiPct = Math.max(1, normalizedItem.compressProgress || 1);
           else if (normalizedItem.status === "uploading") uiPct = normalizedItem.progress;
         }
         recordUIProgress(normalizedItem.diagnosticRunId, uiPct, normalizedItem.status);

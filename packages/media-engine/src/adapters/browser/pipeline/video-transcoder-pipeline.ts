@@ -8,6 +8,7 @@
  */
 
 import { VmeError } from '../../../errors.js';
+import { createEventId } from '../../../id.js';
 import type { OperationContext } from '../../../orchestration/context.js';
 import type { ProcessingPlan } from '../../../plan.js';
 import type { ByteReadablePayload } from '../../../source.js';
@@ -258,6 +259,30 @@ export class VideoTranscoderPipeline {
 
     const tracker = new ForensicFrameTracker(context.operationId);
 
+    let progressSeq = 0;
+    let lastEmittedPct = -1;
+    const emitProgress = (percentage: number, processedFrames?: number) => {
+      if (!context.eventSink) return;
+      const clamped = Math.max(1, Math.min(100, Math.round(percentage)));
+      if (clamped === lastEmittedPct && clamped !== 100) return;
+      lastEmittedPct = clamped;
+      void context.eventSink.emit({
+        id: createEventId(`evt_prog_${Date.now()}_${++progressSeq}`),
+        type: 'processing.progress',
+        version: '1.0.0',
+        timestamp: new Date().toISOString(),
+        sequenceNumber: progressSeq,
+        operationId: context.operationId,
+        assetId: context.assetId,
+        payload: {
+          stage: 'processing',
+          percentage: clamped,
+          processedItems: processedFrames ?? totalFramesProcessed,
+          totalItems: videoSampleIndex.totalSamples,
+        },
+      });
+    };
+
     // 4. Audio Encoder Lifecycle
     const audioEncoderLifecycle = new AudioEncoderLifecycle({
       onChunk: (
@@ -336,16 +361,7 @@ export class VideoTranscoderPipeline {
     // 6. Video Encoder Lifecycle
     const videoEncoderLifecycle = new VideoEncoderLifecycle({
       onChunk: (chunk: ChunkLike, metadata?: { decoderConfig?: { description?: Uint8Array } }) => {
-        const cIdx = chunkIndex++;
-        if (
-          cIdx < 5 ||
-          cIdx % 100 === 0 ||
-          cIdx >= videoSampleIndex.totalSamples - 5
-        ) {
-          console.log(
-            `[VME][ENCODE][CHUNK] chunkIndex=${cIdx}/${videoSampleIndex.totalSamples} timestamp=${chunk.timestamp} duration=${chunk.duration ?? 0} byteLength=${chunk.byteLength}`,
-          );
-        }
+        chunkIndex++;
         tracker.onMuxedVideoSample(chunk.timestamp);
         if (!videoTrackConfigured) {
           const description = normalizeExtradata(
@@ -421,16 +437,6 @@ export class VideoTranscoderPipeline {
             maxEncodeGapMs = elapsedSinceLastEncode;
           }
 
-          if (
-            totalFramesProcessed < 5 ||
-            totalFramesProcessed % 100 === 0 ||
-            totalFramesProcessed >= videoSampleIndex.totalSamples - 5
-          ) {
-            console.log(
-              `[VME][ENCODE][FRAME] frameIndex=${totalFramesProcessed}/${videoSampleIndex.totalSamples} ptsUs=${framePts} encodeQueueSize=${videoEncoderLifecycle.encodeQueueSize} activeFrameCount=${videoDecoderLifecycle.activeFrameCount} elapsedMs=${elapsedSinceLastEncode.toFixed(1)}`,
-            );
-          }
-
           videoEncoderLifecycle.encode(processed.frame, {
             keyFrame: keyFrameNeeded,
           });
@@ -446,9 +452,9 @@ export class VideoTranscoderPipeline {
 
           totalFramesProcessed++;
           encodedFrameCount++;
-          if (totalFramesProcessed % 250 === 0 || totalFramesProcessed === 1) {
-            console.log(`[PIPELINE] Processed & Encoded ${totalFramesProcessed}/${videoSampleIndex.totalSamples} frames (${((totalFramesProcessed / videoSampleIndex.totalSamples) * 100).toFixed(1)}%)...`);
-          }
+
+          const pct = Math.min(95, Math.round((totalFramesProcessed / Math.max(1, videoSampleIndex.totalSamples)) * 95));
+          emitProgress(pct, totalFramesProcessed);
         } else {
           droppedFrameCount++;
         }
@@ -460,16 +466,7 @@ export class VideoTranscoderPipeline {
             // Safe double-close guard
           }
         }
-        const cCount = ++closedFrameCount;
-        if (
-          cCount < 5 ||
-          cCount % 100 === 0 ||
-          cCount >= videoSampleIndex.totalSamples - 5
-        ) {
-          console.log(
-            `[VME][ENCODE][FRAME_CLOSE] closedCount=${cCount} activeFrames=${videoDecoderLifecycle.activeFrameCount}`,
-          );
-        }
+        closedFrameCount++;
       }
     };
 
@@ -484,16 +481,6 @@ export class VideoTranscoderPipeline {
         const frameIndex = decodedFrameCount++;
         const framePts = (frame as FrameLike & { timestamp?: number }).timestamp ?? 0;
         lastSuccessfulTimestampUs = framePts;
-
-        if (
-          frameIndex < 5 ||
-          frameIndex % 100 === 0 ||
-          frameIndex >= videoSampleIndex.totalSamples - 5
-        ) {
-          console.log(
-            `[VME][DECODE][FRAME] frameIndex=${frameIndex}/${videoSampleIndex.totalSamples} ptsUs=${framePts} activeFrames=${videoDecoderLifecycle.activeFrameCount}`,
-          );
-        }
 
         tracker.onDecodedVideoFrame(`f_${frameIndex}`, framePts);
         processAndEncodeQueuedFrame(frame);
@@ -528,20 +515,7 @@ export class VideoTranscoderPipeline {
         avc: { format: 'avc' },
       });
 
-      console.log(
-        `[VME][ENCODE][START] Direct VideoEncoder starting for ${videoSampleIndex.totalSamples} samples, target=${width}x${height}@${fps}fps, codec=${codec}`,
-      );
-      console.log(
-        `[VME][DECODE][START] Direct VideoDecoder starting for ${videoSampleIndex.totalSamples} samples, target=${width}x${height}@${fps}fps, codec=${codec}`,
-      );
-      console.log(
-        `[VME][DECODE][CONFIG] ${JSON.stringify({
-          codec: avcConfig.codec,
-          codedWidth: avcConfig.codedWidth,
-          codedHeight: avcConfig.codedHeight,
-          descriptionBytes: avcConfig.description?.byteLength ?? 0,
-        })}`,
-      );
+      emitProgress(2, 0);
 
       videoDecoderLifecycle.configure({
         hardwareAcceleration: 'prefer-hardware',
@@ -559,7 +533,6 @@ export class VideoTranscoderPipeline {
       }
 
       // 8. Video Sample Ingestion via VideoSampleReader & TrackTimingResolver with Flow-Control Backpressure
-      let waitCount = 0;
       for (let i = 0; i < videoSampleIndex.totalSamples; i++) {
         context.throwIfCancelled();
         if (runtimeError) throw runtimeError;
@@ -583,29 +556,7 @@ export class VideoTranscoderPipeline {
         ) {
           context.throwIfCancelled();
           if (runtimeError) throw runtimeError;
-          waitCount++;
-          if (waitCount === 1 || waitCount % 50 === 0) {
-            const reason =
-              videoDecoderLifecycle.decodeQueueSize > 24
-                ? 'decodeQueueSize'
-                : videoEncoderLifecycle.encodeQueueSize > 24
-                ? 'encodeQueueSize'
-                : 'activeFramesMax';
-            console.log(
-              `[VME][ENCODE][WAIT] reason=${reason} decodeQueueSize=${videoDecoderLifecycle.decodeQueueSize} encodeQueueSize=${videoEncoderLifecycle.encodeQueueSize} activeFrameCount=${videoDecoderLifecycle.activeFrameCount}`,
-            );
-          }
           await new Promise((r) => setTimeout(r, 1));
-        }
-
-        if (
-          i < 5 ||
-          i % 100 === 0 ||
-          i >= videoSampleIndex.totalSamples - 5
-        ) {
-          console.log(
-            `[VME][DECODE][SAMPLE] sampleIndex=${i}/${videoSampleIndex.totalSamples} ptsUs=${timing.ptsUs} durUs=${timing.durationUs} key=${timing.isKeyframe} decodeQueueSize=${videoDecoderLifecycle.decodeQueueSize}`,
-          );
         }
 
         const sampleBytes = await videoReader.readSample(i);
@@ -622,20 +573,11 @@ export class VideoTranscoderPipeline {
         });
       }
 
-      console.log(
-        `[VME][DECODE][FLUSH] Starting direct VideoDecoder flush (decoded=${decodedFrameCount})...`,
-      );
+      emitProgress(96, totalFramesProcessed);
       await videoDecoderLifecycle.flush();
-      console.log(
-        `[VME][DECODE][COMPLETE] VideoDecoder flush complete, totalDecoded=${decodedFrameCount}`,
-      );
 
-      console.log(`[VME][ENCODE][FLUSH_START] Starting direct VideoEncoder flush (encoded=${encodedFrameCount})...`);
+      emitProgress(97, totalFramesProcessed);
       await videoEncoderLifecycle.flush();
-      console.log(`[VME][ENCODE][FLUSH_COMPLETE] VideoEncoder flush complete`);
-      console.log(
-        `[VME][ENCODE][COMPLETE] totalDecoded=${decodedFrameCount}, totalProcessed=${totalFramesProcessed}, totalEncoded=${encodedFrameCount}, totalClosed=${closedFrameCount}, maxEncodeGapMs=${maxEncodeGapMs.toFixed(1)}`,
-      );
 
       // Immediately close video codecs to release hardware/system resources and prevent QuotaExceededError watchdog timeout
       try {
@@ -659,7 +601,6 @@ export class VideoTranscoderPipeline {
         const totalAudioSamples = audioSampleIndex?.totalSamples ?? 0;
 
         if (isSourceAac) {
-          console.log(`[VME][AUDIO] Direct AAC passthrough remuxing (${totalAudioSamples} samples)...`);
           if (!audioTrackConfigured && muxer.addAudioTrack) {
             const aacDescription =
               audioConfig?.description ??
@@ -756,6 +697,8 @@ export class VideoTranscoderPipeline {
         }
       }
 
+      emitProgress(98, totalFramesProcessed);
+
       if (!videoTrackConfigured) {
         if (!avcConfig.description || avcConfig.description.byteLength === 0) {
           throw new VmeError({
@@ -778,6 +721,7 @@ export class VideoTranscoderPipeline {
 
       // 11. Finalize Container and Produce Result
       const resultBlob = await muxer.finalize();
+      emitProgress(100, totalFramesProcessed);
       const outputDurationSeconds = activeSegment
         ? activeSegment.endTimeSeconds - activeSegment.startTimeSeconds
         : vTrack.durationSeconds ?? 0;

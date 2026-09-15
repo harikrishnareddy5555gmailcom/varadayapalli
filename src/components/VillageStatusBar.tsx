@@ -333,7 +333,7 @@ function StatusUploadPill({
     const hadCompressStep = job.mediaType === 'video';
 
     if (hadCompressStep) {
-      if (job.status === 'compressing') return Math.min(40, Math.round(job.compressProgress * 0.4));
+      if (job.status === 'compressing') return Math.max(1, Math.min(40, Math.round((job.compressProgress || 1) * 0.4)));
       if (job.status === 'uploading') return Math.min(99, 40 + Math.round(job.progress * 0.6));
     }
     if (job.status === 'compressing') return job.compressProgress;
@@ -2292,7 +2292,7 @@ export default function VillageStatusBar() {
         const avgProgress = uploadingJobs.length > 0
           ? Math.round(uploadingJobs.reduce((acc, j) => {
               const isVideo = j.mediaType === 'video';
-              if (j.status === 'compressing') return acc + (isVideo ? Math.min(40, j.compressProgress * 0.4) : j.compressProgress);
+              if (j.status === 'compressing') return acc + (isVideo ? Math.max(1, Math.min(40, (j.compressProgress || 1) * 0.4)) : (j.compressProgress || 1));
               if (j.status === 'uploading') return acc + (isVideo ? Math.min(99, 40 + j.progress * 0.6) : j.progress);
               if (['processing', 'publishing'].includes(j.status)) return acc + 95;
               return acc;
@@ -2328,7 +2328,7 @@ export default function VillageStatusBar() {
             const overallProgress = isUploading
               ? Math.round(activeUploadJobs.reduce((acc, j) => {
                   const isVideo = j.mediaType === 'video';
-                  if (j.status === 'compressing') return acc + (isVideo ? Math.min(40, j.compressProgress * 0.4) : j.compressProgress);
+                  if (j.status === 'compressing') return acc + (isVideo ? Math.max(1, Math.min(40, (j.compressProgress || 1) * 0.4)) : (j.compressProgress || 1));
                   if (j.status === 'uploading') return acc + (isVideo ? Math.min(99, 40 + j.progress * 0.6) : j.progress);
                   if (['processing', 'publishing'].includes(j.status)) return acc + 95;
                   return acc;
