@@ -1407,7 +1407,7 @@ const TeamMembersPanel: React.FC<{ team: any; isAdmin: boolean }> = ({ team, isA
         .eq('team_id', team.id);
 
       if (memErr) {
-        console.warn('team_members query warning:', memErr);
+        // Query fallback executed
         const { data: fbData } = await (supabase as any)
           .from('team_members')
           .select('team_id, user_id, role_in_team')

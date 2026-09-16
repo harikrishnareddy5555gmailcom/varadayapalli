@@ -28,12 +28,13 @@ serve(async (req) => {
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
     const groqApiKey = Deno.env.get("GROQ_API_KEY") ?? null;
+    const grokApiKey = Deno.env.get("GROK_API_KEY") ?? Deno.env.get("XAI_API_KEY") ?? null;
 
     if (!supabaseUrl || !anonKey || !serviceRoleKey) {
       throw new Error("Missing Supabase environment variables");
     }
 
-    if (!geminiApiKey && !groqApiKey) {
+    if (!geminiApiKey && !grokApiKey && !groqApiKey) {
       return json({
         role: "model",
         content: "API Key Configuration Required: Please ask the village administrator to configure the GEMINI_API_KEY in the Supabase backend secrets.",
@@ -67,6 +68,7 @@ Return ONLY the final translated text. Do NOT add notes, explanations, or quotes
       try {
         const translateResponse = await callAiWithFallback(
           geminiApiKey ?? null,
+          grokApiKey,
           groqApiKey,
           translateInstruction,
           [{ role: "user", parts: [{ text: message }] }]
@@ -93,7 +95,9 @@ Return ONLY the final translated text. Do NOT add notes, explanations, or quotes
 
       return json({
         role: "model",
-        content: message,
+        content: destLang === "te"
+          ? "⚠️ అనువాద సేవ ప్రస్తుతం రద్దీగా ఉంది. దయచేసి కాసేపటి తర్వాత మళ్ళీ ప్రయత్నించండి."
+          : "⚠️ Translation service is currently busy. Please try again after some time.",
         error: "Translation unavailable",
       }, 200);
     }
@@ -272,25 +276,31 @@ Example response: "Sure, I have prepared a water leak complaint for your lane. P
     // Call AI: Try Gemini models first, then Groq as free-tier fallback.
     let apiResponse;
     try {
-      apiResponse = await callAiWithFallback(geminiApiKey ?? null, groqApiKey, systemPrompt, contents);
+      apiResponse = await callAiWithFallback(geminiApiKey ?? null, grokApiKey, groqApiKey, systemPrompt, contents);
     } catch (aiError: any) {
-      console.error("All AI providers failed:", aiError);
+      console.warn("All AI providers failed:", aiError?.message || "AI error");
 
-      const errorMessage = (aiError.message || "") as string;
+      const errorMessage = (aiError?.message || "").toLowerCase();
       let userFriendlyMessage = "";
 
-      if (errorMessage.includes("429") || errorMessage.includes("RESOURCE_EXHAUSTED") || errorMessage.includes("quota")) {
+      if (
+        errorMessage.includes("429") ||
+        errorMessage.includes("resource_exhausted") ||
+        errorMessage.includes("quota") ||
+        errorMessage.includes("rate-limit") ||
+        errorMessage.includes("rate limit")
+      ) {
         userFriendlyMessage = queryLanguage === "te"
-          ? "⚠️ గ్రామ AI ఇప్పుడు అందుబాటులో లేదు (ఉపయోగం పరిమితి దాటింది). దయచేసి కొంత సేపు ఆగి మళ్లీ ప్రయత్నించండి."
-          : "⚠️ Village AI is taking a short break (usage limit reached). Please try again in a few minutes.";
-      } else if (errorMessage.includes("403") || errorMessage.includes("PERMISSION_DENIED")) {
+          ? "⚠️ AI సేవలు ప్రస్తుతం రద్దీగా ఉన్నాయి (పరిమితి ముగిసింది). దయచేసి కాసేపటి తర్వాత మళ్ళీ ప్రయత్నించండి."
+          : "⚠️ AI services are currently busy (quota limit reached). Please try again after some time.";
+      } else if (errorMessage.includes("403") || errorMessage.includes("permission_denied") || errorMessage.includes("auth error")) {
         userFriendlyMessage = queryLanguage === "te"
-          ? "⚠️ AI కీ చెల్లుబాటు కాదు. దయచేసి అడ్మిన్‌ని సంప్రదించండి."
-          : "⚠️ AI access is misconfigured. Please contact the village admin.";
+          ? "⚠️ AI సేవలు కాన్ఫిగర్ చేయబడుతున్నాయి. దయచేసి కాసేపటి తర్వాత మళ్ళీ ప్రయత్నించండి."
+          : "⚠️ AI services are being updated. Please try again after some time.";
       } else {
         userFriendlyMessage = queryLanguage === "te"
-          ? "⚠️ గ్రామ AI ప్రతిస్పందించడంలో విఫలమైంది. దయచేసి మళ్లీ ప్రయత్నించండి."
-          : "⚠️ Village AI could not respond right now. Please try again shortly.";
+          ? "⚠️ AI సేవలు ప్రస్తుతం బిజీగా ఉన్నాయి. దయచేసి కాసేపటి తర్వాత మళ్ళీ ప్రయత్నించండి."
+          : "⚠️ AI services are currently busy. Please try again after some time.";
       }
 
       return json({
@@ -355,6 +365,7 @@ async function fallbackTranslate(text: string, destLang: "en" | "te"): Promise<s
 // ─── Master AI caller: Gemini → Groq fallback ────────────────────────────────
 async function callAiWithFallback(
   geminiApiKey: string | null,
+  grokApiKey: string | null,
   groqApiKey: string | null,
   systemInstruction: string,
   contents: Array<{ role: string; parts: Array<{ text: string }> }>
@@ -387,9 +398,9 @@ async function callAiWithFallback(
         const errText = await response.text();
         console.warn(`Gemini ${model} failed (${response.status}): ${errText}`);
         if (response.status === 403 || response.status === 401) {
-          console.warn(`Gemini API key authorization error (${response.status}). Moving to Groq fallback.`);
+          console.warn(`Gemini API key authorization error (${response.status}). Moving to Grok/Groq fallback.`);
           lastError = new Error(`Gemini authentication failed (${response.status})`);
-          break; // Break Gemini loop and proceed to Groq
+          break;
         }
         lastError = new Error(`Gemini ${response.status}: quota/rate-limit`);
       } catch (e: any) {
@@ -399,18 +410,85 @@ async function callAiWithFallback(
     }
   }
 
-  // 2. All Gemini models rate-limited or unconfigured → try Groq (Llama 3)
+  // 2. If Gemini models rate-limited or unavailable, try Grok (xAI)
+  if (grokApiKey) {
+    try {
+      console.log("Calling Grok (xAI) fallback...");
+      return await callGrok(grokApiKey, systemInstruction, contents);
+    } catch (grokError: any) {
+      console.warn("Grok fallback failed:", grokError?.message);
+      lastError = grokError;
+    }
+  }
+
+  // 3. If Grok unavailable or rate-limited, try Groq (Llama 3)
   if (groqApiKey) {
     try {
-      console.log("Calling Groq llama-3.1-8b-instant fallback...");
+      console.log("Calling Groq fallback...");
       return await callGroq(groqApiKey, systemInstruction, contents);
     } catch (groqError: any) {
-      console.error("Groq fallback also failed:", groqError.message);
+      console.warn("Groq fallback also failed:", groqError?.message);
       lastError = groqError;
     }
   }
 
-  throw lastError || new Error("All AI models failed to respond. Please verify GEMINI_API_KEY or GROQ_API_KEY in Supabase backend secrets.");
+  throw lastError || new Error("All AI models (Gemini, Grok, Groq) are currently busy or reached quota limit.");
+}
+
+// 🌟 Grok API caller (xAI endpoint)
+async function callGrok(
+  apiKey: string,
+  systemInstruction: string,
+  contents: Array<{ role: string; parts: Array<{ text: string }> }>
+): Promise<GeminiResult> {
+  const messages: Array<{ role: string; content: string }> = [
+    { role: "system", content: systemInstruction },
+    ...contents.map((c) => ({
+      role: c.role === "model" ? "assistant" : "user",
+      content: c.parts.map((p) => p.text).join(""),
+    })),
+  ];
+
+  const grokModels = ["grok-beta", "grok-2-latest", "grok-2"];
+  let lastGrokError: Error | null = null;
+
+  for (const model of grokModels) {
+    try {
+      console.log(`Trying Grok model: ${model}`);
+      const response = await fetch("https://api.x.ai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          max_tokens: 1024,
+          temperature: 0.7,
+        }),
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        const text = data?.choices?.[0]?.message?.content || "";
+        console.log(`Grok ${model} responded OK.`);
+        return parseGeminiResponse({ candidates: [{ content: { parts: [{ text }] } }] });
+      }
+
+      const errText = await response.text();
+      console.warn(`Grok ${model} failed (${response.status}): ${errText}`);
+      if (response.status === 401 || response.status === 403) {
+        throw new Error(`Grok auth error ${response.status}`);
+      }
+      lastGrokError = new Error(`Grok ${model} error ${response.status}`);
+    } catch (e: any) {
+      if (e.message?.includes("Grok auth error")) throw e;
+      lastGrokError = e;
+    }
+  }
+
+  throw lastGrokError || new Error("All Grok models failed");
 }
 
 // ─── Groq API caller (OpenAI-compatible endpoint) ────────────────────────────
@@ -428,28 +506,46 @@ async function callGroq(
     })),
   ];
 
-  const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "Authorization": `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: "llama-3.1-8b-instant",
-      messages,
-      max_tokens: 1024,
-      temperature: 0.7,
-    }),
-  });
+  const groqModels = ["llama-3.1-8b-instant", "llama-3.3-70b-versatile", "mixtral-8x7b-32768"];
+  let lastGroqError: Error | null = null;
 
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`Groq API error ${response.status}: ${errText}`);
+  for (const model of groqModels) {
+    try {
+      console.log(`Trying Groq model: ${model}`);
+      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages,
+          max_tokens: 1024,
+          temperature: 0.7,
+        }),
+      });
+
+      if (response.ok) {
+        const data = await response.json();
+        const text = data?.choices?.[0]?.message?.content || "";
+        console.log(`Groq ${model} responded OK.`);
+        return parseGeminiResponse({ candidates: [{ content: { parts: [{ text }] } }] });
+      }
+
+      const errText = await response.text();
+      console.warn(`Groq ${model} failed (${response.status}): ${errText}`);
+      if (response.status === 401 || response.status === 403) {
+        throw new Error(`Groq auth error ${response.status}`);
+      }
+      lastGroqError = new Error(`Groq ${model} error ${response.status}`);
+    } catch (e: any) {
+      if (e.message?.includes("Groq auth error")) throw e;
+      lastGroqError = e;
+    }
   }
 
-  const data = await response.json();
-  const text = data?.choices?.[0]?.message?.content || "";
-  return parseGeminiResponse({ candidates: [{ content: { parts: [{ text }] } }] });
+  throw lastGroqError || new Error("All Groq models failed");
 }
 
 function parseGeminiResponse(data: any): GeminiResult {

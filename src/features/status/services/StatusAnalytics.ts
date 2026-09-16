@@ -1,5 +1,5 @@
 export class StatusAnalytics {
-  static trackEvent(eventName: string, metadata: any): void {
-    console.log('StatusAnalytics: tracking event', eventName, metadata);
+  static trackEvent(_eventName: string, _metadata: any): void {
+    // Analytics placeholder
   }
 }

@@ -103,7 +103,7 @@ export interface ApplicationUser {
 export function normalizeMobileNumber(value: string): string {
   const digits = (value || '').replace(/\D/g, '');
   if (digits.length > 10) {
-    return digits.slice(-10);
+    return digits.slice(0, 10);
   }
   return digits;
 }

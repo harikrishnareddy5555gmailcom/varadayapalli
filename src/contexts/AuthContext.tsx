@@ -1035,7 +1035,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (targetMobile) {
             const cleanDigits = targetMobile.replace(/\D/g, '');
             const mob = cleanDigits.length > 10 ? cleanDigits.slice(-10) : cleanDigits;
-            const mobileEmail = \@villageconnect.app;
+            const mobileEmail = mob + '@villageconnect.app';
             const fallbackResult = await supabase.auth.signInWithPassword({
               email: mobileEmail,
               password,
@@ -1062,7 +1062,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               const cleanDigits = profileRow.mobile_number.replace(/\D/g, '');
               const mob = cleanDigits.length > 10 ? cleanDigits.slice(-10) : cleanDigits;
               if (mob.length === 10) {
-                const mobileEmail = \@villageconnect.app;
+                const mobileEmail = mob + '@villageconnect.app';
                 const fallbackResult = await supabase.auth.signInWithPassword({
                   email: mobileEmail,
                   password,

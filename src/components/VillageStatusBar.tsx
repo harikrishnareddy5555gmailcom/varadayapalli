@@ -568,14 +568,11 @@ export default function VillageStatusBar() {
 
   // Dummy usage to satisfy TypeScript compiler unused variables warnings in Phase 1
   useEffect(() => {
-    const debugScaffolds = false;
-    if (debugScaffolds) {
-      console.log('Status scaffolds check:', {
-        StatusRing, StatusAvatar, StatusProgressBar, StatusPlayer, StatusViewer,
-        StatusHeader, StatusFooter, StatusComposer, StatusMediaPicker, StatusEditor,
-        StatusReactionBar, StatusViewTracker, StatusSettings, StatusUploadManager
-      });
-    }
+    void [
+      StatusRing, StatusAvatar, StatusProgressBar, StatusPlayer, StatusViewer,
+      StatusHeader, StatusFooter, StatusComposer, StatusMediaPicker, StatusEditor,
+      StatusReactionBar, StatusViewTracker, StatusSettings, StatusUploadManager
+    ];
   }, []);
 
   useEffect(() => {
@@ -827,7 +824,7 @@ export default function VillageStatusBar() {
         setOfflineLoaded(false);
         return statusesList;
       } catch (err) {
-        console.warn('Supabase fetch failed, attempting to read from IndexedDB cache', err);
+        // Network fetch failed, reading from IndexedDB cache
         const cached = await getCachedStatuses(currentVillage!.id);
         if (cached && cached.length > 0) {
           setOfflineLoaded(true);

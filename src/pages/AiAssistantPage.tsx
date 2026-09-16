@@ -764,16 +764,18 @@ export default function AiAssistantPage() {
         handleNavigation(response.actionData.data.page);
       }
     } catch (e: any) {
-      console.error(e);
       // Turn off voice mode on error to avoid loop crash
       if (voiceConversationActive) {
         disableVoiceConversation();
       }
       setInputText(messageText); // Preserve message in text input so it is not lost
-      if (e.message === "OFFLINE_ERROR") {
+      if (e?.message === "OFFLINE_ERROR") {
         toast.error(t("aiOfflineMessage"));
       } else {
-        toast.error("Village AI is busy. Please try again in a moment.");
+        const busyMsg = aiLanguage === "te"
+          ? "⚠️ AI సేవలు ప్రస్తుతం రద్దీగా ఉన్నాయి లేదా పరిమితి ముగిసింది. దయచేసి కాసేపటి తర్వాత మళ్ళీ ప్రయత్నించండి."
+          : "⚠️ AI services are currently busy or reached limit. Please try again after some time.";
+        toast.error(busyMsg);
       }
       // Remove the user message if it failed
       setMessages((prev) => prev.slice(0, -1));

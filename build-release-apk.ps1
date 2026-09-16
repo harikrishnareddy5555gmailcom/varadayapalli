@@ -20,10 +20,21 @@ if ($content -match 'versionCode\s+(\d+)') {
     Write-Host "Incremented versionCode to $newCode" -ForegroundColor Green
 }
 
-# 2. Sync web assets
+# 2. Compile web assets & Sync to Android
 Set-Location $projectDir
+Write-Host "Compiling web assets (npm run build)..." -ForegroundColor Yellow
+& npm run build
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Web build failed!"
+    exit 1
+}
+
 Write-Host "Syncing web assets to Android..." -ForegroundColor Yellow
 & npx cap sync android
+if ($LASTEXITCODE -ne 0) {
+    Write-Error "Capacitor sync failed!"
+    exit 1
+}
 
 # 3. Assemble Release
 Set-Location $androidDir

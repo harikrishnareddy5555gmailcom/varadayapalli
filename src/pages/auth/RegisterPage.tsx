@@ -140,12 +140,13 @@ const RegisterPage: React.FC = () => {
                   autoComplete="tel"
                   inputMode="numeric"
                   value={form.mobileNumber}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const digits = e.target.value.replace(/\D/g, '');
                     setForm(p => ({
                       ...p,
-                      mobileNumber: e.target.value.replace(/\D/g, '').slice(0, 10),
-                    }))
-                  }
+                      mobileNumber: digits.length > 10 ? digits.slice(-10) : digits,
+                    }));
+                  }}
                 />
               </div>
 

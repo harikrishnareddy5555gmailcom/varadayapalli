@@ -32,12 +32,17 @@ const LoginPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanId = mobile.trim();
-    if (!cleanId.includes('@') && cleanId.replace(/\D/g, '').length !== 10) {
+    const isEmail = cleanId.includes('@');
+    const digits = cleanId.replace(/\D/g, '');
+    const normalizedMobile = digits.length > 10 ? digits.slice(-10) : digits;
+
+    if (!isEmail && normalizedMobile.length !== 10) {
       toast.error('Please enter a valid 10-digit mobile number');
       return;
     }
     setLoading(true);
-    const { error } = await signIn(mobile, password);
+    const identifierToSend = isEmail ? cleanId : normalizedMobile;
+    const { error } = await signIn(identifierToSend, password);
     setLoading(false);
     if (error) {
       // Show the specific error message (pending/banned/suspended/wrong password)
@@ -76,7 +81,8 @@ const LoginPage: React.FC = () => {
                     if (val.includes('@') || /[a-zA-Z]/.test(val)) {
                       setMobile(val.trim());
                     } else {
-                      setMobile(val.replace(/\D/g, '').slice(0, 10));
+                      const digits = val.replace(/\D/g, '');
+                      setMobile(digits.length > 10 ? digits.slice(-10) : digits);
                     }
                   }}
                   className="pl-9"

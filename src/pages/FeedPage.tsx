@@ -424,14 +424,19 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
       const targetLang = isPostTelugu ? 'en' : 'te';
       const translation = await translateContent(post.content, targetLang);
       if (!translation || translation.trim() === post.content.trim()) {
-        toast.error('Translation could not complete. Please try again.');
+        const busyMsg = isPostTelugu
+          ? 'అనువాద సేవ ప్రస్తుతం రద్దీగా ఉంది. దయచేసి కాసేపటి తర్వాత మళ్ళీ ప్రయత్నించండి.'
+          : 'Translation service is currently busy. Please try again after some time.';
+        toast.error(busyMsg);
         return;
       }
       setTranslatedText(translation);
       setShowTranslation(true);
-    } catch (e: any) {
-      console.error(e);
-      toast.error('Translation failed. Please try again.');
+    } catch {
+      const busyMsg = isPostTelugu
+        ? 'అనువాద సేవ ప్రస్తుతం రద్దీగా ఉంది. దయచేసి కాసేపటి తర్వాత మళ్ళీ ప్రయత్నించండి.'
+        : 'Translation service is currently busy. Please try again after some time.';
+      toast.error(busyMsg);
     } finally {
       setTranslating(false);
     }

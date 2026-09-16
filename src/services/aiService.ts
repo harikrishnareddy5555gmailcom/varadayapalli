@@ -117,7 +117,7 @@ export async function sendMessageToAi(
       };
     } catch (err: any) {
       retries--;
-      console.warn(`AI message call failed. Retries left: ${retries}. Error:`, err);
+      console.warn(`AI message call failed. Retries left: ${retries}. Error:`, err?.message || "Network error");
 
       if (retries === 0) {
         throw new Error(err?.message || "Failed to communicate with AI");
@@ -191,7 +191,7 @@ export async function translateContent(
       }
     }
 
-    console.error("Translation failed:", err);
+    console.error("Translation failed:", err?.message || "Network error");
     throw err;
   }
 }

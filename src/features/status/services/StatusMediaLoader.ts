@@ -1,6 +1,5 @@
 export class StatusMediaLoader {
-  static async loadMedia(url: string): Promise<any> {
-    console.log(`StatusMediaLoader: loading url ${url}`);
+  static async loadMedia(_url: string): Promise<any> {
     return null;
   }
 }

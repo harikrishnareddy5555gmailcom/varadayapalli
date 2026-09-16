@@ -21,7 +21,7 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
       profile = rpcData;
     }
   } catch (e) {
-    console.warn('get_password_reset_info RPC error:', e);
+    // RPC fallback
   }
 
   // Fallback to direct profiles table query if RPC is unavailable
@@ -90,7 +90,7 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
         }
       } else {
         const errData = await response.json().catch(() => ({}));
-        console.warn('send-reset-email Edge Function returned error status:', response.status, errData);
+        // Send reset email error
       }
     }
   } catch (e) {
@@ -152,7 +152,7 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
     if (msg.toLowerCase().includes('security') || msg.toLowerCase().includes('rate limit') || msg.toLowerCase().includes('once every')) {
       msg = 'For security purposes, password reset emails can only be requested once every 60 seconds. Please check your inbox or wait 1 minute before trying again.';
     }
-    console.warn('Supabase Auth reset error:', resetErr);
+    // Auth reset error
     throw new Error(msg);
   }
 

@@ -109,10 +109,8 @@ const UserManagementPage: React.FC = () => {
         body: { action: 'check-admin-status', villageId: currentVillage?.id },
       });
       if (error) {
-        console.error('Error invoking check-admin-status Edge Function:', error);
         return { isSuperAdmin, isAdmin, isSelectedAdmin: false };
       }
-      console.log('check-admin-status response:', JSON.stringify(data));
       return data as { isSuperAdmin: boolean; isAdmin: boolean; isSelectedAdmin: boolean };
     },
   });
