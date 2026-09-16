@@ -11,3 +11,9 @@ verify_jwt = true
 
 [functions.cloudinary-cleanup-webhook]
 verify_jwt = false
+
+[functions.village-status-cleanup]
+verify_jwt = false
+
+[functions.ai-assistant]
+verify_jwt = false

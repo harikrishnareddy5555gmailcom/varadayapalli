@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { toast } from 'sonner';
 import MediaLightbox from '@/components/MediaLightbox';
-import { uploadFile } from '@/services/storageService';
+import { uploadMedia } from '@/services/mediaService';
 
 const VillagePaymentSettingsPage: React.FC = () => {
   const { user, role } = useAuth();
@@ -51,7 +51,7 @@ const VillagePaymentSettingsPage: React.FC = () => {
       let qrUrl: string | null = (village as any)?.qr_code_url ?? null;
       if (qrFile) {
         setUploading(true);
-        qrUrl = await uploadFile(qrFile);
+        qrUrl = await uploadMedia(qrFile);
         setUploading(false);
       }
       const { error } = await supabase

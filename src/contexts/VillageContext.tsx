@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState, useMemo } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
+import { getActiveVillages } from '@/services/villageDataService';
 import type { Database } from '@/integrations/supabase/types';
 
 type Village = Database['public']['Tables']['villages']['Row'];
@@ -60,15 +61,7 @@ export const VillageProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return stored ? [stored] : [];
     },
     staleTime: 10 * 60_000,
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('villages')
-        .select('*')
-        .eq('is_active', true)
-        .order('name');
-      if (error) throw error;
-      return data ?? [];
-    },
+    queryFn: getActiveVillages,
   });
 
   useEffect(() => {
@@ -77,7 +70,15 @@ export const VillageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (currentVillage) {
       const matchingVillage = villages.find((v) => v.id === currentVillage.id);
       if (matchingVillage) {
-        setCurrentVillageState((prev) => prev?.id === matchingVillage.id ? prev : matchingVillage);
+        setCurrentVillageState((prev) => {
+          if (!prev) return matchingVillage;
+          const hasChanged =
+            prev.app_version !== matchingVillage.app_version ||
+            prev.app_download_url !== matchingVillage.app_download_url ||
+            prev.name !== matchingVillage.name ||
+            prev.updated_at !== matchingVillage.updated_at;
+          return hasChanged ? matchingVillage : prev;
+        });
         return;
       }
     }
@@ -88,11 +89,7 @@ export const VillageProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const refreshVillage = useCallback(async () => {
     const result = await queryClient.fetchQuery({
       queryKey: ['villages'],
-      queryFn: async () => {
-        const { data, error } = await supabase.from('villages').select('*').eq('is_active', true).order('name');
-        if (error) throw error;
-        return data ?? [];
-      },
+      queryFn: getActiveVillages,
     });
     if (currentVillage && result) {
       const updated = (result as Village[]).find(v => v.id === currentVillage.id);

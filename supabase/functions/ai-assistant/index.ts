@@ -27,28 +27,17 @@ serve(async (req) => {
     const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const geminiApiKey = Deno.env.get("GEMINI_API_KEY");
+    const groqApiKey = Deno.env.get("GROQ_API_KEY") ?? null;
 
     if (!supabaseUrl || !anonKey || !serviceRoleKey) {
       throw new Error("Missing Supabase environment variables");
     }
 
-    if (!geminiApiKey) {
+    if (!geminiApiKey && !groqApiKey) {
       return json({
         role: "model",
         content: "API Key Configuration Required: Please ask the village administrator to configure the GEMINI_API_KEY in the Supabase backend secrets.",
       }, 200);
-    }
-
-    // Authenticate user
-    const authHeader = req.headers.get("Authorization") ?? "";
-    const userClient = createClient(supabaseUrl, anonKey, {
-      global: { headers: { Authorization: authHeader } },
-    });
-    const adminClient = createClient(supabaseUrl, serviceRoleKey);
-
-    const { data: authData, error: authError } = await userClient.auth.getUser();
-    if (authError || !authData.user) {
-      return json({ error: "Unauthorized" }, 401);
     }
 
     const { message, language, mode = "chat" } = (await req.json()) as RequestBody;
@@ -60,22 +49,65 @@ serve(async (req) => {
     const hasTeluguCharacters = /[\u0C00-\u0C7F]/.test(message);
     const queryLanguage = (language === "te" || hasTeluguCharacters) ? "te" : "en";
 
-    // Handle translation mode quickly and directly
+    // Handle translation mode quickly and directly (publicly available for all village feed readers)
     if (mode === "translate") {
-      const targetLangName = language === "te" ? "Telugu (తెలుగు)" : "English";
+      // If text is in Telugu, translate to English. If text is in English, translate to Telugu.
+      const destLang = (language === "te" && !hasTeluguCharacters)
+        ? "te"
+        : (language === "en" && hasTeluguCharacters)
+          ? "en"
+          : (hasTeluguCharacters ? "en" : "te");
+
+      const targetLangName = destLang === "te" ? "Telugu (తెలుగు)" : "English";
       const translateInstruction = `You are a professional translator for the village community app.
 Translate the text provided by the user into ${targetLangName}.
 Ensure the translation sounds natural, respectful, and matches the local phrasing of Andhra Pradesh/Telangana if translating to Telugu.
 Return ONLY the final translated text. Do NOT add notes, explanations, or quotes.`;
 
-      const translateResponse = await callGeminiWithFallback(geminiApiKey, translateInstruction, [
-        { role: "user", parts: [{ text: message }] }
-      ]);
+      try {
+        const translateResponse = await callAiWithFallback(
+          geminiApiKey ?? null,
+          groqApiKey,
+          translateInstruction,
+          [{ role: "user", parts: [{ text: message }] }]
+        );
+
+        if (translateResponse.text && translateResponse.text.trim()) {
+          return json({
+            role: "model",
+            content: translateResponse.text.trim(),
+          });
+        }
+      } catch (translateError: any) {
+        console.warn("AI translation failed, attempting translation fallback:", translateError?.message);
+      }
+
+      // Free fallback translation service
+      const fallback = await fallbackTranslate(message, destLang);
+      if (fallback) {
+        return json({
+          role: "model",
+          content: fallback,
+        });
+      }
 
       return json({
         role: "model",
-        content: translateResponse.text.trim(),
-      });
+        content: message,
+        error: "Translation unavailable",
+      }, 200);
+    }
+
+    // Authenticate user (required for Chat Mode)
+    const authHeader = req.headers.get("Authorization") ?? "";
+    const userClient = createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: authHeader } },
+    });
+    const adminClient = createClient(supabaseUrl, serviceRoleKey);
+
+    const { data: authData, error: authError } = await userClient.auth.getUser();
+    if (authError || !authData.user) {
+      return json({ error: "Unauthorized" }, 401);
     }
 
     // Retrieve user's profile and active village (for Chat Mode)
@@ -240,8 +272,7 @@ Example response: "Sure, I have prepared a water leak complaint for your lane. P
     // Call AI: Try Gemini models first, then Groq as free-tier fallback.
     let apiResponse;
     try {
-      const groqApiKey = Deno.env.get("GROQ_API_KEY");
-      apiResponse = await callAiWithFallback(geminiApiKey, groqApiKey ?? null, systemPrompt, contents);
+      apiResponse = await callAiWithFallback(geminiApiKey ?? null, groqApiKey, systemPrompt, contents);
     } catch (aiError: any) {
       console.error("All AI providers failed:", aiError);
 
@@ -301,62 +332,85 @@ interface GeminiResult {
   actionData: any;
 }
 
+// ─── Free Public Translation Fallback ────────────────────────────────────────
+async function fallbackTranslate(text: string, destLang: "en" | "te"): Promise<string | null> {
+  try {
+    const srcLang = destLang === "te" ? "en" : "te";
+    const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${srcLang}|${destLang}`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const translated = data?.responseData?.translatedText;
+    if (translated && typeof translated === "string" && translated.trim().length > 0) {
+      if (!translated.includes("MYMEMORY WARNING")) {
+        return translated.trim();
+      }
+    }
+  } catch (e) {
+    console.warn("Public translation fallback error:", e);
+  }
+  return null;
+}
+
 // ─── Master AI caller: Gemini → Groq fallback ────────────────────────────────
 async function callAiWithFallback(
-  geminiApiKey: string,
+  geminiApiKey: string | null,
   groqApiKey: string | null,
   systemInstruction: string,
   contents: Array<{ role: string; parts: Array<{ text: string }> }>
 ): Promise<GeminiResult> {
-  // 1. Try Gemini models in order (8b = highest free quota → 1.5 flash → 2.0 flash)
-  const geminiModels = ["gemini-1.5-flash-8b", "gemini-1.5-flash", "gemini-2.0-flash"];
-  let lastGeminiError: Error | null = null;
+  let lastError: Error | null = null;
 
-  for (const model of geminiModels) {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`;
-    try {
-      console.log(`Trying Gemini model: ${model}`);
-      const response = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents,
-          systemInstruction: { parts: [{ text: systemInstruction }] },
-        }),
-      });
+  // 1. Try Gemini models in order (1.5 flash → 2.0 flash → 1.5 flash 8b) if API key available
+  if (geminiApiKey) {
+    const geminiModels = ["gemini-1.5-flash", "gemini-2.0-flash", "gemini-1.5-flash-8b"];
 
-      if (response.ok) {
-        const data = await response.json();
-        console.log(`Gemini ${model} responded OK.`);
-        return parseGeminiResponse(data);
+    for (const model of geminiModels) {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiApiKey}`;
+      try {
+        console.log(`Trying Gemini model: ${model}`);
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents,
+            systemInstruction: { parts: [{ text: systemInstruction }] },
+          }),
+        });
+
+        if (response.ok) {
+          const data = await response.json();
+          console.log(`Gemini ${model} responded OK.`);
+          return parseGeminiResponse(data);
+        }
+
+        const errText = await response.text();
+        console.warn(`Gemini ${model} failed (${response.status}): ${errText}`);
+        if (response.status === 403 || response.status === 401) {
+          console.warn(`Gemini API key authorization error (${response.status}). Moving to Groq fallback.`);
+          lastError = new Error(`Gemini authentication failed (${response.status})`);
+          break; // Break Gemini loop and proceed to Groq
+        }
+        lastError = new Error(`Gemini ${response.status}: quota/rate-limit`);
+      } catch (e: any) {
+        console.warn(`Gemini ${model} threw:`, e.message);
+        lastError = e;
       }
-
-      const errText = await response.text();
-      console.warn(`Gemini ${model} failed (${response.status}).`);
-      // 403/401 are config errors — stop immediately, don't try other Gemini models
-      if (response.status === 403 || response.status === 401) {
-        throw new Error(`Gemini config error ${response.status}`);
-      }
-      lastGeminiError = new Error(`Gemini ${response.status}: quota/rate-limit`);
-    } catch (e: any) {
-      if (e.message?.includes("config error")) throw e;
-      console.warn(`Gemini ${model} threw:`, e.message);
-      lastGeminiError = e;
     }
   }
 
-  // 2. All Gemini models rate-limited → try Groq (Llama 3)
+  // 2. All Gemini models rate-limited or unconfigured → try Groq (Llama 3)
   if (groqApiKey) {
     try {
-      console.log("Gemini quota exhausted. Falling back to Groq llama-3.1-8b-instant...");
+      console.log("Calling Groq llama-3.1-8b-instant fallback...");
       return await callGroq(groqApiKey, systemInstruction, contents);
     } catch (groqError: any) {
       console.error("Groq fallback also failed:", groqError.message);
-      // If Groq also fails, throw the original Gemini error (better context)
+      lastError = groqError;
     }
   }
 
-  throw lastGeminiError || new Error("All AI models failed to respond");
+  throw lastError || new Error("All AI models failed to respond. Please verify GEMINI_API_KEY or GROQ_API_KEY in Supabase backend secrets.");
 }
 
 // ─── Groq API caller (OpenAI-compatible endpoint) ────────────────────────────

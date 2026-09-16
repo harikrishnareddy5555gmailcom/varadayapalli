@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+﻿import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, Phone, Lock, Loader2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -31,7 +31,8 @@ const LoginPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (mobile.length < 10) {
+    const cleanId = mobile.trim();
+    if (!cleanId.includes('@') && cleanId.replace(/\D/g, '').length !== 10) {
       toast.error('Please enter a valid 10-digit mobile number');
       return;
     }
@@ -62,15 +63,22 @@ const LoginPage: React.FC = () => {
 
           <form onSubmit={handleSubmit} className="space-y-5">
             <div>
-              <Label htmlFor="mobile" className="text-sm font-medium">Mobile Number</Label>
+              <Label htmlFor="mobile" className="text-sm font-medium">Mobile Number or Email</Label>
               <div className="relative mt-1.5">
                 <Phone size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   id="mobile"
-                  type="tel"
-                  placeholder="Enter your 10-digit mobile number"
+                  type="text"
+                  placeholder="Enter 10-digit mobile number or email"
                   value={mobile}
-                  onChange={(e) => setMobile(e.target.value.replace(/\D/g, '').slice(0, 10))}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val.includes('@') || /[a-zA-Z]/.test(val)) {
+                      setMobile(val.trim());
+                    } else {
+                      setMobile(val.replace(/\D/g, '').slice(0, 10));
+                    }
+                  }}
                   className="pl-9"
                   required
                   disabled={loading}

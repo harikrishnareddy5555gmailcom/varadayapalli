@@ -78,35 +78,10 @@ let lastClientCleanupMs = 0;
 const CLIENT_CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 
 export async function triggerClientSideCleanup(): Promise<void> {
-  const now = Date.now();
-  if (now - lastClientCleanupMs < CLIENT_CLEANUP_INTERVAL_MS) return;
-  lastClientCleanupMs = now;
-
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token || !session?.user?.id) return;
-
-    // Check if user has admin/super_admin role before triggering edge function cleanup
-    const { data: userRoles } = await (supabase as any)
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", session.user.id);
-    const roles = (userRoles ?? []).map((r: any) => r.role);
-    if (!roles.includes("admin") && !roles.includes("super_admin")) return;
-
-    const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-    await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/village-status-cleanup`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "apikey": anonKey,
-        "Authorization": `Bearer ${session.access_token}`,
-      },
-      body: "{}",
-    }).catch(() => null);
-  } catch {
-    // Best-effort silent background execution
-  }
+  // DB status row cleanup is handled automatically on schedule by PostgreSQL pg_cron
+  // (cleanup_expired_village_statuses), and Cloudinary media deletion is handled automatically
+  // via the tr_cloudinary_cleanup database trigger. Client-side polling is not needed.
+  return;
 }
 
 // Automatically subscribe to network and visibility changes for auto-resume

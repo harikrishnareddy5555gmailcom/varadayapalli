@@ -13,7 +13,7 @@ import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { formatIndiaMonthYear } from '@/lib/dateTime';
 import { compressImage } from '@/lib/imageCompression';
-import { uploadFile } from '@/services/storageService';
+import { uploadMedia } from '@/services/mediaService';
 import {
   authenticateWithDeviceSecurity,
   clearPinLock,
@@ -173,7 +173,7 @@ const ProfilePage: React.FC = () => {
     if (!profile) return;
     setUploading(true);
     try {
-      const uploadedUrl = await uploadFile(croppedFile, () => {});
+      const uploadedUrl = await uploadMedia(croppedFile);
       const { data, error } = await supabase.functions.invoke('profile-avatar-update', {
         body: { avatarUrl: uploadedUrl },
       });

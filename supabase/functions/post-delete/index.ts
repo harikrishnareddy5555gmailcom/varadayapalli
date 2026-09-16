@@ -10,24 +10,24 @@ const corsHeaders = {
 function getCloudinaryAccounts(customAccounts?: any[]) {
   const envAccounts = [
     {
-      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME") || Deno.env.get("CLOUDINARY_CLOUD_NAME") || "dhs4naqqu",
-      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY") || Deno.env.get("CLOUDINARY_API_KEY") || "254431279459143",
-      apiSecret: Deno.env.get("VITE_CLOUDINARY_API_SECRET") || Deno.env.get("CLOUDINARY_API_SECRET") || "s4CGJkH_kDTuu9z2QZiPGuOZ6m0",
+      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME") || Deno.env.get("CLOUDINARY_CLOUD_NAME"),
+      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY") || Deno.env.get("CLOUDINARY_API_KEY"),
+      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET"),
     },
     {
-      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME_1") || Deno.env.get("CLOUDINARY_CLOUD_NAME_1") || "dxhljfshj",
-      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY1") || Deno.env.get("CLOUDINARY_API_KEY1") || "456675141852768",
-      apiSecret: Deno.env.get("VITE_CLOUDINARY_API_SECRET1") || Deno.env.get("CLOUDINARY_API_SECRET1") || "CEWN8SRYGLuJABe24USDVJohrhk",
+      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME_1") || Deno.env.get("CLOUDINARY_CLOUD_NAME_1"),
+      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY1") || Deno.env.get("CLOUDINARY_API_KEY1"),
+      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET1"),
     },
     {
-      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME_2") || Deno.env.get("CLOUDINARY_CLOUD_NAME_2") || "daomm4uqs",
-      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY2") || Deno.env.get("CLOUDINARY_API_KEY2") || "296961632593181",
-      apiSecret: Deno.env.get("VITE_CLOUDINARY_API_SECRET2") || Deno.env.get("CLOUDINARY_API_SECRET2") || "Wq5ACUOhpMEjWJEQyVxriVBdzUc",
+      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME_2") || Deno.env.get("CLOUDINARY_CLOUD_NAME_2"),
+      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY2") || Deno.env.get("CLOUDINARY_API_KEY2"),
+      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET2"),
     },
     {
-      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME_3") || Deno.env.get("CLOUDINARY_CLOUD_NAME_3") || "dhsupqgmo",
-      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY3") || Deno.env.get("CLOUDINARY_API_KEY3") || "134561167481852",
-      apiSecret: Deno.env.get("VITE_CLOUDINARY_API_SECRET3") || Deno.env.get("CLOUDINARY_API_SECRET3") || "MyheVDmmKCNzyYbUpcQyXg44TK4",
+      cloudName: Deno.env.get("VITE_CLOUDINARY_NAME_3") || Deno.env.get("CLOUDINARY_CLOUD_NAME_3"),
+      apiKey: Deno.env.get("VITE_CLOUDINARY_API_KEY3") || Deno.env.get("CLOUDINARY_API_KEY3"),
+      apiSecret: Deno.env.get("CLOUDINARY_API_SECRET3"),
     },
   ];
 

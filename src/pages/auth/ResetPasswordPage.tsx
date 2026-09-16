@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Lock, Eye, EyeOff, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
-import { supabase } from '@/services/supabaseService';
+import * as authService from '@/services/authService';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,7 +24,7 @@ const ResetPasswordPage: React.FC = () => {
 
     if (tokenHash) {
       // Direct token verification (bypasses redirect whitelists)
-      supabase.auth.verifyOtp({
+      authService.verifyOtp({
         token_hash: tokenHash,
         type: 'recovery'
       }).then(({ data, error }) => {
@@ -39,14 +39,14 @@ const ResetPasswordPage: React.FC = () => {
     } else {
       // Supabase sets the session from the URL hash automatically on load.
       // We listen for PASSWORD_RECOVERY event to confirm it's a valid reset flow.
-      const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      const { data: { subscription } } = authService.onAuthStateChange((event) => {
         if (event === 'PASSWORD_RECOVERY') {
           setValidSession(true);
         }
       });
 
       // Also check current session in case event already fired
-      supabase.auth.getSession().then(({ data: { session } }) => {
+      authService.getSession().then(({ data: { session } }) => {
         if (session) {
           setValidSession(true);
         } else if (validSession === null) {
@@ -72,14 +72,14 @@ const ResetPasswordPage: React.FC = () => {
       return;
     }
     setLoading(true);
-    const { error } = await supabase.auth.updateUser({ password });
+    const { error } = await authService.updateUser({ password });
     setLoading(false);
     if (error) {
       toast.error(error.message || 'Failed to reset password. The link may have expired.');
     } else {
       setDone(true);
       toast.success('Password updated successfully!');
-      setTimeout(() => navigate('/login', { replace: true }), 3000);
+      try { await authService.signOut(); } catch(e) {} setTimeout(() => navigate('/login', { replace: true }), 2500);
     }
   };
 

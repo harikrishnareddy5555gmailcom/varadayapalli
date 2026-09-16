@@ -4,8 +4,8 @@ import { Eye, EyeOff, Phone, Lock, User, Loader2, MapPin, Mail } from 'lucide-re
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { supabase } from '@/services/supabaseService';
+import { getVillageSummaries } from '@/services/villageDataService';
 import varadayapalliLogo from '@/assets/varadayapalli-logo.png';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
@@ -39,12 +39,16 @@ const RegisterPage: React.FC = () => {
   // 🔥 LOAD VILLAGES
   useEffect(() => {
     const loadVillages = async () => {
-      const { data } = await supabase.from('villages').select('id, name');
-      setVillages(data || []);
+      try {
+        const data = await getVillageSummaries();
+        setVillages(data);
 
-      // Auto select if only one village
-      if (data && data.length === 1) {
-        setForm(prev => ({ ...prev, villageId: data[0].id }));
+        // Auto select if only one village
+        if (data && data.length === 1) {
+          setForm(prev => ({ ...prev, villageId: data[0].id }));
+        }
+      } catch (err) {
+        console.warn('Failed to load villages for registration:', err);
       }
     };
     loadVillages();

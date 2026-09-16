@@ -356,6 +356,15 @@ function AppBehaviorManager() {
   const { currentVillage } = useVillage();
   const location = useLocation();
   const navigate = useNavigate();
+
+  React.useEffect(() => {
+    if (typeof window !== 'undefined' && (window.location.hash.includes('type=recovery') || window.location.search.includes('type=recovery') || window.location.search.includes('token_hash'))) {
+      if (location.pathname !== '/reset-password') {
+        navigate(`/reset-password${window.location.search}${window.location.hash}`, { replace: true });
+      }
+    }
+  }, [location.pathname, navigate]);
+
   const reconnectPendingRef = React.useRef(typeof navigator !== "undefined" ? !navigator.onLine : false);
   const activityStartedAtRef = React.useRef<number | null>(null);
   const [appLocked, setAppLocked] = React.useState(() => shouldPromptForAppUnlock());
@@ -622,10 +631,25 @@ function AppBehaviorManager() {
   return null;
 }
 
+
+function RootRedirect() {
+  const hasRecovery =
+    typeof window !== 'undefined' &&
+    (window.location.hash.includes('type=recovery') ||
+     window.location.search.includes('token_hash') ||
+     window.location.search.includes('type=recovery'));
+
+  if (hasRecovery) {
+    return <Navigate to={`/reset-password${window.location.search}${window.location.hash}`} replace />;
+  }
+
+  return <Navigate to="/feed" replace />;
+}
+
 function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<Navigate to="/feed" replace />} />
+      <Route path="/" element={<RootRedirect />} />
 
       {/* Guest-only */}
       <Route element={<GuestGuard />}>

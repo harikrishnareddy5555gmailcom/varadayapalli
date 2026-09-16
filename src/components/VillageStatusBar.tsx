@@ -35,7 +35,9 @@ import {
   estimateProcessingTime,
   getMaxClipSeconds,
 } from '@/services/videoProcessor';
-import { deleteCloudinaryAsset, deleteCloudinaryAssets } from '@/services/cloudinaryDeleteService';
+// Cloudinary media cleanup for village statuses is handled server-side
+// by the pg_net database trigger (on_row_deleted_or_updated_cloudinary_cleanup)
+// that fires when the DB row is deleted. No client-side Cloudinary credentials needed.
 
 // Scaffolds imported for Phase 1 modular architecture verification
 import { StatusRing } from '@/features/status/components/StatusRing';
@@ -761,10 +763,6 @@ export default function VillageStatusBar() {
     return () => { active = false; };
   }, [currentVillage?.id, queryClient]);
 
-  // Trigger client-side Cloudinary+DB cleanup on startup (best-effort fallback to pg_cron)
-  useEffect(() => {
-    triggerClientSideCleanup();
-  }, []);
 
   const { data: statuses = [], isLoading } = useQuery<VillageStatus[]>({
     queryKey: ['village-statuses', currentVillage?.id],
@@ -1173,26 +1171,8 @@ export default function VillageStatusBar() {
     recordInstantView();
   }, [viewerStatus?.id, user?.id, role, currentVillage?.id, queryClient]);
 
-  // Automatically trigger background cleanup for expired statuses from both DB and Cloudinary (silent best-effort for admins)
-  useEffect(() => {
-    if (!user?.id) return;
-    if (role !== 'admin' && role !== 'super_admin') return;
-    const runCleanup = async () => {
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.access_token) {
-          await supabase.functions.invoke('village-status-cleanup', {
-            headers: { Authorization: `Bearer ${session.access_token}` },
-          }).catch(() => null);
-        }
-      } catch {
-        // Silent background execution
-      }
-    };
-    runCleanup();
-    const interval = setInterval(runCleanup, 5 * 60 * 1000);
-    return () => clearInterval(interval);
-  }, [user?.id, role]);
+  // Status row expiration cleanup is handled server-side by PostgreSQL pg_cron
+  // and Cloudinary media deletion is handled automatically by tr_cloudinary_cleanup trigger.
 
   // Handle multiple media file selections
   const handleMediaFilesSelect = async (files: File[]) => {
@@ -1692,51 +1672,6 @@ export default function VillageStatusBar() {
     }
   });
 
-  const deleteCloudinaryMediaDirect = async (mediaUrl: string | null) => {
-    if (!mediaUrl || !mediaUrl.includes("res.cloudinary.com")) return;
-
-    const matchCloudName = mediaUrl.match(/res\.cloudinary\.com\/([^/]+)\//);
-    const cloudName = matchCloudName ? matchCloudName[1] : null;
-
-    const cleanUrl = mediaUrl.split("?")[0];
-    const match = cleanUrl.match(/\/(?:image|video|raw)\/upload\/(?:[a-zA-Z0-9_,=]+\/)*(?:v\d+\/)?(.+?)(?:\.[^.]+)?$/);
-    const publicId = match ? match[1] : null;
-    if (!publicId) return;
-
-    const accounts = [
-      { cloudName: import.meta.env.VITE_CLOUDINARY_NAME, apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY, apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET },
-      { cloudName: import.meta.env.VITE_CLOUDINARY_NAME_1, apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY1, apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET1 },
-      { cloudName: import.meta.env.VITE_CLOUDINARY_NAME_2, apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY2, apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET2 },
-      { cloudName: import.meta.env.VITE_CLOUDINARY_NAME_3, apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY3, apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET3 },
-    ].filter((a) => a.apiKey && a.apiSecret && (!cloudName || a.cloudName === cloudName));
-
-    for (const account of accounts) {
-      const timestamp = Math.floor(Date.now() / 1000).toString();
-      const signString = `public_id=${publicId}&timestamp=${timestamp}${account.apiSecret}`;
-      const encoder = new TextEncoder();
-      const hash = await crypto.subtle.digest("SHA-1", encoder.encode(signString));
-      const signature = Array.from(new Uint8Array(hash)).map((b) => b.toString(16).padStart(2, "0")).join("");
-
-      for (const resType of ["video", "image", "raw"]) {
-        try {
-          const body = new URLSearchParams({
-            public_id: publicId,
-            timestamp,
-            api_key: account.apiKey,
-            signature,
-          });
-          const res = await fetch(`https://api.cloudinary.com/v1_1/${account.cloudName}/${resType}/destroy`, {
-            method: "POST",
-            body,
-          });
-          const resJson = await res.json();
-          if (resJson?.result === "ok") break;
-        } catch (err) {
-          console.warn("Direct Cloudinary delete error", err);
-        }
-      }
-    }
-  };
 
   const executeDeleteStatus = async (statusId: string) => {
     if (!statusId || deletingStatusIds.has(statusId)) return;
@@ -1795,16 +1730,10 @@ export default function VillageStatusBar() {
 
       toast.success('Status deleted');
 
-      // ── 3. NON-BLOCKING BACKGROUND MEDIA CLEANUP (never freezes the UI!) ──
-      if (mediaUrlToDelete) {
-        void (async () => {
-          try {
-            await deleteCloudinaryMediaDirect(mediaUrlToDelete);
-          } catch (mediaErr) {
-            console.warn('Background Cloudinary purge notice:', mediaErr);
-          }
-        })();
-      }
+      // Media cleanup is handled automatically server-side:
+      // the pg_net database trigger (on_row_deleted_or_updated_cloudinary_cleanup)
+      // fires when the village_statuses row is deleted above and calls the
+      // cloudinary-cleanup-webhook Edge Function to purge the asset.
     } catch (error: any) {
       console.error('Failed to delete status:', error);
       // Revert optimistic cache on failure

@@ -407,21 +407,26 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
   const [translating, setTranslating] = useState(false);
   const [showTranslation, setShowTranslation] = useState(false);
   const { language } = useTranslation();
+  const isPostTelugu = useMemo(() => /[\u0C00-\u0C7F]/.test(post.content || ''), [post.content]);
 
   const handleTranslate = async () => {
     if (showTranslation) {
       setShowTranslation(false);
       return;
     }
-    if (translatedText) {
+    if (translatedText && translatedText.trim() !== post.content.trim()) {
       setShowTranslation(true);
       return;
     }
 
     setTranslating(true);
     try {
-      const targetLang = language === 'te' ? 'te' : 'en';
+      const targetLang = isPostTelugu ? 'en' : 'te';
       const translation = await translateContent(post.content, targetLang);
+      if (!translation || translation.trim() === post.content.trim()) {
+        toast.error('Translation could not complete. Please try again.');
+        return;
+      }
       setTranslatedText(translation);
       setShowTranslation(true);
     } catch (e: any) {
@@ -1003,7 +1008,11 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
           {showTranslation && translatedText ? (
             <div className="bg-primary/5 border border-primary/10 rounded-xl p-3 text-xs leading-relaxed animate-fade-in-up">
               <p className="font-semibold text-primary mb-1 flex items-center gap-1.5">
-                <span>🌐 {t('translatedFrom')} {language === 'te' ? 'English' : 'తెలుగు'}:</span>
+                <span>
+                  🌐 {language === 'te'
+                    ? `${isPostTelugu ? 'తెలుగు' : 'English'} ${t('translatedFrom')}:`
+                    : `${t('translatedFrom')} ${isPostTelugu ? 'Telugu' : 'English'}:`}
+                </span>
               </p>
               <p className="text-foreground/95 dark:text-foreground/90">{translatedText}</p>
               <button 
@@ -1545,7 +1554,7 @@ const FeedPage: React.FC = () => {
     return () => unregister();
   }, [queryClient, currentVillage?.id]);
 
-  const { data: posts = [], isLoading, error } = useQuery({
+  const { data: posts = [], isLoading, isPending: postsPending, isFetching, error } = useQuery({
     queryKey: ['posts', currentVillage?.id],
     enabled: !!currentVillage?.id,
     staleTime: 60_000,
@@ -1554,7 +1563,7 @@ const FeedPage: React.FC = () => {
     queryFn: async () => {
       const { data, error } = await (supabase as any)
         .from('posts')
-        .select(`*, profiles!posts_author_id_profiles_fkey(full_name, avatar_url, occupation)`)
+        .select('*, profiles!posts_author_id_profiles_fkey(full_name, avatar_url, occupation)')
         .eq('village_id', currentVillage!.id)
         .eq('is_deleted', false)
         .order('is_pinned', { ascending: false })
@@ -1562,51 +1571,27 @@ const FeedPage: React.FC = () => {
         .limit(50);
 
       if (error) throw error;
-
       if (!data || data.length === 0) return [];
 
       const postIds = (data as any[]).map((p) => p.id);
 
-      // Fetch actual likes and comments counts scoped to the current batch of posts in parallel
-      const [likesRes, commentsRes, userLikesRes] = await Promise.all([
-        postIds.length > 0
-          ? (supabase as any).from('likes').select('post_id').in('post_id', postIds)
-          : Promise.resolve({ data: [] }),
-        postIds.length > 0
-          ? (supabase as any).from('comments').select('post_id').eq('is_deleted', false).in('post_id', postIds)
-          : Promise.resolve({ data: [] }),
-        user && postIds.length > 0
-          ? (supabase as any).from('likes').select('post_id').eq('user_id', user.id).in('post_id', postIds)
-          : Promise.resolve({ data: [] }),
-      ]);
+      // Fetch user's likes in a single fast query
+      const userLikesRes = user && postIds.length > 0
+        ? await (supabase as any).from('likes').select('post_id').eq('user_id', user.id).in('post_id', postIds)
+        : { data: [] };
 
-      const likesData = (likesRes.data ?? []) as Array<{ post_id: string }>;
-      const commentsData = (commentsRes.data ?? []) as Array<{ post_id: string }>;
-      const userLikes = (userLikesRes.data ?? []) as Array<{ post_id: string }>;
-
-      const likesCounts = new Map<string, number>();
-      const commentsCounts = new Map<string, number>();
-
-      // Count likes per post
-      likesData.forEach((like) => {
-        likesCounts.set(like.post_id, (likesCounts.get(like.post_id) || 0) + 1);
-      });
-
-      // Count comments per post
-      commentsData.forEach((comment) => {
-        commentsCounts.set(comment.post_id, (commentsCounts.get(comment.post_id) || 0) + 1);
-      });
-
-      const likedIds = new Set(userLikes.map((l) => l.post_id));
+      const likedIds = new Set(((userLikesRes.data ?? []) as Array<{ post_id: string }>).map((l) => l.post_id));
 
       return (data as any[]).map((p) => ({
         ...p,
-        likes_count: likesCounts.get(p.id) || 0,
-        comments_count: commentsCounts.get(p.id) || 0,
+        likes_count: p.likes_count ?? 0,
+        comments_count: p.comments_count ?? 0,
         liked_by_user: likedIds.has(p.id),
       }));
     },
   });
+
+  const isFeedLoading = (isLoading || postsPending || (isFetching && (posts as PostWithAuthor[]).length === 0)) && (posts as PostWithAuthor[]).length === 0;
 
   const { data: deletedPosts = [], isLoading: deletedPostsLoading } = useQuery({
     queryKey: ['deleted-posts', currentVillage?.id],
@@ -2013,7 +1998,7 @@ const FeedPage: React.FC = () => {
         </div>
       )}
 
-      {!isLoading && !error && (
+      {!isFeedLoading && !error && (
         <div className="mb-5 rounded-[28px] border border-border/70 bg-card/95 p-4 shadow-[0_14px_40px_rgba(20,63,41,0.08)] xl:hidden">
           <div className="mb-3 flex items-center gap-2">
             <SlidersHorizontal size={14} className="text-primary" />

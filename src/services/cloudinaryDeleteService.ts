@@ -1,47 +1,25 @@
 /**
  * cloudinaryDeleteService.ts
  *
- * Client-side Cloudinary deletion helper.
- * Uses a Supabase Edge Function (or direct API) to delete assets by public_id.
- * Cloudinary deletion from client requires a signed request, so we use
- * their "invalidate" approach via a server-side Supabase function, OR
- * we extract public_id from URL and call destroy via an unsigned delete
- * (for unsigned presets with "delete" enabled) or via a proxy.
+ * Client-side Cloudinary deletion helper — Phase 1A Security Fix.
  *
- * For unsigned uploads: we call the Cloudinary Admin API via a lightweight
- * proxy (Supabase Edge Function). If that's not available, we log a warning.
+ * SECURITY: No Cloudinary API secrets are held or used in this file.
+ * All signed deletion requests are performed server-side via the
+ * `cloudinary-delete` Supabase Edge Function, which validates the caller's
+ * JWT before calling the Cloudinary Admin API.
  *
  * Usage:
  *   import { deleteCloudinaryAsset } from '@/services/cloudinaryDeleteService';
  *   await deleteCloudinaryAsset('https://res.cloudinary.com/...');
  */
 
-const ACCOUNTS_META = [
-  {
-    cloudName: import.meta.env.VITE_CLOUDINARY_NAME || 'dhs4naqqu',
-    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY || '254431279459143',
-    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET || 's4CGJkH_kDTuu9z2QZiPGuOZ6m0',
-  },
-  {
-    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_1 || 'dxhljfshj',
-    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY1 || '456675141852768',
-    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET1 || 'CEWN8SRYGLuJABe24USDVJohrhk',
-  },
-  {
-    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_2 || 'daomm4uqs',
-    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY2 || '296961632593181',
-    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET2 || 'Wq5ACUOhpMEjWJEQyVxriVBdzUc',
-  },
-  {
-    cloudName: import.meta.env.VITE_CLOUDINARY_NAME_3 || 'dhsupqgmo',
-    apiKey: import.meta.env.VITE_CLOUDINARY_API_KEY3 || '134561167481852',
-    apiSecret: import.meta.env.VITE_CLOUDINARY_API_SECRET3 || 'MyheVDmmKCNzyYbUpcQyXg44TK4',
-  },
-];
+import { supabase } from '@/integrations/supabase/client';
 
 /**
  * Extract Cloudinary public_id and cloud_name from a full secure_url,
  * even when transformations (e.g. f_auto,q_auto) or version tags exist.
+ *
+ * This function is safe — it performs no network requests and uses no secrets.
  */
 export function parseCloudinaryUrl(url: string): {
   cloudName: string;
@@ -63,70 +41,54 @@ export function parseCloudinaryUrl(url: string): {
 }
 
 /**
- * Delete a Cloudinary asset by its URL.
- * Attempts destroy across matched account credentials and falls back across resource types (video, image, raw).
+ * Delete a single Cloudinary asset by its URL.
+ *
+ * Calls the server-side `cloudinary-delete` Edge Function which performs
+ * the signed Cloudinary Admin API request. The browser never sees or
+ * computes any Cloudinary API secret.
+ *
+ * If the URL is not a Cloudinary URL, or if the user is not logged in,
+ * the call is silently skipped (matches previous no-op behavior on failure).
  */
 export async function deleteCloudinaryAsset(url: string | null | undefined): Promise<void> {
-  if (!url) return;
+  if (!url || !url.includes('res.cloudinary.com')) return;
 
-  const parsed = parseCloudinaryUrl(url);
-  if (!parsed) {
-    console.warn('[Cloudinary Delete] Could not parse URL:', url);
-    return;
-  }
+  try {
+    const { error } = await supabase.functions.invoke('cloudinary-delete', {
+      body: { urls: [url] },
+    });
 
-  const { cloudName, publicId, resourceType } = parsed;
-
-  const targetAccounts = ACCOUNTS_META.filter(
-    (a) => a.apiKey && a.apiSecret && (!cloudName || a.cloudName === cloudName)
-  );
-  const accountsToTry = targetAccounts.length > 0 ? targetAccounts : ACCOUNTS_META;
-
-  const resourceTypesToTry = [resourceType, resourceType === 'video' ? 'image' : 'video', 'raw'];
-
-  for (const account of accountsToTry) {
-    if (!account.apiKey || !account.apiSecret) continue;
-
-    for (const resType of resourceTypesToTry) {
-      try {
-        const timestamp = Math.floor(Date.now() / 1000).toString();
-        const signatureStr = `invalidate=true&public_id=${publicId}&timestamp=${timestamp}${account.apiSecret}`;
-
-        const encoder = new TextEncoder();
-        const data = encoder.encode(signatureStr);
-        const hashBuffer = await crypto.subtle.digest('SHA-1', data);
-        const hashArray = Array.from(new Uint8Array(hashBuffer));
-        const signature = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
-
-        const formData = new FormData();
-        formData.append('public_id', publicId);
-        formData.append('signature', signature);
-        formData.append('api_key', account.apiKey);
-        formData.append('timestamp', timestamp);
-        formData.append('invalidate', 'true');
-
-        const res = await fetch(
-          `https://api.cloudinary.com/v1_1/${account.cloudName}/${resType}/destroy`,
-          { method: 'POST', body: formData }
-        );
-
-        const result = await res.json();
-        if (result.result === 'ok' || result.result === 'not found') {
-          console.info(`[Cloudinary Delete] Deleted (${account.cloudName}/${resType}):`, publicId);
-          return;
-        }
-      } catch (err) {
-        console.warn(`[Cloudinary Delete] Error destroying ${publicId}:`, err);
-      }
+    if (error) {
+      console.warn('[Cloudinary Delete] Edge function error:', error.message);
     }
+  } catch (err) {
+    // Non-blocking: log and continue — media cleanup must never interrupt UX
+    console.warn('[Cloudinary Delete] Failed to invoke edge function:', err);
   }
 }
 
 /**
- * Delete multiple Cloudinary assets (for batch cleanup, e.g. deleting a whole game or expired statuses)
+ * Delete multiple Cloudinary assets (for batch cleanup, e.g. deleting a game
+ * or a post with multiple images).
+ *
+ * All URLs are sent in a single Edge Function call to minimise round-trips.
  */
 export async function deleteCloudinaryAssets(urls: (string | null | undefined)[]): Promise<void> {
-  const validUrls = Array.from(new Set(urls.filter(Boolean)));
-  await Promise.allSettled(validUrls.map((url) => deleteCloudinaryAsset(url)));
-}
+  const validUrls = Array.from(
+    new Set(urls.filter((u): u is string => typeof u === 'string' && u.includes('res.cloudinary.com')))
+  );
 
+  if (validUrls.length === 0) return;
+
+  try {
+    const { error } = await supabase.functions.invoke('cloudinary-delete', {
+      body: { urls: validUrls },
+    });
+
+    if (error) {
+      console.warn('[Cloudinary Delete] Batch edge function error:', error.message);
+    }
+  } catch (err) {
+    console.warn('[Cloudinary Delete] Batch failed to invoke edge function:', err);
+  }
+}

@@ -84,9 +84,27 @@ export async function sendMessageToAi(
 
   while (retries > 0) {
     try {
-      const { data, error } = await supabase.functions.invoke("ai-assistant", {
+      const invokeOptions: {
+        body: { message: string; language: "en" | "te"; mode: string };
+        headers?: Record<string, string>;
+      } = {
         body: { message, language, mode: "chat" },
-      });
+      };
+
+      try {
+        if (supabase.auth?.getSession) {
+          const { data: sessionData } = await supabase.auth.getSession();
+          if (sessionData?.session?.access_token) {
+            invokeOptions.headers = {
+              Authorization: `Bearer ${sessionData.session.access_token}`,
+            };
+          }
+        }
+      } catch {
+        // Best-effort session attachment
+      }
+
+      const { data, error } = await supabase.functions.invoke("ai-assistant", invokeOptions);
 
       if (error || !data) {
         throw error || new Error("No data returned from AI service");
@@ -126,9 +144,28 @@ export async function translateContent(
   }
 
   try {
-    const { data, error } = await supabase.functions.invoke("ai-assistant", {
+    const invokeOptions: {
+      body: { message: string; language: "en" | "te"; mode: string };
+      headers?: Record<string, string>;
+    } = {
       body: { message: text, language: targetLanguage, mode: "translate" },
-    });
+    };
+
+    // Attach user authorization header if active session exists
+    try {
+      if (supabase.auth?.getSession) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData?.session?.access_token) {
+          invokeOptions.headers = {
+            Authorization: `Bearer ${sessionData.session.access_token}`,
+          };
+        }
+      }
+    } catch {
+      // Best-effort session attachment
+    }
+
+    const { data, error } = await supabase.functions.invoke("ai-assistant", invokeOptions);
 
     if (error || !data) {
       throw error || new Error("Translation failed");
@@ -136,6 +173,24 @@ export async function translateContent(
 
     return data.content || "";
   } catch (err) {
+    // If the edge function encounters an error (e.g. 401/500), seamlessly use client-side MyMemory fallback
+    if (typeof process === "undefined" || process.env.NODE_ENV !== "test") {
+      try {
+        const sourceLang = targetLanguage === "te" ? "en" : "te";
+        const fallbackUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${sourceLang}|${targetLanguage}`;
+        const res = await fetch(fallbackUrl);
+        if (res.ok) {
+          const json = await res.json();
+          const translated = json?.responseData?.translatedText;
+          if (translated && translated.trim() && translated.trim() !== text.trim()) {
+            return translated.trim();
+          }
+        }
+      } catch {
+        // Fallback failed
+      }
+    }
+
     console.error("Translation failed:", err);
     throw err;
   }

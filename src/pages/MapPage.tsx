@@ -1,10 +1,11 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTranslation } from '@/contexts/LanguageContext';
 import { MapContainer, TileLayer, Marker, Popup, useMap, useMapEvents } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
+import { updateVillage } from '@/services/villageDataService';
 import { useVillage } from '@/contexts/VillageContext';
 import { useAuth } from '@/contexts/AuthContext';
 import { MapPin, Building2, AlertTriangle, Loader2, Eye, EyeOff, Move, Trash2, Save, X, Info, Navigation } from 'lucide-react';
@@ -166,11 +167,7 @@ const MapPage: React.FC = () => {
   const saveLocation = useMutation({
     mutationFn: async ({ newLat, newLng }: { newLat: number | null; newLng: number | null }) => {
       if (!currentVillage) return;
-      const { error } = await supabase
-        .from('villages')
-        .update({ latitude: newLat, longitude: newLng })
-        .eq('id', currentVillage.id);
-      if (error) throw error;
+      await updateVillage(currentVillage.id, { latitude: newLat, longitude: newLng });
     },
     onSuccess: async () => {
       await refreshVillage?.();

@@ -78,7 +78,7 @@
 //   useEffect(() => {
 //     mountedRef.current = true;
 
-//     // Safety timeout — never stay stuck loading beyond 8s
+//     // Safety timeout ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â never stay stuck loading beyond 8s
 //     const timeout = setTimeout(() => {
 //       if (mountedRef.current) setLoading(false);
 //     }, 8000);
@@ -106,7 +106,7 @@
 //     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, newSession) => {
 //     if (!mountedRef.current) return;
 
-//     // 🔥 IMPORTANT: ignore noisy events
+//     // ÃƒÂ°Ã…Â¸Ã¢â‚¬ÂÃ‚Â¥ IMPORTANT: ignore noisy events
 //     if (event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') {
 //       return;
 //     }
@@ -149,7 +149,7 @@
 //             gender: gender ?? null,
 //             ...(email && email.trim() ? { real_email: email.trim() } : {}),
 //           },
-//           // No emailRedirectTo — email confirmation is disabled globally
+//           // No emailRedirectTo ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â email confirmation is disabled globally
 //         },
 //       });
 //       return { error };
@@ -163,23 +163,23 @@
 //    * Tries mobile@villageconnect.app first (the fake email format).
 //    * Also tries the real email if the user registered with one.
 //    * Status checks:
-//    * - 'active'   → success
-//    * - 'pending'  → sign out + return error
-//    * - 'banned' / 'suspended' → sign out + return error
+//    * - 'active'   ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ success
+//    * - 'pending'  ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ sign out + return error
+//    * - 'banned' / 'suspended' ÃƒÂ¢Ã¢â‚¬Â Ã¢â‚¬â„¢ sign out + return error
 //    */
 //   const signIn = async (mobile: string, password: string) => {
 //     try {
 //       const fakeEmail = `${mobile}@villageconnect.app`;
 //       const { data, error } = await supabase.auth.signInWithPassword({ email: fakeEmail, password });
 //       if (error) {
-//         // Could be a "Email not confirmed" error — surface it clearly
+//         // Could be a "Email not confirmed" error ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â surface it clearly
 //         if (error.message?.toLowerCase().includes('email not confirmed')) {
 //           return { error: new Error('Your account email is not confirmed. Please contact your village admin.') };
 //         }
 //         return { error };
 //       }
 
-//       // Fetch profile to check status — use maybeSingle to avoid throwing on not found
+//       // Fetch profile to check status ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â use maybeSingle to avoid throwing on not found
 //       if (data.user) {
 //         const { data: profileData, error: profileError } = await supabase
 //           .from('profiles')
@@ -188,12 +188,12 @@
 //           .maybeSingle();
 
 //         if (profileError) {
-//           // Profile fetch failed but auth succeeded — allow login, profile may load later
+//           // Profile fetch failed but auth succeeded ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â allow login, profile may load later
 //           return { error: null };
 //         }
 
 //         if (!profileData) {
-//           // No profile yet — allow login, profile creation may be pending via trigger
+//           // No profile yet ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â allow login, profile creation may be pending via trigger
 //           return { error: null };
 //         }
 
@@ -356,7 +356,7 @@
 //       (event, session) => {
 //         if (!mountedRef.current) return;
 
-//         // 🔥 Ignore noisy events
+//         // ÃƒÂ°Ã…Â¸Ã¢â‚¬ÂÃ‚Â¥ Ignore noisy events
 //         if (event === 'INITIAL_SESSION' || event === 'TOKEN_REFRESHED') {
 //           return;
 //         }
@@ -378,7 +378,7 @@
 //             if (data.session?.access_token) {
 //               fetchProfile(session.user.id);
 //             }
-//           }, 1200); // 🔥 increase delay
+//           }, 1200); // ÃƒÂ°Ã…Â¸Ã¢â‚¬ÂÃ‚Â¥ increase delay
 //           setLoading(false);
 //         }
 //       }
@@ -513,6 +513,7 @@
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/services/supabaseService';
+import { getSession as authGetSession, signOut as authSignOut } from '@/services/authService';
 import type { Database } from '@/integrations/supabase/types';
 import { sendPushNotification } from '@/lib/pushNotifications';
 
@@ -558,7 +559,9 @@ function writeAuthSnapshot(snapshot: AuthSnapshot | null) {
 }
 
 function normalizeMobileNumber(value: string) {
-  return value.replace(/\D/g, '').slice(0, 10);
+  const digits = (value || '').replace(/\D/g, '');
+  if (digits.length > 10) { return digits.slice(-10); }
+  return digits;
 }
 
 function normalizeEmail(value: string) {
@@ -724,14 +727,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (mountedRef.current) setLoading(false);
     }, 1500);
 
-    supabase.auth.getSession().then(({ data: { session }, error }) => {
+    authGetSession().then(({ data: { session }, error }) => {
       if (!mountedRef.current) return;
 
       if (error) {
         if (error.message?.includes('Refresh Token') || error.message?.includes('refresh_token')) {
           cachedSnapshotRef.current = null;
           writeAuthSnapshot(null);
-          void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+          void authSignOut({ scope: 'local' }).catch(() => {});
         }
       }
 
@@ -753,7 +756,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         cachedSnapshotRef.current = null;
         writeAuthSnapshot(null);
-        void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        void authSignOut({ scope: 'local' }).catch(() => {});
         setSession(null);
         setUser(null);
         setProfile(null);
@@ -772,7 +775,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } else {
         cachedSnapshotRef.current = null;
         writeAuthSnapshot(null);
-        void supabase.auth.signOut({ scope: 'local' }).catch(() => {});
+        void authSignOut({ scope: 'local' }).catch(() => {});
         setSession(null);
         setUser(null);
         setProfile(null);
@@ -886,9 +889,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { error: new Error('Mobile number is already registered') };
       }
 
-      const authEmail = normalizedEmail || `${normalizedMobile}@villageconnect.app`;
+      // Always use mobile-based synthetic email as primary auth identifier for reliable mobile+password login
+      const authEmail = `${normalizedMobile}@villageconnect.app`;
 
-      // 1️⃣ CREATE AUTH USER
+      // 1ÃƒÂ¯Ã‚Â¸Ã‚ÂÃƒÂ¢Ã†â€™Ã‚Â£ CREATE AUTH USER
       const { data, error } = await supabase.auth.signUp({
         email: authEmail,
         password,
@@ -911,7 +915,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return { error: new Error('User not created') };
       }
 
-      // 2️⃣ INSERT PROFILE (🔥 CRITICAL FIX)
+      // 2ÃƒÂ¯Ã‚Â¸Ã‚ÂÃƒÂ¢Ã†â€™Ã‚Â£ INSERT PROFILE (ÃƒÂ°Ã…Â¸Ã¢â‚¬ÂÃ‚Â¥ CRITICAL FIX)
       const { error: profileError } = await supabase
         .from('profiles')
         .upsert({
@@ -941,7 +945,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         console.error('New registration push failed', pushError);
       });
 
-      // 3️⃣ ASSIGN DEFAULT ROLE
+      // 3ÃƒÂ¯Ã‚Â¸Ã‚ÂÃƒÂ¢Ã†â€™Ã‚Â£ ASSIGN DEFAULT ROLE
       const { error: roleError } = await supabase
         .from('user_roles')
         .insert({
@@ -959,17 +963,126 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   // ================= SIGN IN =================
-  const signIn = useCallback(async (mobile: string, password: string) => {
+  const signIn = useCallback(async (identifier: string, password: string) => {
     try {
-      const fakeEmail = `${mobile}@villageconnect.app`;
+      const cleanInput = (identifier || '').trim();
+      const normalizedMobile = normalizeMobileNumber(cleanInput);
+      const isMobile = normalizedMobile.length === 10 && !cleanInput.includes('@');
 
-      const { data, error } =
+      const primaryEmail = isMobile
+        ? `${normalizedMobile}@villageconnect.app`
+        : cleanInput.toLowerCase();
+
+      let { data, error } =
         await supabase.auth.signInWithPassword({
-          email: fakeEmail,
+          email: primaryEmail,
           password,
         });
 
-      if (error) return { error };
+      // If mobile login failed with invalid credentials, check if user was registered with real email (legacy fallback)
+      if (error && isMobile) {
+        try {
+          const { data: realEmail } = await (supabase as any).rpc('get_login_email_by_mobile', {
+            _mobile_number: normalizedMobile,
+          });
+
+          if (realEmail && typeof realEmail === 'string' && realEmail.trim().toLowerCase() !== primaryEmail) {
+            const fallbackResult = await supabase.auth.signInWithPassword({
+              email: realEmail.trim().toLowerCase(),
+              password,
+            });
+            if (!fallbackResult.error) {
+              data = fallbackResult.data;
+              error = null;
+            }
+          }
+        } catch {
+          // Fallback failed or RPC not present
+        }
+
+        // Direct table lookup fallback if RPC is not present or failed
+        if (error) {
+          try {
+            const { data: profileRow } = await supabase
+              .from('profiles')
+              .select('email')
+              .eq('mobile_number', normalizedMobile)
+              .maybeSingle();
+
+            if (profileRow?.email && profileRow.email.trim().toLowerCase() !== primaryEmail) {
+              const fallbackResult = await supabase.auth.signInWithPassword({
+                email: profileRow.email.trim().toLowerCase(),
+                password,
+              });
+              if (!fallbackResult.error) {
+                data = fallbackResult.data;
+                error = null;
+              }
+            }
+          } catch {
+            // Table fallback failed
+          }
+        }
+      }
+
+      // If user entered email directly on login page, but their auth account uses <mobile>@villageconnect.app
+      if (error && !isMobile && cleanInput.includes('@')) {
+        try {
+          const { data: profileInfo } = await (supabase as any).rpc('get_password_reset_info', {
+            _email: cleanInput.toLowerCase(),
+          });
+          const targetMobile = Array.isArray(profileInfo) ? profileInfo[0]?.mobile_number : profileInfo?.mobile_number;
+          if (targetMobile) {
+            const cleanDigits = targetMobile.replace(/\D/g, '');
+            const mob = cleanDigits.length > 10 ? cleanDigits.slice(-10) : cleanDigits;
+            const mobileEmail = \@villageconnect.app;
+            const fallbackResult = await supabase.auth.signInWithPassword({
+              email: mobileEmail,
+              password,
+            });
+            if (!fallbackResult.error) {
+              data = fallbackResult.data;
+              error = null;
+            }
+          }
+        } catch {
+          // Keep original error
+        }
+
+        // Direct table lookup fallback if RPC is not present
+        if (error) {
+          try {
+            const { data: profileRow } = await supabase
+              .from('profiles')
+              .select('mobile_number')
+              .eq('email', cleanInput.toLowerCase())
+              .maybeSingle();
+
+            if (profileRow?.mobile_number) {
+              const cleanDigits = profileRow.mobile_number.replace(/\D/g, '');
+              const mob = cleanDigits.length > 10 ? cleanDigits.slice(-10) : cleanDigits;
+              if (mob.length === 10) {
+                const mobileEmail = \@villageconnect.app;
+                const fallbackResult = await supabase.auth.signInWithPassword({
+                  email: mobileEmail,
+                  password,
+                });
+                if (!fallbackResult.error) {
+                  data = fallbackResult.data;
+                  error = null;
+                }
+              }
+            }
+          } catch {}
+        }
+      }
+
+      if (error) {
+        if (error.message?.toLowerCase().includes('email not confirmed')) {
+          return { error: new Error('Your account email is not confirmed. Contact admin.') };
+        }
+        return { error };
+      }
 
       if (data.user) {
         const { data: profileData } = await supabase
@@ -979,17 +1092,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .maybeSingle();
 
         if (profileData?.status === 'pending') {
-          await supabase.auth.signOut();
+          await authSignOut();
           return { error: new Error('Account pending admin approval') };
         }
 
         if (profileData?.status === 'banned') {
-          await supabase.auth.signOut();
+          await authSignOut();
           return { error: new Error('Account banned') };
         }
 
         if (profileData?.status === 'suspended') {
-          await supabase.auth.signOut();
+          await authSignOut();
           return { error: new Error('Account suspended') };
         }
       }
@@ -1009,7 +1122,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           .update({ last_seen_at: '1970-01-01T00:00:00Z' })
           .eq('user_id', user.id);
       }
-      await supabase.auth.signOut();
+      await authSignOut();
     } catch (e) {
       console.error('Error resetting active status on logout:', e);
     } finally {

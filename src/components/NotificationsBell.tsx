@@ -5,6 +5,14 @@ import { formatDistanceToNow } from 'date-fns';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 import { supabase } from '@/services/supabaseService';
+import {
+  NotificationItem,
+  getUserNotifications,
+  markNotificationAsRead,
+  markAllNotificationsAsRead,
+  deleteNotification,
+  clearAllNotifications,
+} from '@/services/notificationDataService';
 import { useAuth } from '@/contexts/AuthContext';
 import { cn } from '@/lib/utils';
 import { APP_RELEASE_FILENAME, downloadFile } from '@/lib/download';
@@ -17,17 +25,6 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-
-interface NotificationItem {
-  id: string;
-  title: string;
-  message: string;
-  type: string;
-  is_read: boolean;
-  created_at: string;
-  reference_id: string | null;
-  action_url?: string | null;
-}
 
 const notificationPresentation = (notification: NotificationItem) => {
   const actionUrl = notification.action_url ?? '';
@@ -78,14 +75,7 @@ const NotificationsBell: React.FC = () => {
     queryKey: ['notifications', user?.id],
     enabled: !!user,
     queryFn: async () => {
-      const { data, error } = await (supabase as any)
-        .from('notifications')
-        .select('id, title, message, type, is_read, created_at, reference_id, action_url')
-        .eq('user_id', user!.id)
-        .order('created_at', { ascending: false })
-        .limit(40);
-      if (error) throw error;
-      return (data ?? []) as NotificationItem[];
+      return await getUserNotifications(user!.id, 40);
     },
   });
 
@@ -115,34 +105,21 @@ const NotificationsBell: React.FC = () => {
 
   const markReadMutation = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await (supabase as any)
-        .from('notifications')
-        .update({ is_read: true })
-        .eq('id', id);
-      if (error) throw error;
+      await markNotificationAsRead(id);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] }),
   });
 
   const markAllReadMutation = useMutation({
     mutationFn: async () => {
-      const { error } = await (supabase as any)
-        .from('notifications')
-        .update({ is_read: true })
-        .eq('user_id', user!.id)
-        .eq('is_read', false);
-      if (error) throw error;
+      await markAllNotificationsAsRead(user!.id);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] }),
   });
 
   const clearAllMutation = useMutation({
     mutationFn: async () => {
-      const { error } = await (supabase as any)
-        .from('notifications')
-        .delete()
-        .eq('user_id', user!.id);
-      if (error) throw error;
+      await clearAllNotifications(user!.id);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] }),
     onError: (error: Error) => toast.error(error.message || 'Could not clear notifications'),
@@ -150,12 +127,7 @@ const NotificationsBell: React.FC = () => {
 
   const clearOneMutation = useMutation({
     mutationFn: async (id: string) => {
-      const { error } = await (supabase as any)
-        .from('notifications')
-        .delete()
-        .eq('id', id)
-        .eq('user_id', user!.id);
-      if (error) throw error;
+      await deleteNotification(id, user!.id);
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['notifications', user?.id] }),
     onError: (error: Error) => toast.error(error.message || 'Could not clear notification'),
