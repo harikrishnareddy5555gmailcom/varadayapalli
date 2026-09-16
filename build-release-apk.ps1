@@ -4,6 +4,7 @@ $projectDir = "C:\Users\DELL\Desktop\village-connect-hub-0597b2e2"
 $androidDir = "$projectDir\android"
 $appGradle = "$androidDir\app\build.gradle"
 $desktopApk = "C:\Users\DELL\Desktop\Varadayapalli_Village.apk"
+$desktopApkSpaced = "C:\Users\DELL\Desktop\Varadayapalli Village.apk"
 $buildTools = "$env:LOCALAPPDATA\Android\Sdk\build-tools\35.0.0"
 
 # 1. Increment versionCode automatically
@@ -73,6 +74,7 @@ Write-Host "Signing APK with release.keystore (v1, v2, v3)..." -ForegroundColor 
 
 # 7. Copy to Desktop
 Copy-Item $alignedApk $desktopApk -Force
+Copy-Item $alignedApk $desktopApkSpaced -Force
 Copy-Item $alignedApk $rawApk -Force
 Remove-Item $alignedApk -Force
 

@@ -4,6 +4,7 @@ import { Eye, EyeOff, Phone, Lock, User, Loader2, MapPin, Mail } from 'lucide-re
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { supabase } from '@/services/supabaseService';
 import { getVillageSummaries } from '@/services/villageDataService';
 import varadayapalliLogo from '@/assets/varadayapalli-logo.png';
@@ -53,6 +54,17 @@ const RegisterPage: React.FC = () => {
     };
     loadVillages();
   }, []);
+
+
+  const isFormFilled = Boolean(
+    form.fullName.trim() &&
+    form.mobileNumber.trim() &&
+    String(form.villageId).trim() &&
+    form.gender.trim() &&
+    form.email.trim() &&
+    form.password.trim() &&
+    form.confirmPassword.trim()
+  );
 
   const set = (key: string) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setForm(p => ({ ...p, [key]: e.target.value }));
@@ -236,7 +248,7 @@ const RegisterPage: React.FC = () => {
                 />
               </div>
 
-              <Button className="w-full" disabled={loading}>
+              <Button className="w-full" disabled={loading || !isFormFilled}>
                 {loading ? <Loader2 className="animate-spin" /> : 'Register'}
               </Button>
 

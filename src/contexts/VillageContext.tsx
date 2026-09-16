@@ -58,7 +58,7 @@ export const VillageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     queryKey: ['villages'],
     initialData: () => {
       const stored = readStoredVillage();
-      return stored ? [stored] : [];
+      return stored ? [stored] : undefined;
     },
     staleTime: 10 * 60_000,
     queryFn: getActiveVillages,
@@ -97,13 +97,15 @@ export const VillageProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   }, [currentVillage, queryClient, setCurrentVillage]);
 
+  const isVillageLoading = (!currentVillage && villages.length === 0) || (isLoading && !currentVillage);
+
   const value = useMemo(() => ({
     currentVillage,
     villages,
-    loading: isLoading && !currentVillage,
+    loading: isVillageLoading,
     setCurrentVillage,
     refreshVillage,
-  }), [currentVillage, villages, isLoading, setCurrentVillage, refreshVillage]);
+  }), [currentVillage, villages, isVillageLoading, setCurrentVillage, refreshVillage]);
 
   return (
     <VillageContext.Provider value={value}>

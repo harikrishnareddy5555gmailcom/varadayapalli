@@ -22,6 +22,10 @@ function getBiometricPlugin(): BiometricAuthPlugin | null {
 }
 
 export function isAppLockSupported() {
+  return typeof window !== 'undefined';
+}
+
+export function isBiometricSupported() {
   return Capacitor.isNativePlatform();
 }
 
@@ -104,7 +108,7 @@ export async function verifyAppPin(pin: string) {
 }
 
 export async function authenticateWithDeviceSecurity() {
-  if (!isAppLockSupported()) return false;
+  if (!isBiometricSupported()) return false;
 
   const plugin = getBiometricPlugin();
   if (!plugin) return false;
@@ -137,7 +141,7 @@ export async function authenticateWithDeviceSecurity() {
 
 export async function unlockAppWithDeviceSecurity() {
   const settings = getAppSecuritySettings();
-  if (!settings.biometricEnabled) return false;
+  if (!settings.biometricEnabled || !isBiometricSupported()) return false;
   return authenticateWithDeviceSecurity();
 }
 

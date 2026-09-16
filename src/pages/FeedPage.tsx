@@ -1539,7 +1539,7 @@ const DeletedPostCard: React.FC<{
 // ---- Main Feed Page ----
 const FeedPage: React.FC = () => {
   const { user, profile, role } = useAuth();
-  const { currentVillage, loading: villageLoading } = useVillage();
+  const { currentVillage, villages, loading: villageLoading } = useVillage();
   const [searchParams, setSearchParams] = useSearchParams();
   const [searchQuery, setSearchQuery] = useState('');
   const [feedFilter, setFeedFilter] = useState<FeedFilter>('all');
@@ -1752,19 +1752,34 @@ const FeedPage: React.FC = () => {
     setSearchParams(nextParams, { replace: true });
   }, [searchParams, setSearchParams, visiblePosts]);
 
-  // Show loader only while village is loading, not indefinitely
-  if (villageLoading && !currentVillage) {
-    return (
-      <div className="flex items-center justify-center h-64">
-        <Loader2 size={24} className="animate-spin text-primary" />
-      </div>
-    );
-  }
-
+  // Show clean skeleton feed loader while village or initial feed is loading
   if (!currentVillage) {
+    if (villageLoading || !villages || villages.length === 0) {
+      return (
+        <div className="mx-auto max-w-6xl px-4 py-5 sm:px-6">
+          <div className="space-y-4 animate-pulse">
+            <div className="h-28 rounded-3xl bg-gradient-to-r from-emerald-800/15 via-emerald-700/15 to-green-700/15 border border-emerald-500/15" />
+            <div className="h-16 rounded-2xl bg-muted/50 border border-border/40" />
+            <div className="p-5 rounded-2xl bg-card border border-border/40 space-y-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-muted/70" />
+                <div className="space-y-1.5 flex-1">
+                  <div className="h-3.5 w-32 rounded bg-muted/70" />
+                  <div className="h-2.5 w-20 rounded bg-muted/50" />
+                </div>
+              </div>
+              <div className="h-4 w-full rounded bg-muted/60" />
+              <div className="h-4 w-3/4 rounded bg-muted/40" />
+              <div className="h-44 w-full rounded-xl bg-muted/30" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="flex flex-col items-center justify-center h-64 gap-3">
-        <div className="text-4xl">🏘️</div>
+        <div className="text-4xl">🏡</div>
         <p className="text-muted-foreground text-sm">No village configured yet.</p>
       </div>
     );

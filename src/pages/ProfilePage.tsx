@@ -1,8 +1,9 @@
 import React, { useEffect, useState, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/services/supabaseService';
 import { useMutation } from '@tanstack/react-query';
-import { Camera, Phone, Briefcase, Edit2, Save, X, Loader2, KeyRound, Eye, EyeOff, ShieldCheck, Fingerprint, Lock, Trash2 } from 'lucide-react';
+import { Camera, Phone, Briefcase, Edit2, Save, X, Loader2, KeyRound, Eye, EyeOff, ShieldCheck, Fingerprint, Lock, Trash2, LogOut } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,6 +20,7 @@ import {
   clearPinLock,
   getAppSecuritySettings,
   isAppLockSupported,
+  isBiometricSupported,
   setBiometricLockEnabled,
   setPinLock,
 } from '@/lib/appSecurity';
@@ -28,7 +30,22 @@ import { WhatsAppProfileViewerModal } from '@/components/profile/WhatsAppProfile
 import { Image as ImageIcon } from 'lucide-react';
 
 const ProfilePage: React.FC = () => {
-  const { profile, role, refreshProfile } = useAuth();
+  const { profile, role, refreshProfile, signOut } = useAuth();
+  const navigate = useNavigate();
+  const [loggingOut, setLoggingOut] = useState(false);
+
+  const handleSignOut = async () => {
+    try {
+      setLoggingOut(true);
+      await signOut();
+      toast.success('Logged out successfully');
+      navigate('/login');
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Failed to log out');
+    } finally {
+      setLoggingOut(false);
+    }
+  };
   const [editing, setEditing] = useState(false);
   const [fullName, setFullName] = useState(profile?.full_name ?? '');
   const [bio, setBio] = useState(profile?.bio ?? '');
@@ -111,6 +128,10 @@ const ProfilePage: React.FC = () => {
   };
 
   const handleEnableBiometric = async () => {
+    if (!isBiometricSupported()) {
+      toast.info('Fingerprint and phone screen lock require the Android mobile app. You can use App PIN below for security on this browser.');
+      return;
+    }
     setSettingBiometric(true);
     try {
       const unlocked = await authenticateWithDeviceSecurity();
@@ -302,20 +323,33 @@ const ProfilePage: React.FC = () => {
               </span>
             )}
           </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              if (editing) {
-                setFullName(profile.full_name);
-                setBio(profile.bio ?? '');
-                setOccupation(profile.occupation ?? '');
-              }
-              setEditing(!editing);
-            }}
-          >
-            {editing ? <><X size={14} className="mr-1" />Cancel</> : <><Edit2 size={14} className="mr-1" />Edit Profile</>}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                if (editing) {
+                  setFullName(profile.full_name);
+                  setBio(profile.bio ?? '');
+                  setOccupation(profile.occupation ?? '');
+                }
+                setEditing(!editing);
+              }}
+            >
+              {editing ? <><X size={14} className="mr-1" />Cancel</> : <><Edit2 size={14} className="mr-1" />Edit Profile</>}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleSignOut}
+              disabled={loggingOut}
+              className="text-destructive hover:text-destructive hover:bg-destructive/10 border-destructive/30"
+            >
+              {loggingOut ? <Loader2 size={14} className="mr-1 animate-spin" /> : <LogOut size={14} className="mr-1" />}
+              Log Out
+            </Button>
+          </div>
         </div>
         {avatarUrl && (
           <div className="mt-4 flex justify-center sm:justify-start sm:pl-[116px] gap-2">
@@ -413,7 +447,7 @@ const ProfilePage: React.FC = () => {
             <Lock size={17} className="mt-0.5 text-primary" />
             <div>
               <h3 className="font-semibold text-foreground">App Lock</h3>
-              <p className="text-sm text-muted-foreground">Protect opening this app on this phone.</p>
+              <p className="text-sm text-muted-foreground">Protect opening this app with PIN or device security.</p>
             </div>
           </div>
           <Badge variant={securitySettings.biometricEnabled || securitySettings.pinEnabled ? 'default' : 'secondary'}>
@@ -427,7 +461,11 @@ const ProfilePage: React.FC = () => {
               <Fingerprint size={16} className="text-primary" />
               <div>
                 <p className="text-sm font-medium text-foreground">Fingerprint / phone screen lock</p>
-                <p className="text-xs text-muted-foreground">Uses your mobile device security.</p>
+                <p className="text-xs text-muted-foreground">
+                  {isBiometricSupported()
+                    ? 'Uses your mobile device security.'
+                    : 'Supported on mobile app. Use App PIN below on this browser.'}
+                </p>
               </div>
             </div>
             {securitySettings.biometricEnabled ? (
@@ -619,6 +657,32 @@ const ProfilePage: React.FC = () => {
           <span className="text-sm capitalize text-foreground font-medium">{profile.status}</span>
           <span className="text-xs text-muted-foreground">·</span>
           <span className="text-xs text-muted-foreground">Joined {formatIndiaMonthYear(profile.created_at)}</span>
+        </div>
+      </div>
+
+      {/* Logout Card */}
+      <div className="vcp-card p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="font-semibold text-foreground flex items-center gap-2">
+              <LogOut size={16} className="text-destructive" />
+              Log Out
+            </h3>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              Sign out of your account on this device
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            onClick={handleSignOut}
+            disabled={loggingOut}
+            className="w-full sm:w-auto flex items-center justify-center gap-2"
+          >
+            {loggingOut ? <Loader2 size={14} className="animate-spin" /> : <LogOut size={14} />}
+            <span>Log Out</span>
+          </Button>
         </div>
       </div>
       {/* WhatsApp-style Profile Photo Action Sheet Dialog */}
