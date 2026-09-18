@@ -323,7 +323,7 @@ BEGIN
         '"' || NEW.title || '" scheduled for ' || v_formatted_date || '.',
         'event',
         '/events',
-        NEW.id::text
+        NEW.id
       );
     END IF;
   END LOOP;

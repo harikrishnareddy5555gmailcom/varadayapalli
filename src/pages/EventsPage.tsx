@@ -6,7 +6,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
 import {
   Calendar, Plus, X, MapPin, Clock, Loader2, Users, Pencil, Trash2,
-  ChevronDown, ChevronUp, ListChecks
+  ChevronDown, ChevronUp, ListChecks, Bell, BellOff
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -17,7 +17,6 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { toast } from 'sonner';
-import { isPast } from 'date-fns';
 import { cn } from '@/lib/utils';
 import { writeAuditLog } from '@/lib/auditLog';
 import {
@@ -26,12 +25,33 @@ import {
   formatIndiaDateTimeRange,
   formatIndiaTimeForInput,
   formatTimeValue12Hour,
+  parseIndiaDateTimeToIso,
 } from '@/lib/dateTime';
-import { notifyAdminsNewEvent } from '@/lib/notifications';
+import { broadcastVillageNotification, notifyAdminsNewEvent } from '@/lib/notifications';
+import {
+  isEventMuted,
+  isAllEventsMuted,
+  toggleEventMute,
+  toggleAllEventsMute,
+  syncUserEventMutes,
+} from '@/lib/eventNotificationPreferences';
+
+export type EventStatus = 'upcoming' | 'ongoing' | 'past';
+
+export function getEventStatus(eventDate: string | Date, endDate?: string | Date | null): EventStatus {
+  const now = Date.now();
+  const start = new Date(eventDate).getTime();
+  const end = endDate ? new Date(endDate).getTime() : start + 3 * 60 * 60 * 1000;
+
+  if (now < start) return 'upcoming';
+  if (now >= start && now <= end) return 'ongoing';
+  return 'past';
+}
 
 interface Event {
   id: string;
   title: string;
+
   description: string | null;
   event_date: string;
   end_date: string | null;
@@ -218,7 +238,52 @@ const EventsPage: React.FC = () => {
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
 
+  const [mutedEventIds, setMutedEventIds] = useState<Set<string>>(new Set());
+  const [allEventsMuted, setAllEventsMuted] = useState(false);
+
+  React.useEffect(() => {
+    if (!user?.id) return;
+    setAllEventsMuted(isAllEventsMuted(user.id, currentVillage?.id));
+    syncUserEventMutes(user.id).then(remoteMutes => {
+      setMutedEventIds(prev => new Set([...prev, ...remoteMutes]));
+    });
+  }, [user?.id, currentVillage?.id]);
+
+  const handleToggleEventMute = async (eventId: string) => {
+    if (!user?.id) {
+      toast.error('Please sign in to manage event notifications');
+      return;
+    }
+    const isNowMuted = await toggleEventMute(user.id, eventId);
+    setMutedEventIds(prev => {
+      const next = new Set(prev);
+      if (isNowMuted) next.add(eventId);
+      else next.delete(eventId);
+      return next;
+    });
+    if (isNowMuted) {
+      toast.success('Event notifications muted (only for your account).');
+    } else {
+      toast.success('Event notifications turned on for this event.');
+    }
+  };
+
+  const handleToggleAllEventsMute = async () => {
+    if (!user?.id) {
+      toast.error('Please sign in to manage event notifications');
+      return;
+    }
+    const isNowMuted = await toggleAllEventsMute(user.id, currentVillage?.id);
+    setAllEventsMuted(isNowMuted);
+    if (isNowMuted) {
+      toast.success('All event notifications muted for your account.');
+    } else {
+      toast.success('All event notifications turned on for your account.');
+    }
+  };
+
   const { data: events = [], isLoading } = useQuery({
+
     queryKey: ['events', currentVillage?.id],
     enabled: !!currentVillage,
     queryFn: async () => {
@@ -234,25 +299,68 @@ const EventsPage: React.FC = () => {
   const createMutation = useMutation({
     mutationFn: async () => {
       if (!title.trim() || !eventDate) throw new Error('Title and date are required');
-      const dateTime = eventTime ? `${eventDate}T${eventTime}` : `${eventDate}T00:00`;
-      const endDateTime = endEventDate
-        ? `${endEventDate}T${endEventTime || '23:59'}`
+      const dateTime = parseIndiaDateTimeToIso(eventDate, eventTime);
+      if (!dateTime) throw new Error('Valid event start date is required');
+
+      const effectiveEndDate = endEventDate || (endEventTime ? eventDate : '');
+      const endDateTime = effectiveEndDate
+        ? parseIndiaDateTimeToIso(effectiveEndDate, endEventTime || '23:59')
         : null;
+
       if (endDateTime && new Date(endDateTime) < new Date(dateTime)) {
         throw new Error('End date/time must be after start date/time');
       }
-      const { data: insertedEvent, error } = await (supabase as any).from('events').insert({
+      const payload: any = {
         village_id: currentVillage!.id,
         created_by: user!.id,
-        title, description: description || null,
-        event_date: dateTime, end_date: endDateTime, location_tag: location || null,
-      }).select().single();
-      if (error) throw error;
+        title: title.trim(),
+        description: description || null,
+        event_date: dateTime,
+        location_tag: location || null,
+      };
+      if (endDateTime) {
+        payload.end_date = endDateTime;
+      }
 
-      // Notify super admins and village admins
-      if (insertedEvent?.id) {
+      let insertedEvent: any = null;
+      try {
+        const { data, error } = await (supabase as any)
+          .from('events')
+          .insert(payload)
+          .select()
+          .single();
+        if (error) throw error;
+        insertedEvent = data;
+      } catch (err: any) {
+        if (payload.end_date && (err?.code === 'PGRST204' || err?.message?.includes('end_date') || err?.status === 400)) {
+          const fallbackPayload = { ...payload };
+          delete fallbackPayload.end_date;
+          const { data, error: fallbackError } = await (supabase as any)
+            .from('events')
+            .insert(fallbackPayload)
+            .select()
+            .single();
+          if (fallbackError) throw fallbackError;
+          insertedEvent = data;
+        } else {
+          throw err;
+        }
+      }
+
+      // Broadcast to village residents and admins
+      if (insertedEvent?.id && currentVillage?.id) {
+        broadcastVillageNotification({
+          villageId: currentVillage.id,
+          title: '📅 New Event Added',
+          message: `"${title.trim()}" on ${formatIndiaDateTimeRange(new Date(dateTime), endDateTime ? new Date(endDateTime) : null)}${location ? ` at ${location}` : ''}.`,
+          type: 'event',
+          actionUrl: '/events',
+          referenceId: insertedEvent.id,
+          excludeUserId: user?.id,
+        }).catch(err => console.warn('Failed to broadcast event notification:', err));
+
         notifyAdminsNewEvent({
-          villageId: currentVillage!.id,
+          villageId: currentVillage.id,
           eventId: insertedEvent.id,
           title: title.trim(),
           eventDate: dateTime,
@@ -266,6 +374,7 @@ const EventsPage: React.FC = () => {
     onSuccess: () => {
       setShowForm(false); setTitle(''); setDescription(''); setEventDate(''); setEventTime(''); setEndEventDate(''); setEndEventTime(''); setLocation('');
       queryClient.invalidateQueries({ queryKey: ['events'] });
+      queryClient.refetchQueries({ queryKey: ['events'] });
       toast.success('Event created!');
     },
     onError: (e: Error) => toast.error(e.message),
@@ -274,32 +383,81 @@ const EventsPage: React.FC = () => {
   const updateMutation = useMutation({
     mutationFn: async () => {
       if (!editingEvent || !editTitle.trim() || !editDate) throw new Error('Title and date are required');
-      const dateTime = editTime ? `${editDate}T${editTime}` : `${editDate}T00:00`;
-      const endDateTime = editEndDate
-        ? `${editEndDate}T${editEndTime || '23:59'}`
+      const dateTime = parseIndiaDateTimeToIso(editDate, editTime);
+      if (!dateTime) throw new Error('Valid event start date is required');
+
+      const effectiveEndDate = editEndDate || (editEndTime ? editDate : '');
+      const endDateTime = effectiveEndDate
+        ? parseIndiaDateTimeToIso(effectiveEndDate, editEndTime || '23:59')
         : null;
+
       if (endDateTime && new Date(endDateTime) < new Date(dateTime)) {
         throw new Error('End date/time must be after start date/time');
       }
-      const { error } = await (supabase as any).from('events').update({
-        title: editTitle, description: editDescription || null,
-        event_date: dateTime, end_date: endDateTime, location_tag: editLocation || null,
-      }).eq('id', editingEvent.id);
-      if (error) throw error;
+
+      const updatePayload: any = {
+        title: editTitle.trim(),
+        description: editDescription || null,
+        event_date: dateTime,
+        location_tag: editLocation || null,
+        end_date: endDateTime,
+      };
+
+      try {
+        const { data, error } = await (supabase as any)
+          .from('events')
+          .update(updatePayload)
+          .eq('id', editingEvent.id)
+          .select();
+        if (error) throw error;
+        if (!data || data.length === 0) {
+          throw new Error('Failed to update event. Row was not found or permissions denied.');
+        }
+      } catch (err: any) {
+        if (err?.code === 'PGRST204' || err?.message?.includes('end_date') || err?.status === 400) {
+          const fallbackUpdate = { ...updatePayload };
+          delete fallbackUpdate.end_date;
+          const { data: fallbackData, error: fallbackError } = await (supabase as any)
+            .from('events')
+            .update(fallbackUpdate)
+            .eq('id', editingEvent.id)
+            .select();
+          if (fallbackError) throw fallbackError;
+          if (!fallbackData || fallbackData.length === 0) {
+            throw new Error('Failed to update event. Row was not found or permissions denied.');
+          }
+        } else {
+          throw err;
+        }
+      }
+
+      // Broadcast update to village residents
+      if (editingEvent?.id && currentVillage?.id) {
+        broadcastVillageNotification({
+          villageId: currentVillage.id,
+          title: '⏰ Event Rescheduled / Updated',
+          message: `"${editTitle.trim()}" is scheduled for ${formatIndiaDateTimeRange(new Date(dateTime), endDateTime ? new Date(endDateTime) : null)}${editLocation ? ` at ${editLocation}` : ''}.`,
+          type: 'event',
+          actionUrl: '/events',
+          referenceId: editingEvent.id,
+          excludeUserId: user?.id,
+        }).catch(err => console.warn('Failed to broadcast event update notification:', err));
+      }
     },
     onSuccess: () => {
       setEditingEvent(null);
       queryClient.invalidateQueries({ queryKey: ['events'] });
+      queryClient.refetchQueries({ queryKey: ['events'] });
       toast.success('Event updated!');
     },
     onError: (e: Error) => toast.error(e.message),
+
   });
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
       const ev = events.find(e => e.id === id);
       await (supabase as any).from('event_programs').delete().eq('event_id', id);
-      await (supabase as any).from('event_rsvps').delete().eq('event_id', id);
       const { error } = await (supabase as any).from('events').delete().eq('id', id);
       if (error) throw error;
       await writeAuditLog({
@@ -311,6 +469,7 @@ const EventsPage: React.FC = () => {
     onSuccess: () => {
       setDeleteEventId(null);
       queryClient.invalidateQueries({ queryKey: ['events'] });
+      queryClient.refetchQueries({ queryKey: ['events'] });
       toast.success('Event deleted.');
     },
     onError: (e: Error) => toast.error(e.message),
@@ -330,17 +489,18 @@ const EventsPage: React.FC = () => {
     setShowForm(false);
   };
 
-  const getEventEndBoundary = (event: Event) => new Date(event.end_date ?? event.event_date);
-  const upcoming = events.filter(e => !isPast(getEventEndBoundary(e)));
-  const past = events.filter(e => isPast(getEventEndBoundary(e)));
-  const displayed = tab === 'upcoming' ? upcoming : past;
+  const upcoming = events.filter(e => getEventStatus(e.event_date, e.end_date) === 'upcoming');
+  const ongoing = events.filter(e => getEventStatus(e.event_date, e.end_date) === 'ongoing');
+  const past = events.filter(e => getEventStatus(e.event_date, e.end_date) === 'past');
+  const activeEvents = [...ongoing, ...upcoming];
+  const displayed = tab === 'upcoming' ? activeEvents : past;
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-6">
       {/* Header */}
-      <div className="flex items-center justify-between mb-5">
+      <div className="flex items-center justify-between mb-5 gap-3 flex-wrap">
         <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-info/15 rounded-xl flex items-center justify-center">
+          <div className="w-10 h-10 bg-info/15 rounded-xl flex items-center justify-center flex-shrink-0">
             <Calendar size={20} className="text-info" />
           </div>
           <div>
@@ -348,12 +508,30 @@ const EventsPage: React.FC = () => {
             <p className="text-xs text-muted-foreground">{t('eventsSub')}</p>
           </div>
         </div>
-        {isAdmin && (
-          <Button size="sm" className="btn-primary-gradient" onClick={() => { setShowForm(!showForm); setEditingEvent(null); }}>
-            {showForm ? <X size={14} className="mr-1" /> : <Plus size={14} className="mr-1" />}
-            {showForm ? t('cancel') : t('addEvent')}
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={handleToggleAllEventsMute}
+            className={cn(
+              "h-8 px-2.5 text-xs transition-colors",
+              allEventsMuted ? "border-muted-foreground/30 text-muted-foreground" : "border-primary/30 text-primary hover:bg-primary/5"
+            )}
+            title={allEventsMuted ? "Event notifications are muted for your account" : "Event notifications are enabled for your account"}
+          >
+            {allEventsMuted ? (
+              <><BellOff size={13} className="mr-1.5 text-muted-foreground" /> Muted</>
+            ) : (
+              <><Bell size={13} className="mr-1.5 text-primary" /> Notifications</>
+            )}
           </Button>
-        )}
+          {isAdmin && (
+            <Button size="sm" className="btn-primary-gradient" onClick={() => { setShowForm(!showForm); setEditingEvent(null); }}>
+              {showForm ? <X size={14} className="mr-1" /> : <Plus size={14} className="mr-1" />}
+              {showForm ? t('cancel') : t('addEvent')}
+            </Button>
+          )}
+        </div>
       </div>
 
       {/* Create Form */}
@@ -479,7 +657,7 @@ const EventsPage: React.FC = () => {
               tab === tabKey ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
             )}
           >
-            {t(tabKey)} ({tabKey === 'upcoming' ? upcoming.length : past.length})
+            {t(tabKey)} ({tabKey === 'upcoming' ? activeEvents.length : past.length})
           </button>
         ))}
       </div>
@@ -500,13 +678,15 @@ const EventsPage: React.FC = () => {
           {displayed.map((ev) => {
             const date = new Date(ev.event_date);
             const endDate = ev.end_date ? new Date(ev.end_date) : null;
-            const isEvenPast = isPast(endDate ?? date);
+            const status = getEventStatus(ev.event_date, ev.end_date);
             const isExpanded = expandedId === ev.id;
             const indiaDateParts = formatIndiaDateParts(date);
+            const isMuted = mutedEventIds.has(ev.id) || allEventsMuted;
             return (
               <div key={ev.id} className={cn(
                 "vcp-card transition-all",
-                isEvenPast && "opacity-80",
+                status === 'past' && "opacity-80",
+                status === 'ongoing' && "border-emerald-500/40 dark:border-emerald-500/30 shadow-md",
                 editingEvent?.id === ev.id && "ring-2 ring-primary/40"
               )}>
                 {/* Main row */}
@@ -517,12 +697,18 @@ const EventsPage: React.FC = () => {
                   {/* Date Block */}
                   <div className={cn(
                     "w-14 flex-shrink-0 rounded-xl flex flex-col items-center justify-center py-2 text-center",
-                    isEvenPast ? "bg-muted" : "bg-primary/10"
+                    status === 'past' ? "bg-muted" : status === 'ongoing' ? "bg-emerald-500/15 ring-1 ring-emerald-500/30" : "bg-primary/10"
                   )}>
-                    <span className={cn("text-2xl font-bold leading-none", isEvenPast ? "text-muted-foreground" : "text-primary")}>
+                    <span className={cn(
+                      "text-2xl font-bold leading-none",
+                      status === 'past' ? "text-muted-foreground" : status === 'ongoing' ? "text-emerald-600 dark:text-emerald-400" : "text-primary"
+                    )}>
                       {indiaDateParts?.day ?? '--'}
                     </span>
-                    <span className={cn("text-xs font-medium uppercase mt-0.5", isEvenPast ? "text-muted-foreground" : "text-primary/70")}>
+                    <span className={cn(
+                      "text-xs font-medium uppercase mt-0.5",
+                      status === 'past' ? "text-muted-foreground" : status === 'ongoing' ? "text-emerald-600/80 dark:text-emerald-400/80" : "text-primary/70"
+                    )}>
                       {indiaDateParts?.month ?? '---'}
                     </span>
                   </div>
@@ -539,12 +725,38 @@ const EventsPage: React.FC = () => {
                     {ev.description && <p className="text-xs text-muted-foreground mt-2 line-clamp-2">{ev.description}</p>}
                   </div>
                   <div className="flex-shrink-0 flex flex-col items-end gap-2">
-                    {!isEvenPast && (
+                    {status === 'ongoing' ? (
+                      <span className="inline-flex items-center gap-1.5 text-xs bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 rounded-full px-2.5 py-0.5 font-semibold shadow-sm">
+                        <span className="relative flex h-2 w-2">
+                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                          <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                        </span>
+                        Ongoing
+                      </span>
+                    ) : status === 'upcoming' ? (
                       <span className="text-xs bg-primary/10 text-primary border border-primary/20 rounded-full px-2 py-0.5 font-medium">
                         {t('upcoming')}
                       </span>
+                    ) : (
+                      <span className="text-xs bg-muted text-muted-foreground border border-border rounded-full px-2 py-0.5 font-medium">
+                        {t('past') || 'Past'}
+                      </span>
                     )}
                     <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleEventMute(ev.id);
+                        }}
+                        className={cn(
+                          "p-1 rounded-md transition-colors",
+                          isMuted ? "text-muted-foreground hover:text-foreground" : "text-primary hover:bg-primary/10"
+                        )}
+                        title={isMuted ? "Notifications muted for you. Tap to unmute." : "Notifications on for this event. Tap to mute."}
+                      >
+                        {isMuted ? <BellOff size={14} /> : <Bell size={14} />}
+                      </button>
                       <button className="text-muted-foreground p-1 hover:text-foreground transition-colors">
                         {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                       </button>
@@ -567,6 +779,7 @@ const EventsPage: React.FC = () => {
                     </div>
                   </div>
                 </div>
+
 
                 {/* Programs panel — expands on click */}
                 {isExpanded && (

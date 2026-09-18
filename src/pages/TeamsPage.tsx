@@ -28,6 +28,7 @@ import { format, formatDistanceToNow, isPast } from 'date-fns';
 import { cn, optimizeCloudinaryUrl } from '@/lib/utils';
 import { TeamChatPanel } from '@/components/teams/TeamChatPanel';
 import { uploadFile } from '@/services/storageService';
+import { RichEmojiText } from '@/lib/commentUtils';
 import { compressImage } from '@/lib/imageCompression';
 import { StatusCompressionService } from '@/features/status/services/StatusCompressionService';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
@@ -165,7 +166,7 @@ const TaskComments: React.FC<{ taskId: string }> = ({ taskId }) => {
               <span className="font-bold text-foreground text-[11px]">{c.profiles?.full_name ?? 'Member'}</span>
               <span className="text-[10px] text-muted-foreground">{formatDistanceToNow(new Date(c.created_at), { addSuffix: true })}</span>
             </div>
-            <p className="text-muted-foreground mt-0.5 leading-snug">{c.content}</p>
+            <p className="text-muted-foreground mt-0.5 leading-snug"><RichEmojiText text={c.content} /></p>
           </div>
           {c.user_id === user?.id && (
             <button onClick={() => deleteComment.mutate(c.id)} className="text-muted-foreground hover:text-destructive flex-shrink-0 mt-1">

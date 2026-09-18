@@ -70,7 +70,29 @@ Remove-Item $workApk -Force
 
 # 6. Sign with v1, v2, v3 schemes
 Write-Host "Signing APK with release.keystore (v1, v2, v3)..." -ForegroundColor Yellow
-& "$buildTools\apksigner.bat" sign --ks "$androidDir\release.keystore" --ks-pass pass:village123 --key-pass pass:village123 --ks-key-alias village --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true $alignedApk
+
+$storePass = $env:RELEASE_STORE_PASSWORD
+$keyPass = $env:RELEASE_KEY_PASSWORD
+$localProps = "$androidDir\local.properties"
+
+if ((-not $storePass -or -not $keyPass) -and (Test-Path $localProps)) {
+    Get-Content $localProps | ForEach-Object {
+        $trimmed = $_.Trim()
+        if ($trimmed -match '^RELEASE_STORE_PASSWORD\s*=\s*(.+)$') {
+            if (-not $storePass) { $storePass = $matches[1].Trim() }
+        }
+        if ($trimmed -match '^RELEASE_KEY_PASSWORD\s*=\s*(.+)$') {
+            if (-not $keyPass) { $keyPass = $matches[1].Trim() }
+        }
+    }
+}
+
+if (-not $storePass -or -not $keyPass) {
+    Write-Error "Release keystore password not found in environment or android/local.properties!"
+    exit 1
+}
+
+& "$buildTools\apksigner.bat" sign --ks "$androidDir\release.keystore" --ks-pass "pass:$storePass" --key-pass "pass:$keyPass" --ks-key-alias village --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true $alignedApk
 
 # 7. Copy to Desktop
 Copy-Item $alignedApk $desktopApk -Force

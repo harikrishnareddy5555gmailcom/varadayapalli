@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.village.app",
+      "sha256_cert_fingerprints": [
+        "47:24:6D:E9:46:F7:9F:DC:43:3D:69:CF:85:B1:A4:B0:FD:11:A4:37:BB:B7:93:9C:6F:A4:6E:E0:D7:AE:5D:DA"
+      ]
+    }
+  }
+]

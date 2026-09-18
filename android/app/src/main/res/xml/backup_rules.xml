@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <!-- Exclude WebView local storage containing sensitive auth session tokens -->
+    <exclude domain="root" path="app_webview" />
+    <exclude domain="sharedpref" path="CapacitorStorage.xml" />
+</full-backup-content>

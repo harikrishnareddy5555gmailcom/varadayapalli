@@ -11,11 +11,14 @@ type NotificationKind =
   | 'emergency'
   | 'general';
 
+export const isValidUuid = (id?: string | null): boolean =>
+  typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id.trim());
+
 interface BroadcastVillageNotificationArgs {
   villageId: string;
   title: string;
   message: string;
-  type?: NotificationKind;
+  type?: 'general' | 'alert' | 'event' | 'complaint' | 'status' | 'feed';
   actionUrl?: string | null;
   referenceId?: string | null;
   excludeUserId?: string | null;
@@ -74,6 +77,8 @@ export const broadcastVillageNotification = async ({
   if (isFeedNotification && !isStatusNotification && settings?.feed_notifications_enabled === false) return;
   if (!isNotificationAllowed(notification, villageCategoryPreferences, null, 'inApp')) return;
 
+  const safeReferenceId = isValidUuid(referenceId) ? referenceId!.trim() : null;
+
   let rpcSucceeded = false;
   try {
     const { error } = await (supabase as any).rpc('create_village_notifications', {
@@ -82,16 +87,14 @@ export const broadcastVillageNotification = async ({
       p_message: message,
       p_type: type,
       p_action_url: actionUrl,
-      p_reference_id: referenceId,
+      p_reference_id: safeReferenceId,
       p_exclude_user_id: excludeUserId,
     });
     if (!error) {
       rpcSucceeded = true;
-    } else {
-      console.warn('create_village_notifications RPC error, executing client fallback:', error.message);
     }
-  } catch (rpcErr: any) {
-    console.warn('create_village_notifications RPC failed, executing client fallback:', rpcErr?.message);
+  } catch {
+    // RPC failed or not updated yet; fallback to direct notification insertion
   }
 
   // Fallback: If RPC failed (e.g. overloaded function in database), insert in-app notifications directly
@@ -115,15 +118,15 @@ export const broadcastVillageNotification = async ({
             message,
             type,
             action_url: actionUrl,
-            reference_id: referenceId,
+            reference_id: safeReferenceId,
           }));
 
         if (notifPayloads.length > 0) {
           await (supabase as any).from('notifications').insert(notifPayloads);
         }
       }
-    } catch (fbErr) {
-      console.warn('In-app notification client fallback error:', fbErr);
+    } catch {
+      // Direct insertion fallback failed silently
     }
   }
 
@@ -234,7 +237,7 @@ export const sendUserNotification = async ({
     message,
     type,
     action_url: actionUrl,
-    reference_id: referenceId,
+    reference_id: isValidUuid(referenceId) ? referenceId : null,
   });
 
   if (error) throw error;
@@ -386,7 +389,7 @@ export const notifyAdminsNewEvent = async ({
           message: notifMessage,
           type: 'event',
           action_url: actionUrl,
-          reference_id: eventId,
+          reference_id: isValidUuid(eventId) ? eventId : null,
         });
       } catch (_) {}
     }

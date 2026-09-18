@@ -59,15 +59,18 @@ export const formatIndiaDateParts = (value: DateLike) => {
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(date);
 
   const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? '';
+  let hour = get('hour');
+  if (hour === '24') hour = '00';
 
   return {
     day: get('day'),
     month: get('month'),
     year: get('year'),
-    hour: get('hour'),
+    hour,
     minute: get('minute'),
   };
 };
@@ -93,7 +96,29 @@ export const formatIndiaDateForInput = (value: DateLike, fallback = '') => {
 
 export const formatIndiaTimeForInput = (value: DateLike, fallback = '') => {
   const parts = formatIndiaDateParts(value);
-  return parts ? `${parts.hour.padStart(2, '0')}:${parts.minute.padStart(2, '0')}` : fallback;
+  if (!parts) return fallback;
+  const hour = parts.hour === '24' ? '00' : parts.hour.padStart(2, '0');
+  return `${hour}:${parts.minute.padStart(2, '0')}`;
+};
+
+/**
+ * Converts Indian Standard Date + Time input values (YYYY-MM-DD and HH:mm)
+ * to an accurate UTC ISO string with the fixed Asia/Kolkata (+05:30) offset.
+ * Prevents timezone shifting when saving to PostgreSQL TIMESTAMPTZ columns.
+ */
+export const parseIndiaDateTimeToIso = (dateStr: string, timeStr?: string | null): string | null => {
+  if (!dateStr || !dateStr.trim()) return null;
+  const cleanDate = dateStr.trim();
+  const cleanTime = (timeStr || '00:00').trim();
+  const match = cleanTime.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  const hh = match ? match[1].padStart(2, '0') : '00';
+  const mm = match ? match[2] : '00';
+  const ss = match && match[3] ? match[3] : '00';
+
+  // Indian Standard Time (IST) is strictly UTC+05:30
+  const offsetString = `${cleanDate}T${hh}:${mm}:${ss}+05:30`;
+  const parsed = new Date(offsetString);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
 };
 
 export const formatTimeValue12Hour = (value: string | null | undefined, fallback = '') => {

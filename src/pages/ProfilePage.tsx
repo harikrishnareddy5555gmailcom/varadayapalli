@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/services/supabaseService';
 import { useMutation } from '@tanstack/react-query';
-import { Camera, Phone, Briefcase, Edit2, Save, X, Loader2, KeyRound, Eye, EyeOff, ShieldCheck, Fingerprint, Lock, Trash2, LogOut } from 'lucide-react';
+import { Camera, Phone, Briefcase, Edit2, Save, X, Loader2, KeyRound, Eye, EyeOff, ShieldCheck, Fingerprint, Lock, Trash2, LogOut, Info } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -28,10 +28,12 @@ import MediaLightbox from '@/components/MediaLightbox';
 import { WhatsAppAvatarEditorModal } from '@/components/profile/WhatsAppAvatarEditorModal';
 import { WhatsAppProfileViewerModal } from '@/components/profile/WhatsAppProfileViewerModal';
 import { Image as ImageIcon } from 'lucide-react';
+import { useAppVersion } from '@/lib/version';
 
 const ProfilePage: React.FC = () => {
   const { profile, role, refreshProfile, signOut } = useAuth();
   const navigate = useNavigate();
+  const versionInfo = useAppVersion();
   const [loggingOut, setLoggingOut] = useState(false);
 
   const handleSignOut = async () => {
@@ -657,6 +659,41 @@ const ProfilePage: React.FC = () => {
           <span className="text-sm capitalize text-foreground font-medium">{profile.status}</span>
           <span className="text-xs text-muted-foreground">·</span>
           <span className="text-xs text-muted-foreground">Joined {formatIndiaMonthYear(profile.created_at)}</span>
+        </div>
+      </div>
+
+      {/* About & App Information */}
+      <div className="vcp-card p-5 space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="font-semibold text-foreground flex items-center gap-2">
+            <Info size={16} className="text-primary" />
+            About & App Information
+          </h3>
+          <Badge variant="outline" className="text-[11px] font-mono capitalize">
+            {versionInfo.platform}
+          </Badge>
+        </div>
+
+        <div className="divide-y divide-border/40 text-xs">
+          <div className="py-2.5 flex items-center justify-between">
+            <span className="text-muted-foreground">App Name</span>
+            <span className="font-medium text-foreground">{versionInfo.appName}</span>
+          </div>
+          <div className="py-2.5 flex items-center justify-between">
+            <span className="text-muted-foreground">Native App Version</span>
+            <span className="font-mono font-medium text-foreground">
+              {versionInfo.nativeVersion}
+              {versionInfo.nativeBuild ? ` (${versionInfo.nativeBuild})` : ''}
+            </span>
+          </div>
+          <div className="py-2.5 flex items-center justify-between">
+            <span className="text-muted-foreground">Web Bundle Version</span>
+            <span className="font-mono font-medium text-foreground">{versionInfo.webVersion}</span>
+          </div>
+          <div className="py-2.5 flex items-center justify-between">
+            <span className="text-muted-foreground">API Compatibility</span>
+            <span className="font-mono font-medium text-foreground">{versionInfo.apiVersion}</span>
+          </div>
         </div>
       </div>
 

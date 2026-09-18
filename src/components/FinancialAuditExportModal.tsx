@@ -185,12 +185,6 @@ export const FinancialAuditExportModal: React.FC<FinancialAuditExportModalProps>
               </p>
             </div>
           </div>
-
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon" className="h-8 w-8 rounded-lg" onClick={onClose}>
-              <X size={18} />
-            </Button>
-          </div>
         </DialogHeader>
 
         {/* Filter Toolbar (Non-printable) */}
@@ -273,49 +267,49 @@ export const FinancialAuditExportModal: React.FC<FinancialAuditExportModalProps>
           </div>
 
           {/* Financial Summary Cards Grid */}
-          <div className="grid grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {/* Total Collected */}
-            <div className="p-4 rounded-xl border border-emerald-200 dark:border-emerald-500/20 bg-emerald-50/50 dark:bg-emerald-500/10 print:border-slate-300">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 uppercase tracking-wider">
+            <div className="p-3.5 sm:p-4 rounded-xl border border-emerald-200 dark:border-emerald-500/20 bg-emerald-50/50 dark:bg-emerald-500/10 min-w-0 overflow-hidden print:border-slate-300">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] sm:text-xs font-semibold text-emerald-800 dark:text-emerald-300 uppercase tracking-wider break-words leading-tight">
                   సేకరించినవి (Collected)
                 </span>
-                <ArrowUpRight size={18} className="text-emerald-600 dark:text-emerald-400" />
+                <ArrowUpRight size={18} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
               </div>
-              <p className="text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-2">
+              <p className="text-xl sm:text-2xl font-black text-emerald-700 dark:text-emerald-400 mt-1.5 truncate">
                 {fmtCurrency(filteredData.totalCollected)}
               </p>
-              <p className="text-[10px] text-emerald-600/80 dark:text-emerald-400/70 mt-1">
+              <p className="text-[10px] text-emerald-600/80 dark:text-emerald-400/70 mt-1 truncate">
                 {filteredData.donations.length} నిధుల సేకరణల నమోదులు
               </p>
             </div>
 
             {/* Total Spent */}
-            <div className="p-4 rounded-xl border border-red-200 dark:border-red-500/20 bg-red-50/50 dark:bg-red-500/10 print:border-slate-300">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-red-800 dark:text-red-300 uppercase tracking-wider">
+            <div className="p-3.5 sm:p-4 rounded-xl border border-red-200 dark:border-red-500/20 bg-red-50/50 dark:bg-red-500/10 min-w-0 overflow-hidden print:border-slate-300">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] sm:text-xs font-semibold text-red-800 dark:text-red-300 uppercase tracking-wider break-words leading-tight">
                   ఖర్చు చేసినవి (Expenditures)
                 </span>
-                <ArrowDownRight size={18} className="text-red-600 dark:text-red-400" />
+                <ArrowDownRight size={18} className="text-red-600 dark:text-red-400 shrink-0" />
               </div>
-              <p className="text-2xl font-black text-red-700 dark:text-red-400 mt-2">
+              <p className="text-xl sm:text-2xl font-black text-red-700 dark:text-red-400 mt-1.5 truncate">
                 {fmtCurrency(filteredData.totalSpent)}
               </p>
-              <p className="text-[10px] text-red-600/80 dark:text-red-400/70 mt-1">
+              <p className="text-[10px] text-red-600/80 dark:text-red-400/70 mt-1 truncate">
                 {filteredData.expenses.length} ఖర్చుల రసీదులు నమోదు
               </p>
             </div>
 
             {/* Net Available Balance */}
-            <div className="p-4 rounded-xl border border-blue-200 dark:border-blue-500/20 bg-blue-50/50 dark:bg-blue-500/10 print:border-slate-300">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold text-blue-800 dark:text-blue-300 uppercase tracking-wider">
+            <div className="p-3.5 sm:p-4 rounded-xl border border-blue-200 dark:border-blue-500/20 bg-blue-50/50 dark:bg-blue-500/10 min-w-0 overflow-hidden print:border-slate-300">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] sm:text-xs font-semibold text-blue-800 dark:text-blue-300 uppercase tracking-wider break-words leading-tight">
                   నికర నిల్వ (Net Balance)
                 </span>
-                <IndianRupee size={18} className="text-blue-600 dark:text-blue-400" />
+                <IndianRupee size={18} className="text-blue-600 dark:text-blue-400 shrink-0" />
               </div>
               <p
-                className={`text-2xl font-black mt-2 ${
+                className={`text-xl sm:text-2xl font-black mt-1.5 truncate ${
                   filteredData.netBalance >= 0
                     ? 'text-blue-700 dark:text-blue-400'
                     : 'text-rose-700 dark:text-rose-400'
@@ -323,7 +317,7 @@ export const FinancialAuditExportModal: React.FC<FinancialAuditExportModalProps>
               >
                 {fmtCurrency(filteredData.netBalance)}
               </p>
-              <p className="text-[10px] text-blue-600/80 dark:text-blue-400/70 mt-1">
+              <p className="text-[10px] text-blue-600/80 dark:text-blue-400/70 mt-1 truncate">
                 ప్రస్తుతం బ్యాంకు / చేతిలో ఉన్న నిల్వ
               </p>
             </div>

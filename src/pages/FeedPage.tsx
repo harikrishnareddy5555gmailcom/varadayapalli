@@ -38,6 +38,7 @@ import { useVillageNotificationSettings } from '@/hooks/useVillageNotificationSe
 import { compressImages } from '@/lib/imageCompression';
 import { StatusCompressionService } from '@/features/status/services/StatusCompressionService';
 import { getVideoThumbnailUrl } from '@/lib/utils';
+import { AppleEmoji, QUICK_EMOJI_ITEMS, RichEmojiText } from '@/lib/commentUtils';
 import { Video, Play } from 'lucide-react';
 import { useTranslation } from '@/contexts/LanguageContext';
 import { addToOfflineQueue, registerOfflineSync } from '@/lib/offlineQueue';
@@ -391,6 +392,97 @@ const CreatePost: React.FC = () => {
   );
 };
 
+const QUICK_EMOJIS = ['❤️', '🙌', '🔥', '👏', '😢', '😍', '😮', '😂'];
+
+function formatInstaTime(dateLike?: string | Date | null): string {
+  if (!dateLike) return '';
+  const date = dateLike instanceof Date ? dateLike : new Date(dateLike);
+  if (Number.isNaN(date.getTime())) return '';
+  const diffSecs = Math.max(0, Math.floor((Date.now() - date.getTime()) / 1000));
+  if (diffSecs < 60) return 'now';
+  const diffMins = Math.floor(diffSecs / 60);
+  if (diffMins < 60) return `${diffMins}m`;
+  const diffHours = Math.floor(diffMins / 60);
+  if (diffHours < 24) return `${diffHours}h`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays}d`;
+  const diffWeeks = Math.floor(diffDays / 7);
+  if (diffWeeks < 52) return `${diffWeeks}w`;
+  const diffYears = Math.floor(diffDays / 365);
+  return `${diffYears}y`;
+}
+
+interface CommentItem {
+  id: string;
+  post_id: string;
+  author_id: string;
+  content: string;
+  created_at: string;
+  parent_id?: string | null;
+  profiles?: { full_name?: string | null; avatar_url?: string | null } | null;
+  replies: CommentItem[];
+}
+
+function buildCommentThreads(rawComments: any[]): CommentItem[] {
+  const threads: CommentItem[] = [];
+  const commentMap = new Map<string, CommentItem>();
+
+  for (const c of rawComments) {
+    commentMap.set(c.id, { ...c, replies: [] });
+  }
+
+  function findRoot(parentId: string): CommentItem | null {
+    let curr = commentMap.get(parentId);
+    while (curr && curr.parent_id && commentMap.has(curr.parent_id)) {
+      curr = commentMap.get(curr.parent_id);
+    }
+    return curr ?? null;
+  }
+
+  for (const c of rawComments) {
+    const wrapped = commentMap.get(c.id)!;
+
+    if (c.parent_id && commentMap.has(c.parent_id)) {
+      const root = findRoot(c.parent_id);
+      if (root && root.id !== wrapped.id) {
+        root.replies.push(wrapped);
+        continue;
+      }
+    }
+
+    let matchedParent: CommentItem | null = null;
+    const isMention = typeof c.content === 'string' && c.content.trim().startsWith('@');
+    if (isMention) {
+      for (const candidate of threads) {
+        const candName = (candidate.profiles?.full_name || '').toLowerCase();
+        if (candName && c.content.toLowerCase().includes(candName)) {
+          matchedParent = candidate;
+          break;
+        }
+      }
+    }
+
+    if (matchedParent) {
+      matchedParent.replies.push(wrapped);
+    } else {
+      threads.push(wrapped);
+    }
+  }
+
+  return threads;
+}
+
+// Cached status for comment_likes table availability
+let commentLikesTableAvailable: boolean | null = (() => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      if (localStorage.getItem('missing_table_comment_likes') === 'true') return false;
+      if (localStorage.getItem('table_available_comment_likes') === 'true') return true;
+    }
+  } catch {}
+  return null;
+})();
+
 // ---- Post Card Component ----
 const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted?: boolean }> = React.memo(({ post, villageId, highlighted = false }) => {
   const { t } = useTranslation();
@@ -398,6 +490,127 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
   const queryClient = useQueryClient();
   const [showComments, setShowComments] = useState(false);
   const [commentText, setCommentText] = useState('');
+  const [replyTo, setReplyTo] = useState<{ id: string; authorName: string; rootCommentId: string } | null>(null);
+  const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({});
+  const [visibleReplyCounts, setVisibleReplyCounts] = useState<Record<string, number>>({});
+  const [likedCommentIds, setLikedCommentIds] = useState<Set<string>>(() => {
+    if (typeof window === 'undefined') return new Set<string>();
+    try {
+      const stored = localStorage.getItem(`vc_liked_comments_${user?.id || 'anon'}`);
+      return stored ? new Set<string>(JSON.parse(stored)) : new Set<string>();
+    } catch {
+      return new Set<string>();
+    }
+  });
+  const [commentLikeCounts, setCommentLikeCounts] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !user?.id) return;
+    try {
+      const stored = localStorage.getItem(`vc_liked_comments_${user.id}`);
+      if (stored) {
+        const arr = JSON.parse(stored);
+        if (Array.isArray(arr) && arr.length > 0) {
+          setLikedCommentIds(prev => new Set([...prev, ...arr]));
+        }
+      }
+    } catch {}
+  }, [user?.id]);
+
+  const commentInputRef = useRef<HTMLInputElement>(null);
+  const commentSectionRef = useRef<HTMLDivElement>(null);
+
+  const toggleCommentLike = async (commentId: string) => {
+    const isCurrentlyLiked = likedCommentIds.has(commentId);
+    const willLike = !isCurrentlyLiked;
+
+    // 1. Optimistic state update + immediate localStorage persist
+    setLikedCommentIds(prev => {
+      const next = new Set(prev);
+      if (willLike) next.add(commentId);
+      else next.delete(commentId);
+      try {
+        localStorage.setItem(`vc_liked_comments_${user?.id || 'anon'}`, JSON.stringify(Array.from(next)));
+      } catch {}
+      return next;
+    });
+
+    setCommentLikeCounts(prev => {
+      const current = prev[commentId] ?? 0;
+      return {
+        ...prev,
+        [commentId]: willLike ? current + 1 : Math.max(0, current - 1),
+      };
+    });
+
+    // 2. Persist to Supabase comment_likes only if table is accessible
+    if (!user?.id || commentLikesTableAvailable === false) return;
+    try {
+      if (willLike) {
+        const { error } = await (supabase as any)
+          .from('comment_likes')
+          .upsert({ comment_id: commentId, user_id: user.id }, { onConflict: 'comment_id,user_id' });
+        if (error && (error.code === '42P01' || error.status === 403 || error.code === 'PGRST301')) {
+          commentLikesTableAvailable = false;
+          try {
+            localStorage.setItem('missing_table_comment_likes', 'true');
+            localStorage.removeItem('table_available_comment_likes');
+          } catch {}
+        }
+      } else {
+        const { error } = await (supabase as any)
+          .from('comment_likes')
+          .delete()
+          .eq('comment_id', commentId)
+          .eq('user_id', user.id);
+        if (error && (error.code === '42P01' || error.status === 403 || error.code === 'PGRST301')) {
+          commentLikesTableAvailable = false;
+          try {
+            localStorage.setItem('missing_table_comment_likes', 'true');
+            localStorage.removeItem('table_available_comment_likes');
+          } catch {}
+        }
+      }
+    } catch {
+      commentLikesTableAvailable = false;
+      try {
+        localStorage.setItem('missing_table_comment_likes', 'true');
+        localStorage.removeItem('table_available_comment_likes');
+      } catch {}
+    }
+  };
+
+  const handleToggleComments = () => {
+    if (!showComments) {
+      setShowComments(true);
+      setTimeout(() => {
+        commentSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        commentInputRef.current?.focus();
+      }, 150);
+    } else {
+      setShowComments(false);
+    }
+  };
+
+  const parseCommentContent = (content: string) => {
+    if (typeof content !== 'string' || !content.startsWith('@')) {
+      return { isReply: false, mention: null, body: content || '' };
+    }
+    // Format 1: "@Full Name: message"
+    const colonMatch = content.match(/^@([^:\n]+):\s*(.*)$/s);
+    if (colonMatch) {
+      return { isReply: true, mention: `@${colonMatch[1].trim()}`, body: colonMatch[2] };
+    }
+    // Format 2: "@Full Name message" (handles spaces in name)
+    const trimmed = content.slice(1);
+    const lastSpace = trimmed.lastIndexOf(' ');
+    if (lastSpace > 0) {
+      const candidateName = trimmed.slice(0, lastSpace).trim();
+      const candidateBody = trimmed.slice(lastSpace + 1).trim();
+      return { isReply: true, mention: `@${candidateName}`, body: candidateBody };
+    }
+    return { isReply: true, mention: `@${trimmed}`, body: '' };
+  };
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
@@ -481,7 +694,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
             p.id === post.id
               ? {
                   ...p,
-                  likes_count: post.liked_by_user ? Math.max(0, p.likes_count - 1) : p.likes_count + 1,
+                  likes_count: post.liked_by_user ? Math.max(0, (p.likes_count ?? 1) - 1) : (p.likes_count ?? 0) + 1,
                   liked_by_user: !post.liked_by_user,
                 }
               : p
@@ -491,9 +704,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
       return { previousPosts };
     },
     onSuccess: () => {
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return; // Keep optimistic UI offline
-      // Refetch to get accurate counts from database
-      queryClient.invalidateQueries({ queryKey: ['posts', villageId] });
+      // Keep optimistic UI intact without aggressive 50-post re-fetching on slow network
     },
     onError: (_err, _variables, context) => {
       // Revert to previous data on error
@@ -506,20 +717,40 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
 
   const commentMutation = useMutation({
     mutationFn: async () => {
-      if (!commentText.trim()) throw new Error('Empty comment');
+      const trimmed = commentText.trim();
+      if (!trimmed) throw new Error('Empty comment');
+
+      const fullContent = trimmed;
 
       if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        addToOfflineQueue('comment', { postId: post.id, authorId: user!.id, content: commentText.trim() });
+        addToOfflineQueue('comment', { postId: post.id, authorId: user!.id, content: fullContent });
         setCommentText('');
+        setReplyTo(null);
         return;
       }
 
-      const { error } = await (supabase as any).from('comments').insert({
+      const commentPayload: any = {
         post_id: post.id,
         author_id: user!.id,
-        content: commentText,
-      });
-      if (error) throw error;
+        content: fullContent,
+      };
+      if (replyTo?.rootCommentId) {
+        commentPayload.parent_id = replyTo.rootCommentId;
+      }
+
+      try {
+        const { error } = await (supabase as any).from('comments').insert(commentPayload);
+        if (error) throw error;
+      } catch (err: any) {
+        if (commentPayload.parent_id && (err?.code === 'PGRST204' || err?.message?.includes('parent_id') || err?.status === 400)) {
+          const fallback = { ...commentPayload };
+          delete fallback.parent_id;
+          const { error: fallbackError } = await (supabase as any).from('comments').insert(fallback);
+          if (fallbackError) throw fallbackError;
+        } else {
+          throw err;
+        }
+      }
     },
     onMutate: async () => {
       // Cancel outgoing refetches
@@ -534,7 +765,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
         (prevPosts = []) =>
           prevPosts.map(p =>
             p.id === post.id
-              ? { ...p, comments_count: p.comments_count + 1 }
+              ? { ...p, comments_count: (p.comments_count ?? 0) + 1 }
               : p
           )
       );
@@ -542,11 +773,21 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
       return { previousPosts };
     },
     onSuccess: () => {
+      const activeRoot = replyTo?.rootCommentId;
       setCommentText('');
-      if (typeof navigator !== 'undefined' && !navigator.onLine) return; // Keep optimistic UI offline
-      // Refetch to get accurate counts from database
-      queryClient.invalidateQueries({ queryKey: ['posts', villageId] });
+      setReplyTo(null);
+      if (activeRoot) {
+        setExpandedThreads(prev => ({ ...prev, [activeRoot]: true }));
+      }
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       queryClient.invalidateQueries({ queryKey: ['comments', post.id] });
+      queryClient.refetchQueries({ queryKey: ['comments', post.id] });
+      // Keep post comments_count synchronized in cache
+      queryClient.setQueryData<PostWithAuthor[]>(['posts', villageId], prevPosts =>
+        (prevPosts ?? []).map(p =>
+          p.id === post.id ? { ...p, comments_count: (p.comments_count ?? 0) + 1 } : p
+        )
+      );
       toast.success('Comment added');
     },
     onError: (_err, _variables, context) => {
@@ -576,7 +817,7 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
 
       queryClient.setQueryData<PostWithAuthor[]>(['posts', villageId], prevPosts =>
         (prevPosts ?? []).map(p =>
-          p.id === post.id ? { ...p, comments_count: Math.max(0, p.comments_count - 1) } : p
+          p.id === post.id ? { ...p, comments_count: Math.max(0, (p.comments_count ?? 1) - 1) } : p
         )
       );
 
@@ -584,7 +825,12 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['comments', post.id] });
-      queryClient.invalidateQueries({ queryKey: ['posts', villageId] });
+      // Keep post comments_count synchronized in cache
+      queryClient.setQueryData<PostWithAuthor[]>(['posts', villageId], prevPosts =>
+        (prevPosts ?? []).map(p =>
+          p.id === post.id ? { ...p, comments_count: Math.max(0, (p.comments_count ?? 1) - 1) } : p
+        )
+      );
       toast.success('Comment deleted');
     },
     onError: (_error, _variables, context) => {
@@ -630,19 +876,88 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
     },
   });
 
-  const { data: comments = [] } = useQuery({
-    queryKey: ['comments', post.id],
+  const { data: commentsResult } = useQuery({
+    queryKey: ['comments', post.id, user?.id],
     enabled: showComments,
     queryFn: async () => {
-      const { data } = await (supabase as any)
+      const { data: commentsList, error } = await (supabase as any)
         .from('comments')
         .select('*, profiles!comments_author_id_profiles_fkey(full_name, avatar_url)')
         .eq('post_id', post.id)
         .eq('is_deleted', false)
         .order('created_at');
-      return data ?? [];
+
+      if (error) throw error;
+      const loadedComments = commentsList ?? [];
+      const commentIds = loadedComments.map((c: any) => c.id);
+
+      const serverLikedIds: string[] = [];
+      const serverCounts: Record<string, number> = {};
+
+      if (commentIds.length > 0 && commentLikesTableAvailable !== false) {
+        try {
+          const { data: likesData, error: likesError } = await (supabase as any)
+            .from('comment_likes')
+            .select('comment_id, user_id')
+            .in('comment_id', commentIds);
+
+          if (likesError) {
+            if (likesError.code === '42P01' || likesError.status === 403 || likesError.code === 'PGRST301' || likesError.message?.includes('403')) {
+              commentLikesTableAvailable = false;
+              try {
+                localStorage.setItem('missing_table_comment_likes', 'true');
+                localStorage.removeItem('table_available_comment_likes');
+              } catch {}
+            }
+          } else if (likesData && Array.isArray(likesData)) {
+            commentLikesTableAvailable = true;
+            try {
+              localStorage.setItem('table_available_comment_likes', 'true');
+              localStorage.removeItem('missing_table_comment_likes');
+            } catch {}
+            for (const row of likesData) {
+              serverCounts[row.comment_id] = (serverCounts[row.comment_id] || 0) + 1;
+              if (user?.id && row.user_id === user.id) {
+                serverLikedIds.push(row.comment_id);
+              }
+            }
+          }
+        } catch {
+          commentLikesTableAvailable = false;
+          try {
+            localStorage.setItem('missing_table_comment_likes', 'true');
+            localStorage.removeItem('table_available_comment_likes');
+          } catch {}
+        }
+      }
+
+      return {
+        comments: loadedComments,
+        serverLikedIds,
+        serverCounts,
+      };
     },
   });
+
+  const comments = commentsResult?.comments ?? [];
+
+  useEffect(() => {
+    if (commentsResult?.serverLikedIds && commentsResult.serverLikedIds.length > 0) {
+      setLikedCommentIds(prev => {
+        const next = new Set(prev);
+        commentsResult.serverLikedIds.forEach(id => next.add(id));
+        try {
+          localStorage.setItem(`vc_liked_comments_${user?.id || 'anon'}`, JSON.stringify(Array.from(next)));
+        } catch {}
+        return next;
+      });
+    }
+    if (commentsResult?.serverCounts) {
+      setCommentLikeCounts(prev => ({ ...prev, ...commentsResult.serverCounts }));
+    }
+  }, [commentsResult, user?.id]);
+
+  const commentThreads = useMemo(() => buildCommentThreads(comments), [comments]);
 
   const mediaUrls = post.media_urls ?? [];
   const lightboxSrc = lightboxIndex !== null ? mediaUrls[lightboxIndex] ?? null : null;
@@ -1203,99 +1518,368 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
         )}
 
         {/* Action Bar */}
-        <div className="grid grid-cols-3 gap-2 border-t border-border/70 pt-4 dark:border-white/10">
-          <button
-            onClick={() => likeMutation.mutate()}
-            disabled={likeMutation.isPending}
-            className={cn(
-              "flex items-center justify-center gap-1.5 rounded-2xl px-3 py-2.5 text-sm transition-colors hover-3d-button disabled:opacity-50 disabled:cursor-not-allowed",
-              post.liked_by_user
-                ? "text-destructive bg-destructive/10"
-                : "bg-muted/45 text-muted-foreground hover:text-destructive hover:bg-destructive/10 dark:bg-white/[0.05] dark:hover:bg-destructive/15"
-             )}
-           >
-            <Heart size={16} className={post.liked_by_user ? "fill-destructive" : ""} />
-            <span className="font-medium">{post.likes_count}</span>
-          </button>
+        {(() => {
+          const effectiveCommentsCount = (showComments || queryClient.getQueryData(['comments', post.id])) && comments
+            ? comments.length
+            : (post.comments_count ?? 0);
 
-          <button
-            onClick={() => setShowComments(!showComments)}
-            disabled={commentMutation.isPending}
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 hover-3d-button disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white/[0.05] dark:hover:bg-primary/15"
-          >
-            <MessageCircle size={16} />
-            <span className="font-medium">{post.comments_count}</span>
-          </button>
+          return (
+            <div className="grid grid-cols-3 gap-2 border-t border-border/70 pt-4 dark:border-white/10">
+              <button
+                onClick={() => likeMutation.mutate()}
+                className={cn(
+                  "flex items-center justify-center gap-1.5 rounded-2xl px-3 py-2.5 text-sm transition-colors hover-3d-button",
+                  post.liked_by_user
+                    ? "text-destructive bg-destructive/10"
+                    : "bg-muted/45 text-muted-foreground hover:text-destructive hover:bg-destructive/10 dark:bg-white/[0.05] dark:hover:bg-destructive/15"
+                )}
+              >
+                <Heart size={16} className={post.liked_by_user ? "fill-destructive" : ""} />
+                <span className="font-medium">{post.likes_count ?? 0}</span>
+              </button>
 
-          <button
-            className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 hover-3d-button dark:bg-white/[0.05] dark:hover:bg-primary/15"
-            onClick={async () => {
-              const shareUrl = buildPublicPostShareUrl(post.id);
-              const text = `${post.profiles?.full_name ?? 'Someone'} posted: ${post.content.slice(0, 120)}${post.content.length > 120 ? '…' : ''}`;
-              if (navigator.share) {
-                try {
-                  await navigator.share({ title: 'Village Connect', text, url: shareUrl });
-                } catch {}
-              } else {
-                await navigator.clipboard.writeText(shareUrl);
-                toast.success('Link copied');
-              }
-            }}
-            title="Share post"
-          >
-            <Share2 size={16} />
-          </button>
-        </div>
+              <button
+                onClick={handleToggleComments}
+                disabled={commentMutation.isPending}
+                className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 hover-3d-button disabled:opacity-50 disabled:cursor-not-allowed dark:bg-white/[0.05] dark:hover:bg-primary/15"
+              >
+                <MessageCircle size={16} />
+                <span className="font-medium">{effectiveCommentsCount}</span>
+              </button>
+
+              <button
+                className="flex items-center justify-center gap-1.5 rounded-2xl bg-muted/45 px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:text-primary hover:bg-primary/10 hover-3d-button dark:bg-white/[0.05] dark:hover:bg-primary/15"
+                onClick={async () => {
+                  const shareUrl = buildPublicPostShareUrl(post.id);
+                  const text = `${post.profiles?.full_name ?? 'Someone'} posted: ${post.content.slice(0, 120)}${post.content.length > 120 ? '…' : ''}`;
+                  if (navigator.share) {
+                    try {
+                      await navigator.share({ title: 'Village Connect', text, url: shareUrl });
+                    } catch {}
+                  } else {
+                    await navigator.clipboard.writeText(shareUrl);
+                    toast.success('Link copied');
+                  }
+                }}
+                title="Share post"
+              >
+                <Share2 size={16} />
+              </button>
+            </div>
+          );
+        })()}
 
         {/* Comments Section */}
         {showComments && (
-          <div className="mt-4 space-y-3 rounded-[24px] border border-border/60 bg-muted/22 p-3 sm:p-4">
-            {comments.map((comment: any) => {
-              const canDeleteComment = (isSuperAdminOrAdmin || user?.id === comment.author_id);
+          <div ref={commentSectionRef} className="mt-4 space-y-3 rounded-[24px] border border-border/60 bg-muted/22 p-3 sm:p-4 animate-in fade-in slide-in-from-top-2 duration-200">
+            {/* Instagram-style Top Sheet Handle & Header */}
+            <div className="w-8 h-1 bg-muted-foreground/30 rounded-full mx-auto mb-2" />
+            <div className="flex items-center justify-between pb-2 border-b border-border/40">
+              <span className="text-xs font-bold text-foreground">
+                Comments ({comments.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowComments(false)}
+                className="text-muted-foreground hover:text-foreground text-xs p-1 rounded-full hover:bg-muted/80 transition-colors"
+                title="Close comments"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            {comments.length === 0 && (
+              <p className="text-center text-xs text-muted-foreground py-2">
+                No comments yet. Be the first to comment! 💬
+              </p>
+            )}
+
+            {commentThreads.map((thread) => {
+              const canDeleteThread = (isSuperAdminOrAdmin || user?.id === thread.author_id);
+              const authorName = thread.profiles?.full_name || 'Member';
+              const parsed = parseCommentContent(thread.content);
+              const isPostAuthor = thread.author_id === post.author_id;
+              const isLiked = likedCommentIds.has(thread.id);
+              const isExpanded = !!expandedThreads[thread.id];
+              const replyCount = thread.replies.length;
+              const currentReplyLimit = visibleReplyCounts[thread.id] ?? 5;
+              const visibleReplies = thread.replies.slice(0, currentReplyLimit);
+              const remainingReplies = replyCount - currentReplyLimit;
+
               return (
-                <div key={comment.id} className="flex gap-2 items-start">
-                  <Avatar className="w-7 h-7 flex-shrink-0">
-                    <AvatarFallback className="text-xs bg-muted text-muted-foreground font-bold">
-                      {comment.profiles?.full_name?.charAt(0)?.toUpperCase() ?? 'U'}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="flex-1 bg-muted/50 rounded-lg px-3 py-2">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[10px] font-medium text-muted-foreground">{comment.profiles?.full_name}</p>
-                      {canDeleteComment && (
+                <div key={thread.id} className="py-2.5 first:pt-0 border-b border-border/20 last:border-b-0">
+                  {/* Top-level Main Comment (Fully to the left) */}
+                  <div className="flex gap-2.5 sm:gap-3 items-start group">
+                    <Avatar className="w-8 h-8 flex-shrink-0 mt-0.5 ring-1 ring-border/30">
+                      <AvatarImage src={thread.profiles?.avatar_url ?? ''} />
+                      <AvatarFallback className="text-xs bg-muted text-muted-foreground font-bold">
+                        {authorName.charAt(0).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+
+                    <div className="flex-1 min-w-0">
+                      <div className="leading-snug">
+                        <span className="text-xs font-bold text-foreground mr-1.5">{authorName}</span>
+                        <span className="text-[11px] text-muted-foreground mr-1.5 font-normal">
+                          {formatInstaTime(thread.created_at)}
+                        </span>
+                        {isPostAuthor && (
+                          <span className="text-[10px] text-muted-foreground/75 font-medium mr-1.5">
+                            • Author
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-xs text-foreground/95 mt-0.5 whitespace-pre-wrap break-words leading-relaxed">
+                        <RichEmojiText text={parsed.body || thread.content} />
+                      </p>
+
+                      <div className="flex items-center gap-3.5 mt-1.5 text-[11px] font-semibold text-muted-foreground">
                         <button
-                          onClick={() => deleteCommentMutation.mutate(comment.id)}
-                          disabled={deleteCommentMutation.isPending}
-                          className="text-destructive hover:text-destructive/80 text-[10px]"
-                          title="Delete comment"
+                          type="button"
+                          onClick={() => {
+                            setReplyTo({ id: thread.id, authorName, rootCommentId: thread.id });
+                            setExpandedThreads(prev => ({ ...prev, [thread.id]: true }));
+                            setTimeout(() => {
+                              commentInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                              commentInputRef.current?.focus();
+                            }, 80);
+                          }}
+                          className="hover:text-foreground transition-colors"
                         >
-                          <Trash2 size={12} />
+                          Reply
                         </button>
+                        {canDeleteThread && (
+                          <button
+                            type="button"
+                            onClick={() => deleteCommentMutation.mutate(thread.id)}
+                            disabled={deleteCommentMutation.isPending}
+                            className="hover:text-destructive text-muted-foreground/60 p-0.5 transition-colors"
+                            title="Delete comment"
+                          >
+                            <Trash2 size={11} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => toggleCommentLike(thread.id)}
+                      className="text-muted-foreground hover:text-destructive p-1 transition-colors shrink-0 mt-0.5 flex flex-col items-center gap-0.5 min-w-[20px]"
+                      title="Like comment"
+                    >
+                      <Heart
+                        size={13}
+                        className={isLiked ? "fill-destructive text-destructive" : ""}
+                      />
+                      {(commentLikeCounts[thread.id] ?? 0) > 0 && (
+                        <span className="text-[10px] text-muted-foreground font-semibold leading-none">
+                          {commentLikeCounts[thread.id]}
+                        </span>
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Sub-comments / Replies Section (Indented to the right) */}
+                  {replyCount > 0 && (
+                    <div className="pl-10 sm:pl-11 mt-1.5">
+                      {!isExpanded ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExpandedThreads(prev => ({ ...prev, [thread.id]: true }));
+                            setVisibleReplyCounts(prev => ({ ...prev, [thread.id]: Math.min(5, replyCount) }));
+                          }}
+                          className="flex items-center gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground py-1 transition-colors group/view"
+                        >
+                          <span className="w-6 h-[1.5px] bg-muted-foreground/40 group-hover/view:bg-foreground/70 transition-colors" />
+                          <span>
+                            View {replyCount} {replyCount === 1 ? 'reply' : 'replies'}
+                          </span>
+                        </button>
+                      ) : (
+                        <div className="space-y-2 mt-1">
+                          {visibleReplies.map((reply) => {
+                            const canDeleteReply = (isSuperAdminOrAdmin || user?.id === reply.author_id);
+                            const replyAuthor = reply.profiles?.full_name || 'Member';
+                            const replyParsed = parseCommentContent(reply.content);
+                            const isReplyPostAuthor = reply.author_id === post.author_id;
+                            const isReplyLiked = likedCommentIds.has(reply.id);
+
+                            return (
+                              <div key={reply.id} className="flex gap-2 items-start group">
+                                <Avatar className="w-6 h-6 flex-shrink-0 mt-0.5 ring-1 ring-border/30">
+                                  <AvatarImage src={reply.profiles?.avatar_url ?? ''} />
+                                  <AvatarFallback className="text-[10px] bg-muted text-muted-foreground font-bold">
+                                    {replyAuthor.charAt(0).toUpperCase()}
+                                  </AvatarFallback>
+                                </Avatar>
+
+                                <div className="flex-1 min-w-0">
+                                  <div className="leading-snug">
+                                    <span className="text-xs font-bold text-foreground mr-1.5">{replyAuthor}</span>
+                                    <span className="text-[11px] text-muted-foreground mr-1.5 font-normal">
+                                      {formatInstaTime(reply.created_at)}
+                                    </span>
+                                    {isReplyPostAuthor && (
+                                      <span className="text-[10px] text-muted-foreground/75 font-medium mr-1.5">
+                                        • Author
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <p className="text-xs text-foreground/95 mt-0.5 whitespace-pre-wrap break-words leading-relaxed">
+                                    <RichEmojiText text={replyParsed.body || reply.content} />
+                                  </p>
+
+                                  <div className="flex items-center gap-3.5 mt-1 text-[11px] font-semibold text-muted-foreground">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setReplyTo({ id: reply.id, authorName: replyAuthor, rootCommentId: thread.id });
+                                        setTimeout(() => {
+                                          commentInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                                          commentInputRef.current?.focus();
+                                        }, 80);
+                                      }}
+                                      className="hover:text-foreground transition-colors"
+                                    >
+                                      Reply
+                                    </button>
+                                    {canDeleteReply && (
+                                      <button
+                                        type="button"
+                                        onClick={() => deleteCommentMutation.mutate(reply.id)}
+                                        disabled={deleteCommentMutation.isPending}
+                                        className="hover:text-destructive text-muted-foreground/60 p-0.5 transition-colors"
+                                        title="Delete comment"
+                                      >
+                                        <Trash2 size={11} />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCommentLike(reply.id)}
+                                  className="text-muted-foreground hover:text-destructive p-1 transition-colors shrink-0 mt-0.5 flex flex-col items-center gap-0.5 min-w-[20px]"
+                                  title="Like comment"
+                                >
+                                  <Heart
+                                    size={12}
+                                    className={isReplyLiked ? "fill-destructive text-destructive" : ""}
+                                  />
+                                  {(commentLikeCounts[reply.id] ?? 0) > 0 && (
+                                    <span className="text-[9px] text-muted-foreground font-semibold leading-none">
+                                      {commentLikeCounts[reply.id]}
+                                    </span>
+                                  )}
+                                </button>
+                              </div>
+                            );
+                          })}
+
+                          {/* Pagination controls for replies (5-10 at a time) */}
+                          <div className="flex items-center gap-3 pt-1">
+                            {remainingReplies > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setVisibleReplyCounts(prev => ({
+                                    ...prev,
+                                    [thread.id]: Math.min(replyCount, currentReplyLimit + 5),
+                                  }));
+                                }}
+                                className="flex items-center gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground py-0.5 transition-colors group/more"
+                              >
+                                <span className="w-5 h-[1.5px] bg-muted-foreground/40 group-hover/more:bg-foreground/70 transition-colors" />
+                                <span>
+                                  View {Math.min(5, remainingReplies)} more {remainingReplies === 1 ? 'reply' : 'replies'}
+                                </span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setExpandedThreads(prev => ({ ...prev, [thread.id]: false }))}
+                              className="flex items-center gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground py-0.5 transition-colors group/hide"
+                            >
+                              <span className="w-5 h-[1.5px] bg-muted-foreground/40 group-hover/hide:bg-foreground/70 transition-colors" />
+                              <span>Hide replies</span>
+                            </button>
+                          </div>
+                        </div>
                       )}
                     </div>
-                    <p className="text-sm text-foreground mt-0.5">{comment.content}</p>
-                  </div>
+                  )}
                 </div>
               );
             })}
-            <div className="mt-2 flex w-full items-center gap-2">
-              <input
-                type="text"
-                value={commentText}
-                onChange={(e) => setCommentText(e.target.value)}
-                placeholder={t('commentPlaceholder')}
-                disabled={commentMutation.isPending}
-                className="min-w-0 flex-1 rounded-lg bg-muted/50 px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:ring-1 focus:ring-primary/50 disabled:cursor-not-allowed disabled:opacity-50"
-                onKeyDown={(e) => e.key === 'Enter' && !commentMutation.isPending && commentMutation.mutate()}
-              />
-              <button
-                onClick={() => commentMutation.mutate()}
-                disabled={!commentText.trim() || commentMutation.isPending}
-                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary text-sm text-primary-foreground transition-colors hover:bg-primary/90 hover-3d-button disabled:cursor-not-allowed disabled:opacity-50"
-                aria-label={t('addComment')}
-              >
-                {commentMutation.isPending ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-              </button>
+
+            {/* Instagram-style Quick Emoji Reaction Bar with authentic WhatsApp/Apple 3D emojis */}
+            <div className="flex items-center justify-between px-1 py-1.5 border-t border-border/30 overflow-x-auto no-scrollbar gap-1">
+              {QUICK_EMOJI_ITEMS.map((item) => (
+                <button
+                  key={item.char}
+                  type="button"
+                  onClick={() => {
+                    setCommentText(prev => prev + item.char);
+                    commentInputRef.current?.focus();
+                  }}
+                  className="p-1 rounded-full hover:scale-125 active:scale-95 transition-transform flex items-center justify-center shrink-0"
+                  title={`Add ${item.title}`}
+                >
+                  <AppleEmoji char={item.char} code={item.code} size={22} alt={item.title} />
+                </button>
+              ))}
+            </div>
+
+            {/* Instagram-style Reply Indicator */}
+            {replyTo && (
+              <div className="flex items-center justify-between bg-primary/10 border border-primary/20 rounded-full px-3.5 py-1 text-xs text-primary shadow-sm animate-in fade-in slide-in-from-bottom-1">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-muted-foreground text-[11px] shrink-0">Replying to</span>
+                  <span className="font-semibold text-primary truncate text-[11px]">@{replyTo.authorName}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReplyTo(null)}
+                  className="text-muted-foreground hover:text-foreground p-0.5 rounded-full hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+                  title="Cancel reply"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+            )}
+
+            {/* Instagram-style Input Bar */}
+            <div className="pt-1 flex items-center gap-2">
+              <Avatar className="w-7 h-7 shrink-0 ring-1 ring-primary/20">
+                <AvatarFallback className="text-[11px] bg-primary/15 text-primary font-bold">
+                  {user?.email?.charAt(0).toUpperCase() ?? 'U'}
+                </AvatarFallback>
+              </Avatar>
+              <div className="flex-1 min-w-0 flex items-center bg-background border border-border/80 dark:border-white/15 rounded-full px-3.5 py-1.5 shadow-sm focus-within:ring-2 focus-within:ring-primary/40 transition-all">
+                <input
+                  ref={commentInputRef}
+                  type="text"
+                  value={commentText}
+                  onChange={(e) => setCommentText(e.target.value)}
+                  placeholder={replyTo ? `Reply to @${replyTo.authorName}…` : t('commentPlaceholder')}
+                  disabled={commentMutation.isPending}
+                  className="min-w-0 flex-1 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
+                  onKeyDown={(e) => e.key === 'Enter' && !commentMutation.isPending && commentMutation.mutate()}
+                />
+                <button
+                  onClick={() => commentMutation.mutate()}
+                  disabled={!commentText.trim() || commentMutation.isPending}
+                  className="font-bold text-xs text-primary hover:text-primary/80 disabled:opacity-30 disabled:cursor-not-allowed transition-opacity px-2 py-0.5 shrink-0"
+                  aria-label={t('addComment')}
+                >
+                  {commentMutation.isPending ? <Loader2 size={13} className="animate-spin" /> : 'Post'}
+                </button>
+              </div>
             </div>
           </div>
         )}

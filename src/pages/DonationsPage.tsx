@@ -2996,31 +2996,31 @@ const DonationsPageInner: React.FC = () => {
           <h1 className="text-xl sm:text-2xl font-bold text-foreground tracking-tight">{T.pageTitle}</h1>
           <p className="text-muted-foreground text-xs sm:text-sm mt-0.5">{T.pageSubtitle} · {currentVillage?.name}</p>
         </div>
-        <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
-          <div className="col-span-2 sm:col-span-1 sm:w-auto flex justify-end sm:justify-start">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="w-full sm:w-auto flex justify-end sm:justify-start">
             <LangToggle />
           </div>
           <Button
             variant="outline"
             size="sm"
             onClick={() => setShowAuditModal(true)}
-            className="w-full sm:w-auto text-xs whitespace-nowrap border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10"
+            className="flex-1 sm:flex-initial min-w-[200px] sm:min-w-0 text-xs whitespace-nowrap border-emerald-500/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-500/10"
           >
             <FileText size={14} className="mr-1.5 shrink-0" />
             ఆడిట్ నివేదిక (Audit Report)
           </Button>
           {isSuperAdmin && (
-            <Button variant="outline" size="sm" onClick={() => setShowPerms(true)} className="w-full sm:w-auto text-xs whitespace-nowrap">
+            <Button variant="outline" size="sm" onClick={() => setShowPerms(true)} className="flex-1 sm:flex-initial text-xs whitespace-nowrap">
               <Shield size={14} className="mr-1.5 shrink-0" />{T.permissions}
             </Button>
           )}
           {canAddExp && campaigns.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => setExpDlg({ open: true })} className="w-full sm:w-auto border-red-200 text-red-600 hover:bg-red-50 text-xs whitespace-nowrap">
+            <Button variant="outline" size="sm" onClick={() => setExpDlg({ open: true })} className="flex-1 sm:flex-initial border-red-200 text-red-600 hover:bg-red-50 text-xs whitespace-nowrap">
               <TrendingDown size={14} className="mr-1.5 shrink-0" />{T.addExpense}
             </Button>
           )}
           {canAddDon && campaigns.length > 0 && (
-            <Button size="sm" onClick={() => setDonDlg({ open: true })} className="w-full sm:w-auto bg-emerald-600 hover:bg-emerald-700 text-white text-xs whitespace-nowrap">
+            <Button size="sm" onClick={() => setDonDlg({ open: true })} className="flex-1 sm:flex-initial bg-emerald-600 hover:bg-emerald-700 text-white text-xs whitespace-nowrap">
               <Plus size={14} className="mr-1.5 shrink-0" />{T.addDonation}
             </Button>
           )}

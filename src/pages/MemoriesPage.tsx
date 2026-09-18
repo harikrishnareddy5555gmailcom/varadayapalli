@@ -1354,6 +1354,7 @@ import { toast } from "sonner";
 import { compressImages } from "@/lib/imageCompression";
 import { downloadFile } from "@/lib/download";
 import { getOptimizedImageUrl, getVideoThumbnailUrl } from "@/lib/utils";
+import { AppleEmoji, QUICK_EMOJI_ITEMS, formatInstaTime, parseCommentContent, buildCommentThreads, RichEmojiText } from "@/lib/commentUtils";
 
 import { useOverlayBackNavigation } from "@/hooks/useOverlayBackNavigation";
 import {
@@ -2296,25 +2297,51 @@ function MediaLightbox({ items, initialIndex, onClose, canDeleteCurrent = false,
   );
 }
 
-function CommentsPanel({ memoryId, currentUserId, isAdmin }: {
-  memoryId: string; currentUserId?: string; isAdmin: boolean;
+function CommentsPanel({ memoryId, memoryAuthorId, currentUserId, isAdmin }: {
+  memoryId: string; memoryAuthorId?: string; currentUserId?: string; isAdmin: boolean;
 }) {
   const { user } = useAuth();
   const qc = useQueryClient();
   const [text, setText] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
-  const [debugError, setDebugError] = useState<string | null>(null);
+  const [replyTo, setReplyTo] = useState<{ id: string; authorName: string; rootCommentId: string } | null>(null);
+  const [expandedThreads, setExpandedThreads] = useState<Record<string, boolean>>({});
+  const [visibleReplyCounts, setVisibleReplyCounts] = useState<Record<string, number>>({});
+  const [likedCommentIds, setLikedCommentIds] = useState<Set<string>>(() => {
+    if (typeof window === "undefined") return new Set<string>();
+    try {
+      const stored = localStorage.getItem(`vc_liked_memory_comments_${user?.id || 'anon'}`);
+      return stored ? new Set<string>(JSON.parse(stored)) : new Set<string>();
+    } catch {
+      return new Set<string>();
+    }
+  });
+  const [commentLikeCounts, setCommentLikeCounts] = useState<Record<string, number>>({});
+
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const qKey = useMemo(() => ["memory-comments", memoryId], [memoryId]);
 
-  const { data: comments = [], isLoading, error } = useQuery({
+  useEffect(() => {
+    if (typeof window === "undefined" || !user?.id) return;
+    try {
+      const stored = localStorage.getItem(`vc_liked_memory_comments_${user.id}`);
+      if (stored) {
+        const arr = JSON.parse(stored);
+        if (Array.isArray(arr) && arr.length > 0) {
+          setLikedCommentIds(prev => new Set([...prev, ...arr]));
+        }
+      }
+    } catch {}
+  }, [user?.id]);
+
+  const { data: rawComments = [], isLoading } = useQuery({
     queryKey: qKey, refetchOnMount: "always", staleTime: 0,
     queryFn: async () => {
-      setDebugError(null);
       const { data: raw, error: e1 } = await (supabase as any).from("memory_comments")
         .select("id, comment, created_at, user_id").eq("memory_id", memoryId).order("created_at", { ascending: true });
-      if (e1) { setDebugError(`${e1.code}: ${e1.message}`); throw e1; }
+      if (e1) throw e1;
       if (!raw?.length) return [];
       const uids = [...new Set(raw.map((c: any) => c.user_id as string))];
       const { data: profs } = await (supabase as any).from("profiles").select("user_id, full_name, avatar_url").in("user_id", uids);
@@ -2324,97 +2351,388 @@ function CommentsPanel({ memoryId, currentUserId, isAdmin }: {
     },
   });
 
-  useEffect(() => { if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight; }, [comments.length]);
+  const commentThreads = useMemo(() => buildCommentThreads(rawComments as any[]), [rawComments]);
+
+  const toggleCommentLike = (commentId: string) => {
+    const isCurrentlyLiked = likedCommentIds.has(commentId);
+    const willLike = !isCurrentlyLiked;
+
+    setLikedCommentIds(prev => {
+      const next = new Set(prev);
+      if (willLike) next.add(commentId);
+      else next.delete(commentId);
+      try {
+        localStorage.setItem(`vc_liked_memory_comments_${user?.id || 'anon'}`, JSON.stringify(Array.from(next)));
+      } catch {}
+      return next;
+    });
+
+    setCommentLikeCounts(prev => {
+      const current = prev[commentId] ?? 0;
+      return {
+        ...prev,
+        [commentId]: willLike ? current + 1 : Math.max(0, current - 1),
+      };
+    });
+  };
 
   const addComment = useMutation({
     mutationFn: async (txt: string) => {
+      const payload: any = {
+        memory_id: memoryId,
+        user_id: user!.id,
+        comment: txt,
+      };
       const { data, error } = await (supabase as any).from("memory_comments")
-        .insert({ memory_id: memoryId, user_id: user!.id, comment: txt }).select("id, comment, created_at, user_id").single();
-      if (error) throw error; return data;
+        .insert(payload).select("id, comment, created_at, user_id").single();
+      if (error) throw error;
+      return data;
     },
     onMutate: async (txt: string) => {
       await qc.cancelQueries({ queryKey: qKey });
       const prev = qc.getQueryData<Comment[]>(qKey) ?? [];
-      qc.setQueryData<Comment[]>(qKey, [...prev, { id: `opt-${Date.now()}`, comment: txt, created_at: new Date().toISOString(), user_id: user!.id, profiles: null }]);
+      qc.setQueryData<Comment[]>(qKey, [...prev, {
+        id: `opt-${Date.now()}`,
+        comment: txt,
+        created_at: new Date().toISOString(),
+        user_id: user!.id,
+        profiles: { full_name: user?.user_metadata?.full_name || "You", avatar_url: null },
+      }]);
       return { prev };
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: qKey }); qc.invalidateQueries({ queryKey: ["memories"] }); },
-    onError: (e: any, _, ctx) => { if (ctx?.prev) qc.setQueryData<Comment[]>(qKey, ctx.prev); toast.error("Comment failed: " + (e?.message ?? "Unknown")); },
+    onSuccess: () => {
+      const activeRoot = replyTo?.rootCommentId;
+      setText("");
+      setReplyTo(null);
+      if (activeRoot) {
+        setExpandedThreads(prev => ({ ...prev, [activeRoot]: true }));
+      }
+      qc.invalidateQueries({ queryKey: qKey });
+      qc.invalidateQueries({ queryKey: ["memories"] });
+    },
+    onError: (e: any, _, ctx) => {
+      if (ctx?.prev) qc.setQueryData<Comment[]>(qKey, ctx.prev);
+      toast.error("Comment failed: " + (e?.message ?? "Unknown"));
+    },
   });
 
   const deleteComment = useMutation({
-    mutationFn: async (id: string) => { const { error } = await (supabase as any).from("memory_comments").delete().eq("id", id); if (error) throw error; },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: qKey }); qc.invalidateQueries({ queryKey: ["memories"] }); },
+    mutationFn: async (id: string) => {
+      const { error } = await (supabase as any).from("memory_comments").delete().eq("id", id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: qKey });
+      qc.invalidateQueries({ queryKey: ["memories"] });
+      toast.success("Comment removed");
+    },
   });
 
-  const handleSend = () => { const t = text.trim(); if (!t) return; setText(""); addComment.mutate(t); };
+  const handleSend = () => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const finalContent = replyTo ? `@${replyTo.authorName} ${trimmed}` : trimmed;
+    addComment.mutate(finalContent);
+  };
+
   const insertEmoji = (e: string) => {
     const el = inputRef.current;
     if (!el) { setText((v) => v + e); return; }
     const s = el.selectionStart ?? text.length, end = el.selectionEnd ?? text.length;
-    const next = text.slice(0, s) + e + text.slice(end); setText(next);
+    const next = text.slice(0, s) + e + text.slice(end);
+    setText(next);
     setTimeout(() => { el.focus(); el.setSelectionRange(s + e.length, s + e.length); }, 0);
   };
 
   return (
-    <div className="border-t border-orange-100 dark:border-gray-700 bg-gradient-to-b from-orange-50/40 dark:from-gray-800/30 to-transparent rounded-b-2xl">
-      {(error || debugError) && (
-        <div className="mx-4 mt-3 p-3 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-xl text-xs space-y-2">
-          <p className="font-bold text-red-700 dark:text-red-400">⚠️ Comments RLS blocked:</p>
-          <code className="block bg-red-100 dark:bg-red-900/30 rounded p-1.5 text-[10px] font-mono break-all">{debugError ?? (error as any)?.message}</code>
-          <pre className="bg-red-100 dark:bg-red-900/30 rounded p-1.5 text-[10px] font-mono text-red-600 dark:text-red-400 whitespace-pre-wrap">{`CREATE POLICY "read_comments" ON public.memory_comments FOR SELECT USING (auth.uid() IS NOT NULL);
-CREATE POLICY "add_comments" ON public.memory_comments FOR INSERT WITH CHECK (auth.uid() = user_id);`}</pre>
-        </div>
-      )}
-      <div ref={listRef} className="max-h-60 overflow-y-auto px-4 pt-3 pb-1 space-y-3" style={{ scrollBehavior: "smooth" }}>
-        {isLoading ? <div className="flex justify-center py-4"><Loader2 size={18} className="animate-spin text-orange-300" /></div>
-          : comments.length === 0 ? <p className="text-center text-xs text-gray-400 dark:text-gray-500 py-3">No comments yet 💬</p>
-          : comments.map((c) => {
-            const isOpt = c.id.startsWith("opt-"); const canDel = c.user_id === currentUserId || isAdmin;
+    <div ref={panelRef} className="border-t border-orange-100 dark:border-gray-700 bg-gradient-to-b from-orange-50/40 dark:from-gray-800/30 to-transparent rounded-b-2xl w-full max-w-full overflow-hidden">
+      <div ref={listRef} className="max-h-72 overflow-y-auto px-3.5 sm:px-4 pt-3 pb-2 space-y-3" style={{ scrollBehavior: "smooth" }}>
+        {isLoading ? (
+          <div className="flex justify-center py-4"><Loader2 size={18} className="animate-spin text-orange-400" /></div>
+        ) : commentThreads.length === 0 ? (
+          <p className="text-center text-xs text-gray-400 dark:text-gray-500 py-3">No comments yet. Be the first to comment! 💬</p>
+        ) : (
+          commentThreads.map((thread) => {
+            const isOpt = thread.id.startsWith("opt-");
+            const canDel = thread.author_id === currentUserId || isAdmin;
+            const authorName = thread.profiles?.full_name || (isOpt ? "You" : "Member");
+            const parsed = parseCommentContent(thread.content);
+            const isAuthor = memoryAuthorId && thread.author_id === memoryAuthorId;
+            const isLiked = likedCommentIds.has(thread.id);
+            const isExpanded = !!expandedThreads[thread.id];
+            const replyCount = thread.replies.length;
+            const currentReplyLimit = visibleReplyCounts[thread.id] ?? 5;
+            const visibleReplies = thread.replies.slice(0, currentReplyLimit);
+            const remainingReplies = replyCount - currentReplyLimit;
+
             return (
-              <div key={c.id} className={`flex gap-2 group ${isOpt ? "opacity-60" : ""}`}>
-                <Avatar className="w-7 h-7 flex-shrink-0 mt-0.5">
-                  <AvatarImage src={c.profiles?.avatar_url ?? ""} />
-                  <AvatarFallback className="bg-gradient-to-br from-teal-400 to-emerald-500 text-white text-[10px] font-bold">{c.profiles?.full_name?.charAt(0)?.toUpperCase() ?? "U"}</AvatarFallback>
-                </Avatar>
-                <div className="flex-1 min-w-0">
-                  <div className="inline-block bg-white dark:bg-gray-700 rounded-2xl rounded-tl-sm px-3 py-2 shadow-sm border border-gray-100 dark:border-gray-600 max-w-full">
-                    <p className="text-[11px] font-bold text-gray-600 dark:text-gray-300 mb-0.5 leading-none">{c.profiles?.full_name ?? (isOpt ? "You" : "Member")}</p>
-                    <p className="text-sm text-gray-800 dark:text-gray-200 leading-snug break-words">{c.comment}</p>
+              <div key={thread.id} className={`py-1.5 border-b border-orange-100/50 dark:border-gray-700/50 last:border-b-0 ${isOpt ? "opacity-60" : ""}`}>
+                {/* Top-level Root Comment */}
+                <div className="flex gap-2.5 items-start group">
+                  <Avatar className="w-7 h-7 sm:w-8 sm:h-8 flex-shrink-0 mt-0.5 ring-1 ring-orange-200/50 dark:ring-gray-600">
+                    <AvatarImage src={thread.profiles?.avatar_url ?? ""} />
+                    <AvatarFallback className="bg-gradient-to-br from-teal-400 to-emerald-500 text-white text-[10px] font-bold">
+                      {authorName.charAt(0).toUpperCase()}
+                    </AvatarFallback>
+                  </Avatar>
+
+                  <div className="flex-1 min-w-0">
+                    <div className="leading-snug">
+                      <span className="text-xs font-bold text-gray-800 dark:text-gray-200 mr-1.5">{authorName}</span>
+                      <span className="text-[11px] text-gray-400 dark:text-gray-500 mr-1.5 font-normal">
+                        {isOpt ? "Sending…" : formatInstaTime(thread.created_at)}
+                      </span>
+                      {isAuthor && (
+                        <span className="text-[10px] font-medium text-orange-500 dark:text-orange-400 mr-1.5">
+                          • Author
+                        </span>
+                      )}
+                    </div>
+
+                    <p className="text-xs text-gray-800 dark:text-gray-200 mt-0.5 whitespace-pre-wrap break-words leading-relaxed">
+                      <RichEmojiText text={parsed.body || thread.content} />
+                    </p>
+
+                    <div className="flex items-center gap-3 mt-1 text-[11px] font-semibold text-gray-400 dark:text-gray-500">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReplyTo({ id: thread.id, authorName, rootCommentId: thread.id });
+                          setExpandedThreads(prev => ({ ...prev, [thread.id]: true }));
+                          setTimeout(() => {
+                            inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                            inputRef.current?.focus();
+                          }, 80);
+                        }}
+                        className="hover:text-orange-600 dark:hover:text-orange-400 transition-colors"
+                      >
+                        Reply
+                      </button>
+                      {canDel && !isOpt && (
+                        <button
+                          type="button"
+                          onClick={() => deleteComment.mutate(thread.id)}
+                          className="hover:text-red-500 text-gray-400 dark:text-gray-500 transition-colors"
+                          title="Delete comment"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <div className="flex items-center gap-2 mt-0.5 ml-1">
-                    <span className="text-[10px] text-gray-400">{isOpt ? "Sending…" : (() => {
-                      if (!c.created_at) return "just now";
-                      const raw = typeof c.created_at === "string" ? c.created_at.trim() : "";
-                      if (!raw) return "just now";
-                      // Guard against malformed timestamps from legacy rows/schema drift.
-                      const d = new Date(/z$/i.test(raw) ? raw : `${raw}Z`);
-                      if (Number.isNaN(d.getTime())) return "just now";
-                      const diffSecs = Math.floor((Date.now() - d.getTime()) / 1000);
-                      if (diffSecs < 10) return "just now";
-                      if (diffSecs < 60) return `${diffSecs}s ago`;
-                      if (diffSecs < 120) return "1 min ago";
-                      if (diffSecs < 3600) return `${Math.floor(diffSecs / 60)} mins ago`;
-                      if (diffSecs < 7200) return "1 hr ago";
-                      return formatDistanceToNow(d, { addSuffix: true, includeSeconds: true });
-                    })()}</span>
-                    {canDel && !isOpt && <button onClick={() => deleteComment.mutate(c.id)} className="text-[10px] text-gray-300 hover:text-red-400 flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity"><Trash2 size={10} /> Delete</button>}
-                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => toggleCommentLike(thread.id)}
+                    className="text-gray-300 dark:text-gray-600 hover:text-red-500 p-1 transition-colors shrink-0 mt-0.5 flex flex-col items-center gap-0.5 min-w-[20px]"
+                    title="Like comment"
+                  >
+                    <Heart
+                      size={13}
+                      className={isLiked ? "fill-red-500 text-red-500" : ""}
+                    />
+                    {(commentLikeCounts[thread.id] ?? 0) > 0 && (
+                      <span className="text-[10px] text-gray-400 font-semibold leading-none">
+                        {commentLikeCounts[thread.id]}
+                      </span>
+                    )}
+                  </button>
                 </div>
+
+                {/* Sub-replies Section (Indented) */}
+                {replyCount > 0 && (
+                  <div className="pl-9 sm:pl-10 mt-1.5">
+                    {!isExpanded ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setExpandedThreads(prev => ({ ...prev, [thread.id]: true }));
+                          setVisibleReplyCounts(prev => ({ ...prev, [thread.id]: Math.min(5, replyCount) }));
+                        }}
+                        className="flex items-center gap-2 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-orange-600 py-1 transition-colors"
+                      >
+                        <span className="w-5 h-[1.5px] bg-gray-300 dark:bg-gray-600" />
+                        <span>View {replyCount} {replyCount === 1 ? 'reply' : 'replies'}</span>
+                      </button>
+                    ) : (
+                      <div className="space-y-2 mt-1">
+                        {visibleReplies.map((reply) => {
+                          const replyAuthor = reply.profiles?.full_name || 'Member';
+                          const replyParsed = parseCommentContent(reply.content);
+                          const isReplyLiked = likedCommentIds.has(reply.id);
+                          const canDelReply = reply.author_id === currentUserId || isAdmin;
+
+                          return (
+                            <div key={reply.id} className="flex gap-2 items-start group">
+                              <Avatar className="w-6 h-6 flex-shrink-0 mt-0.5 ring-1 ring-orange-200/40 dark:ring-gray-600">
+                                <AvatarImage src={reply.profiles?.avatar_url ?? ""} />
+                                <AvatarFallback className="text-[10px] bg-gradient-to-br from-teal-400 to-emerald-500 text-white font-bold">
+                                  {replyAuthor.charAt(0).toUpperCase()}
+                                </AvatarFallback>
+                              </Avatar>
+
+                              <div className="flex-1 min-w-0">
+                                <div className="leading-snug">
+                                  <span className="text-xs font-bold text-gray-800 dark:text-gray-200 mr-1.5">{replyAuthor}</span>
+                                  <span className="text-[11px] text-gray-400 dark:text-gray-500 mr-1.5 font-normal">
+                                    {formatInstaTime(reply.created_at)}
+                                  </span>
+                                  {memoryAuthorId && reply.author_id === memoryAuthorId && (
+                                    <span className="text-[10px] font-medium text-orange-500 dark:text-orange-400 mr-1.5">
+                                      • Author
+                                    </span>
+                                  )}
+                                </div>
+
+                                <p className="text-xs text-gray-800 dark:text-gray-200 mt-0.5 whitespace-pre-wrap break-words leading-relaxed">
+                                  <RichEmojiText text={replyParsed.body || reply.content} />
+                                </p>
+
+                                <div className="flex items-center gap-3 mt-1 text-[11px] font-semibold text-gray-400 dark:text-gray-500">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setReplyTo({ id: reply.id, authorName: replyAuthor, rootCommentId: thread.id });
+                                      setTimeout(() => {
+                                        inputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                                        inputRef.current?.focus();
+                                      }, 80);
+                                    }}
+                                    className="hover:text-orange-600 dark:hover:text-orange-400 transition-colors"
+                                  >
+                                    Reply
+                                  </button>
+                                  {canDelReply && (
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteComment.mutate(reply.id)}
+                                      className="hover:text-red-500 text-gray-400 dark:text-gray-500 transition-colors"
+                                      title="Delete reply"
+                                    >
+                                      <Trash2 size={11} />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <button
+                                type="button"
+                                onClick={() => toggleCommentLike(reply.id)}
+                                className="text-gray-300 dark:text-gray-600 hover:text-red-500 p-1 transition-colors shrink-0 mt-0.5 flex flex-col items-center gap-0.5 min-w-[20px]"
+                                title="Like reply"
+                              >
+                                <Heart
+                                  size={12}
+                                  className={isReplyLiked ? "fill-red-500 text-red-500" : ""}
+                                />
+                                {(commentLikeCounts[reply.id] ?? 0) > 0 && (
+                                  <span className="text-[9px] text-gray-400 font-semibold leading-none">
+                                    {commentLikeCounts[reply.id]}
+                                  </span>
+                                )}
+                              </button>
+                            </div>
+                          );
+                        })}
+
+                        <div className="flex items-center gap-3 pt-1">
+                          {remainingReplies > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setVisibleReplyCounts(prev => ({
+                                  ...prev,
+                                  [thread.id]: Math.min(replyCount, currentReplyLimit + 5),
+                                }));
+                              }}
+                              className="flex items-center gap-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-orange-600 py-0.5 transition-colors"
+                            >
+                              <span className="w-4 h-[1.5px] bg-gray-300 dark:bg-gray-600" />
+                              <span>View {Math.min(5, remainingReplies)} more {remainingReplies === 1 ? 'reply' : 'replies'}</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setExpandedThreads(prev => ({ ...prev, [thread.id]: false }))}
+                            className="flex items-center gap-1.5 text-xs font-semibold text-gray-500 dark:text-gray-400 hover:text-orange-600 py-0.5 transition-colors"
+                          >
+                            <span className="w-4 h-[1.5px] bg-gray-300 dark:bg-gray-600" />
+                            <span>Hide replies</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             );
-          })}
+          })
+        )}
       </div>
-      <div className="relative flex items-center gap-2 px-4 py-3">
+
+      {/* WhatsApp / Apple Styled Quick Emoji Reaction Bar */}
+      <div className="flex items-center justify-between px-3 py-1.5 border-t border-orange-100/70 dark:border-gray-700/60 overflow-x-auto no-scrollbar gap-1 bg-white/50 dark:bg-gray-800/40">
+        {QUICK_EMOJI_ITEMS.map((item) => (
+          <button
+            key={item.char}
+            type="button"
+            onClick={() => {
+              setText(prev => prev + item.char);
+              inputRef.current?.focus();
+            }}
+            className="p-1 rounded-full hover:scale-125 active:scale-95 transition-transform flex items-center justify-center shrink-0"
+            title={`Add ${item.title}`}
+          >
+            <AppleEmoji char={item.char} code={item.code} size={22} alt={item.title} />
+          </button>
+        ))}
+      </div>
+
+      {/* Reply-to targeting badge */}
+      {replyTo && (
+        <div className="mx-3 mb-1.5 flex items-center justify-between bg-orange-100/70 dark:bg-orange-950/40 border border-orange-200/70 dark:border-orange-900/50 rounded-full px-3 py-1 text-xs text-orange-700 dark:text-orange-300 shadow-sm animate-in fade-in slide-in-from-bottom-1">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="text-[11px] opacity-75 shrink-0">Replying to</span>
+            <span className="font-semibold truncate text-[11px]">@{replyTo.authorName}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setReplyTo(null)}
+            className="hover:text-red-500 transition-colors p-0.5"
+            title="Cancel reply"
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+
+      {/* Comment Input */}
+      <div className="relative flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-4 py-2 w-full max-w-full min-w-0 box-border border-t border-orange-100/70 dark:border-gray-700/50">
         <Avatar className="w-7 h-7 flex-shrink-0">
-          <AvatarFallback className="bg-gradient-to-br from-orange-400 to-rose-500 text-white text-[10px] font-bold">{user?.email?.charAt(0)?.toUpperCase() ?? "U"}</AvatarFallback>
+          <AvatarFallback className="bg-gradient-to-br from-orange-400 to-rose-500 text-white text-[10px] font-bold">
+            {user?.email?.charAt(0)?.toUpperCase() ?? "U"}
+          </AvatarFallback>
         </Avatar>
-        <div className="flex-1 flex items-center bg-white dark:bg-gray-700 rounded-2xl border border-gray-200 dark:border-gray-600 px-3 py-1.5 gap-1.5 focus-within:ring-2 focus-within:ring-orange-200 transition-all shadow-sm">
-          <button onClick={() => setShowEmoji((v) => !v)} className="text-gray-400 hover:text-orange-400 flex-shrink-0"><SmilePlus size={16} /></button>
-          <input ref={inputRef} value={text} onChange={(e) => setText(e.target.value)}
+        <div className="flex-1 min-w-0 flex items-center bg-white dark:bg-gray-700 rounded-2xl border border-gray-200 dark:border-gray-600 px-2.5 sm:px-3 py-1.5 gap-1.5 focus-within:ring-2 focus-within:ring-orange-200 transition-all shadow-sm">
+          <button type="button" onClick={() => setShowEmoji((v) => !v)} className="text-gray-400 hover:text-orange-400 flex-shrink-0">
+            <SmilePlus size={16} />
+          </button>
+          <input
+            ref={inputRef}
+            value={text}
+            onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSend(); } }}
-            placeholder="Write a comment…" className="flex-1 text-sm bg-transparent outline-none text-gray-700 dark:text-gray-200 placeholder:text-gray-400 min-w-0" />
-          <button onClick={handleSend} disabled={!text.trim()} className="w-6 h-6 rounded-full bg-orange-500 hover:bg-orange-600 disabled:opacity-40 flex items-center justify-center flex-shrink-0"><Send size={11} className="text-white" /></button>
+            placeholder={replyTo ? `Reply to @${replyTo.authorName}…` : "Write a comment…"}
+            className="flex-1 text-sm bg-transparent outline-none text-gray-700 dark:text-gray-200 placeholder:text-gray-400 min-w-0"
+          />
+          <button
+            type="button"
+            onClick={handleSend}
+            disabled={!text.trim()}
+            className="w-7 h-7 rounded-full bg-orange-500 hover:bg-orange-600 disabled:opacity-40 flex items-center justify-center flex-shrink-0 transition-all"
+          >
+            <Send size={12} className="text-white ml-0.5" />
+          </button>
         </div>
         {showEmoji && <EmojiPicker onSelect={insertEmoji} onClose={() => setShowEmoji(false)} position="top" />}
       </div>
@@ -3092,7 +3410,14 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
           <span className="ml-auto text-[10px] text-gray-300 dark:text-gray-600 font-medium pr-1">{format(new Date(memory.created_at), "dd MMM yyyy")}</span>
         </div>
       </div>
-      {showComments && <CommentsPanel memoryId={memory.id} currentUserId={currentUserId} isAdmin={isAdmin} />}
+      {showComments && (
+        <CommentsPanel
+          memoryId={memory.id}
+          memoryAuthorId={memory.profiles?.user_id || (memory as any).user_id || (memory as any).created_by || (memory as any).author_id}
+          currentUserId={currentUserId}
+          isAdmin={isAdmin}
+        />
+      )}
     </div>
   );
 }

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<data-extraction-rules>
+    <cloud-backup>
+        <!-- Exclude WebView local storage to prevent cloud backup of Supabase session and auth tokens -->
+        <exclude domain="root" path="app_webview" />
+        <!-- Exclude shared preferences holding session or push tokens -->
+        <exclude domain="sharedpref" path="CapacitorStorage.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <!-- Exclude WebView credentials from direct device-to-device transfers -->
+        <exclude domain="root" path="app_webview" />
+        <exclude domain="sharedpref" path="CapacitorStorage.xml" />
+    </device-transfer>
+</data-extraction-rules>

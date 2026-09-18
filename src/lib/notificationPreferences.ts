@@ -127,7 +127,9 @@ const isBrowser = typeof window !== 'undefined';
 const missingTablesCache: Record<string, boolean> = {
   user_notification_preferences: isBrowser ? localStorage.getItem('use_db_notification_tables') !== 'true' : true,
   village_notification_settings: isBrowser ? localStorage.getItem('use_db_notification_tables') !== 'true' : true,
+  event_notification_mutes: isBrowser ? localStorage.getItem('use_db_notification_tables') !== 'true' : true,
 };
+
 
 export function isTableMarkedAsMissing(tableName: string): boolean {
   if (missingTablesCache[tableName] !== undefined) return missingTablesCache[tableName];
