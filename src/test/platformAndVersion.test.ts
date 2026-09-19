@@ -45,7 +45,7 @@ describe('Phase 1 Centralized Version Architecture (src/lib/version.ts)', () => 
   it('returns full version info asynchronously', async () => {
     const info = await getAppVersionInfo();
     expect(info).toBeDefined();
-    expect(info.webVersion).toBe('2026.09.18.1');
+    expect(info.webVersion).toBe(WEB_BUNDLE_VERSION);
     expect(info.apiVersion).toBe('v1');
     expect(info.nativeVersion).toBeTruthy();
   });

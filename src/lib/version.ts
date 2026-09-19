@@ -20,11 +20,31 @@ export interface AppVersionInfo {
  * - API_COMPATIBILITY_VERSION: Active database/RPC API contract schema.
  * - FALLBACK_NATIVE_VERSION / BUILD: Matches the current production Android build.gradle.
  */
-export const WEB_BUNDLE_VERSION = '2026.09.18.1';
+export const WEB_BUNDLE_VERSION = import.meta.env.VITE_WEB_BUNDLE_VERSION || '2026.09.19.1';
 export const API_COMPATIBILITY_VERSION = 'v1';
 export const FALLBACK_NATIVE_VERSION = '1.0.511';
 export const FALLBACK_NATIVE_BUILD = '511';
 export const APP_DISPLAY_NAME = 'Varadayapalli Village Connect';
+
+/**
+ * Resolves the currently active web bundle version (either the baseline or the confirmed OTA version).
+ */
+export function getActiveWebBundleVersion(): string {
+  if (typeof window !== 'undefined') {
+    try {
+      const raw = window.localStorage.getItem('vc_ota_state');
+      if (raw) {
+        const parsed = JSON.parse(raw) as { currentVersion?: string };
+        if (parsed?.currentVersion && typeof parsed.currentVersion === 'string') {
+          return parsed.currentVersion;
+        }
+      }
+    } catch {
+      // Fall back to baseline
+    }
+  }
+  return WEB_BUNDLE_VERSION;
+}
 
 let cachedVersionInfo: AppVersionInfo | null = null;
 
@@ -60,7 +80,7 @@ export async function getAppVersionInfo(): Promise<AppVersionInfo> {
     appName,
     nativeVersion,
     nativeBuild,
-    webVersion: WEB_BUNDLE_VERSION,
+    webVersion: getActiveWebBundleVersion(),
     apiVersion: API_COMPATIBILITY_VERSION,
     platform,
     isNative,
@@ -83,7 +103,7 @@ export function getAppVersionSnapshot(): AppVersionInfo {
     appName: APP_DISPLAY_NAME,
     nativeVersion: isNative ? FALLBACK_NATIVE_VERSION : 'Web Browser',
     nativeBuild: isNative ? FALLBACK_NATIVE_BUILD : '',
-    webVersion: WEB_BUNDLE_VERSION,
+    webVersion: getActiveWebBundleVersion(),
     apiVersion: API_COMPATIBILITY_VERSION,
     platform,
     isNative,

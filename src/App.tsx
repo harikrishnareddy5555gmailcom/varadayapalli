@@ -38,6 +38,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/services/supabaseService";
+import { OtaUpdateBanner } from "@/components/OtaUpdateBanner";
+import { initializeOtaBootGuard, confirmOtaBootSuccess } from "@/lib/ota/otaService";
 
 const LoginPage = React.lazy(() => import("@/pages/auth/LoginPage"));
 const RegisterPage = React.lazy(() => import("@/pages/auth/RegisterPage"));
@@ -414,6 +416,15 @@ function AppBehaviorManager() {
   }, []);
 
   React.useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    void initializeOtaBootGuard().then((bootOk) => {
+      if (bootOk) {
+        confirmOtaBootSuccess();
+      }
+    });
+  }, []);
+
+  React.useEffect(() => {
     if (!shouldUseAppLock()) return;
     if (appLocked && getAppSecuritySettings().biometricEnabled) {
       void unlockApp();
@@ -715,6 +726,7 @@ const App = () => (
             <AuthProvider>
               <VillageProvider>
                 <AppBehaviorManager />
+                <OtaUpdateBanner />
                 <React.Suspense
                   fallback={
                     <div className="flex items-center justify-center min-h-[40vh] p-6 text-emerald-600">

@@ -25,6 +25,7 @@ android/local.properties
 *.sln
 *.sw?
 *.zip
+!public/ota/releases/**/bundle.zip
 supabase/.temp/
 
 # Allow vendored package dist
