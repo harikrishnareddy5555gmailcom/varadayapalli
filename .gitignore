@@ -30,3 +30,7 @@ supabase/.temp/
 
 # Allow vendored package dist
 !packages/media-engine/dist/**
+
+.env
+.env.*
+!.env.example
