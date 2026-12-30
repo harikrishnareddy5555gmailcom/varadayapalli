@@ -43,6 +43,7 @@ import { Video, Play } from 'lucide-react';
 import { useTranslation } from '@/contexts/LanguageContext';
 import { addToOfflineQueue, registerOfflineSync } from '@/lib/offlineQueue';
 import { translateContent } from '@/services/aiService';
+import { ReportModal } from '@/components/ReportModal';
 
 // ---- Types ----
 interface PostWithAuthor {
@@ -181,10 +182,36 @@ const CreatePost: React.FC = () => {
     setImagePreviews(p => p.filter((_, i) => i !== index));
   };
 
-  const uploadImages = async (): Promise<string[]> => {
+  const uploadMediaFiles = async (): Promise<string[]> => {
     if (!imageFiles.length) return [];
-    const compressed = await compressImages(imageFiles, 'post');
-    return await Promise.all(compressed.map((file) => uploadWithRetry(file)));
+    const urls: string[] = [];
+
+    for (const file of imageFiles) {
+      if (file.type.startsWith('video/')) {
+        try {
+          const { file: compVideo } = await StatusCompressionService.compressVideo(
+            file,
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            'standard',
+            `feed_${Date.now()}`
+          );
+          const url = await uploadWithRetry(compVideo);
+          urls.push(url);
+        } catch (vErr) {
+          console.warn('[VME][FEED] Video compression fallback:', vErr);
+          const url = await uploadWithRetry(file);
+          urls.push(url);
+        }
+      } else {
+        const [compImg] = await compressImages([file], 'post');
+        const url = await uploadWithRetry(compImg || file);
+        urls.push(url);
+      }
+    }
+    return urls;
   };
 
   const createMutation = useMutation({
@@ -192,12 +219,13 @@ const CreatePost: React.FC = () => {
       if (!currentVillage || !user) throw new Error('No village selected');
       setUploading(true);
       try {
-        const mediaUrls = await uploadImages();
+        const mediaUrls = await uploadMediaFiles();
+        const hasVideo = imageFiles.some(f => f.type.startsWith('video/'));
         const payload = {
           village_id: currentVillage.id,
           author_id: user.id,
           content,
-          post_type: mediaUrls.length > 0 ? 'image' : 'text',
+          post_type: mediaUrls.length > 0 ? (hasVideo ? 'video' : 'image') : 'text',
           location_tag: locationTag || null,
           is_announcement: isAnnouncement ?? false,
           is_pinned: isAnnouncement ?? false,
@@ -658,6 +686,14 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
   const isAdmin = role === 'admin' || role === 'super_admin' || role === 'moderator';
   const isSuperAdminOrAdmin = role === 'admin' || role === 'super_admin';
   const isAuthor = user?.id === post.author_id;
+
+  const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [reportTarget, setReportTarget] = useState<{
+    contentType: 'post' | 'comment';
+    contentId: string;
+    contentSnippet: string;
+    reportedUserId?: string | null;
+  } | null>(null);
 
   const likeMutation = useMutation({
     mutationFn: async () => {
@@ -1280,23 +1316,35 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
             </div>
           </div>
 
-          {(isAuthor || isAdmin) && (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button className="rounded-full border border-border/70 bg-background/60 p-2 text-muted-foreground transition-colors hover:border-primary/25 hover:text-foreground dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]">
-                  <MoreHorizontal size={16} />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button className="rounded-full border border-border/70 bg-background/60 p-2 text-muted-foreground transition-colors hover:border-primary/25 hover:text-foreground dark:border-white/10 dark:bg-white/[0.04] dark:hover:bg-white/[0.08]">
+                <MoreHorizontal size={16} />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {(isAuthor || isAdmin) && (
                 <DropdownMenuItem className="text-destructive" onClick={() => setShowDeleteConfirm(true)}>
                   <Trash2 size={14} className="mr-2" />{t('deletePost')}
                 </DropdownMenuItem>
-                <DropdownMenuItem>
-                  <Flag size={14} className="mr-2" />{t('reportPost')}
+              )}
+              {user && user.id !== post.author_id && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    setReportTarget({
+                      contentType: 'post',
+                      contentId: post.id,
+                      contentSnippet: post.content,
+                      reportedUserId: post.author_id,
+                    });
+                    setReportModalOpen(true);
+                  }}
+                >
+                  <Flag size={14} className="mr-2 text-red-500" />{t('reportPost')}
                 </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          )}
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         <AlertDialog open={showDeleteConfirm} onOpenChange={setShowDeleteConfirm}>
@@ -1660,6 +1708,24 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
                             <Trash2 size={11} />
                           </button>
                         )}
+                        {user && user.id !== thread.author_id && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setReportTarget({
+                                contentType: 'comment',
+                                contentId: thread.id,
+                                contentSnippet: thread.content,
+                                reportedUserId: thread.author_id,
+                              });
+                              setReportModalOpen(true);
+                            }}
+                            className="hover:text-red-500 text-muted-foreground/60 p-0.5 transition-colors"
+                            title="Report comment"
+                          >
+                            <Flag size={11} />
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1756,6 +1822,24 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
                                         title="Delete comment"
                                       >
                                         <Trash2 size={11} />
+                                      </button>
+                                    )}
+                                    {user && user.id !== reply.author_id && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setReportTarget({
+                                            contentType: 'comment',
+                                            contentId: reply.id,
+                                            contentSnippet: reply.content,
+                                            reportedUserId: reply.author_id,
+                                          });
+                                          setReportModalOpen(true);
+                                        }}
+                                        className="hover:text-red-500 text-muted-foreground/60 p-0.5 transition-colors"
+                                        title="Report reply"
+                                      >
+                                        <Flag size={11} />
                                       </button>
                                     )}
                                   </div>
@@ -1884,6 +1968,21 @@ const PostCard: React.FC<{ post: PostWithAuthor; villageId?: string; highlighted
           </div>
         )}
       </div>
+
+      {reportModalOpen && reportTarget && (
+        <ReportModal
+          isOpen={reportModalOpen}
+          onClose={() => {
+            setReportModalOpen(false);
+            setReportTarget(null);
+          }}
+          contentType={reportTarget.contentType}
+          contentId={reportTarget.contentId}
+          contentSnippet={reportTarget.contentSnippet}
+          reportedUserId={reportTarget.reportedUserId}
+          villageId={post.village_id}
+        />
+      )}
     </>
   );
 });

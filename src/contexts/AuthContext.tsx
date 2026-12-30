@@ -513,7 +513,8 @@
 import React, { createContext, useContext, useEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { User, Session } from '@supabase/supabase-js';
 import { supabase } from '@/services/supabaseService';
-import { getSession as authGetSession, signOut as authSignOut } from '@/services/authService';
+import { getSession as authGetSession, signOut as authSignOut, getUser as authGetUser } from '@/services/authService';
+import { toast } from 'sonner';
 import type { Database } from '@/integrations/supabase/types';
 import { sendPushNotification } from '@/lib/pushNotifications';
 
@@ -540,7 +541,13 @@ function readAuthSnapshot(): AuthSnapshot | null {
     const raw = window.localStorage.getItem(AUTH_SNAPSHOT_STORAGE_KEY);
     if (!raw) return null;
 
-    return JSON.parse(raw) as AuthSnapshot;
+    const snapshot = JSON.parse(raw) as AuthSnapshot;
+    // Self-healing: if snapshot contains known deleted/broken avatar asset, sanitize it immediately
+    if (snapshot?.profile?.avatar_url && snapshot.profile.avatar_url.includes('fs2wbjkjzlqjvltxglke')) {
+      snapshot.profile.avatar_url = null;
+      writeAuthSnapshot(snapshot);
+    }
+    return snapshot;
   } catch {
     window.localStorage.removeItem(AUTH_SNAPSHOT_STORAGE_KEY);
     return null;
@@ -599,6 +606,7 @@ interface AuthContextType {
   profile: Profile | null;
   role: AppRole | null;
   loading: boolean;
+  profileLoaded: boolean;
   signUp: (data: SignUpData) => Promise<{ error: Error | null }>;
   signIn: (mobile: string, password: string) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
@@ -611,6 +619,7 @@ const AuthContext = createContext<AuthContextType>({
   profile: null,
   role: null,
   loading: true,
+  profileLoaded: false,
   signUp: async () => ({ error: null }),
   signIn: async () => ({ error: null }),
   signOut: async () => {},
@@ -651,6 +660,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const [loading, setLoading] = useState<boolean>(() => !initialSnapshot?.user && !isOffline());
+  const [profileLoaded, setProfileLoaded] = useState<boolean>(() => !initialSnapshot?.user || isOffline());
 
   const mountedRef = useRef(true);
 
@@ -669,50 +679,160 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     writeAuthSnapshot(nextSnapshot);
   }, [profile, role, session, user]);
 
-  // ================= FETCH PROFILE =================
-  const fetchProfile = useCallback(async (userId: string) => {
-    try {
-      const [profileRes, rolesRes] = await Promise.all([
-        supabase.from('profiles').select('*').eq('user_id', userId).maybeSingle(),
-        supabase.from('user_roles').select('role').eq('user_id', userId),
-      ]);
+  // Self-heal: listen for avatar load failures to update current user's profile and localStorage snapshot
+  useEffect(() => {
+    const handleAvatarError = (event: Event) => {
+      const customEvent = event as CustomEvent<{ url?: string }>;
+      const failedUrl = customEvent?.detail?.url;
+      if (!failedUrl) return;
 
-      if (!mountedRef.current) return;
-
-      setProfile(profileRes.data ?? null);
-
-      const rolesData = rolesRes.data as Array<{ role: AppRole }> | null;
-
-      const roleOrder: Record<AppRole, number> = {
-        super_admin: 1,
-        admin: 2,
-        moderator: 3,
-        user: 4,
-      };
-
-      const topRole =
-        rolesData && rolesData.length > 0
-          ? [...rolesData].sort(
-              (a, b) =>
-                (roleOrder[a.role] ?? 99) - (roleOrder[b.role] ?? 99)
-            )[0].role
-          : null;
-
-      setRole(topRole);
-    } catch {
-      if (!mountedRef.current) return;
-
-      const cachedSnapshot = cachedSnapshotRef.current;
-      if (cachedSnapshot?.user?.id === userId && (isOffline() || cachedSnapshot.profile || cachedSnapshot.role)) {
-        setProfile(cachedSnapshot.profile ?? null);
-        setRole(cachedSnapshot.role ?? null);
-        return;
+      if (profileRef.current?.avatar_url === failedUrl) {
+        setProfile((prev) => (prev ? { ...prev, avatar_url: null } : null));
+        if (cachedSnapshotRef.current?.profile) {
+          cachedSnapshotRef.current = {
+            ...cachedSnapshotRef.current,
+            profile: { ...cachedSnapshotRef.current.profile, avatar_url: null },
+          };
+          writeAuthSnapshot(cachedSnapshotRef.current);
+        }
       }
+    };
 
+    window.addEventListener('vc:avatar-error', handleAvatarError);
+    return () => window.removeEventListener('vc:avatar-error', handleAvatarError);
+  }, [setProfile]);
+
+  // ================= HANDLE INVALID SESSION =================
+  const handleInvalidSession = useCallback(async (message?: string) => {
+    try {
+      cachedSnapshotRef.current = null;
+      writeAuthSnapshot(null);
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem('vc-query-cache:v1');
+        window.dispatchEvent(new CustomEvent('vc:clear-query-cache'));
+      }
+      await authSignOut({ scope: 'local' }).catch(() => {});
+    } catch {
+      // Ignore cleanup error
+    } finally {
+      setUser(null);
+      setSession(null);
       setProfile(null);
       setRole(null);
+      setProfileLoaded(true);
+      setLoading(false);
+      if (message) {
+        toast.error(message);
+      }
+      if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+        window.history.replaceState(null, '', '/login');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }
     }
-  }, [setProfile, setRole]);
+  }, [setUser, setSession, setProfile, setRole]);
+
+  // ================= FETCH PROFILE =================
+  const profileFetchInFlightRef = useRef<{ userId: string; promise: Promise<void> } | null>(null);
+  const lastProfileReverifyAtRef = useRef<number>(0);
+
+  const fetchProfile = useCallback(async (userId: string) => {
+    if (profileFetchInFlightRef.current?.userId === userId) {
+      return profileFetchInFlightRef.current.promise;
+    }
+
+    const promise = (async () => {
+      try {
+        const [profileRes, rolesRes] = await Promise.all([
+          supabase.from('profiles').select('*').eq('user_id', userId).maybeSingle(),
+          supabase.from('user_roles').select('role').eq('user_id', userId),
+        ]);
+
+        if (!mountedRef.current) return;
+
+        // Handle temporary network/database failure - do not sign out
+        if (profileRes.error) {
+          const cachedSnapshot = cachedSnapshotRef.current;
+          if (cachedSnapshot?.user?.id === userId && cachedSnapshot.profile) {
+            setProfile(cachedSnapshot.profile);
+            setRole(cachedSnapshot.role ?? null);
+          }
+          setProfileLoaded(true);
+          return;
+        }
+
+        // Definitively check for deleted / invalid user
+        if (profileRes.data === null && !isOffline()) {
+          const { data: authUserData, error: authUserError } = await authGetUser();
+          if (!mountedRef.current) return;
+
+          const isAuthInvalid =
+            !authUserData?.user && !authUserError
+              ? true
+              : Boolean(
+                  authUserError &&
+                  (authUserError.status === 401 ||
+                   authUserError.status === 403 ||
+                   authUserError.message?.toLowerCase().includes('not found') ||
+                   authUserError.name === 'AuthSessionMissingError')
+                );
+
+          if (isAuthInvalid) {
+            await handleInvalidSession('Your account is no longer available. Please sign in with another account.');
+            return;
+          }
+        }
+
+        const fetchedProfile = profileRes.data ? { ...profileRes.data } : null;
+        if (fetchedProfile?.avatar_url && fetchedProfile.avatar_url.includes('fs2wbjkjzlqjvltxglke')) {
+          fetchedProfile.avatar_url = null;
+          void supabase.from('profiles').update({ avatar_url: null }).eq('user_id', userId);
+        }
+
+        setProfile(fetchedProfile);
+
+        const rolesData = rolesRes.data as Array<{ role: AppRole }> | null;
+
+        const roleOrder: Record<AppRole, number> = {
+          super_admin: 1,
+          admin: 2,
+          moderator: 3,
+          user: 4,
+        };
+
+        const topRole =
+          rolesData && rolesData.length > 0
+            ? [...rolesData].sort(
+                (a, b) =>
+                  (roleOrder[a.role] ?? 99) - (roleOrder[b.role] ?? 99)
+              )[0].role
+            : null;
+
+        setRole(topRole);
+        setProfileLoaded(true);
+      } catch {
+        if (!mountedRef.current) return;
+
+        const cachedSnapshot = cachedSnapshotRef.current;
+        if (cachedSnapshot?.user?.id === userId && (isOffline() || cachedSnapshot.profile || cachedSnapshot.role)) {
+          setProfile(cachedSnapshot.profile ?? null);
+          setRole(cachedSnapshot.role ?? null);
+          setProfileLoaded(true);
+          return;
+        }
+
+        setProfile(null);
+        setRole(null);
+        setProfileLoaded(true);
+      } finally {
+        if (profileFetchInFlightRef.current?.userId === userId) {
+          profileFetchInFlightRef.current = null;
+        }
+      }
+    })();
+
+    profileFetchInFlightRef.current = { userId, promise };
+    return promise;
+  }, [setProfile, setRole, handleInvalidSession]);
 
   const refreshProfile = useCallback(async () => {
     if (user) await fetchProfile(user.id);
@@ -724,10 +844,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const cachedSnapshot = cachedSnapshotRef.current;
 
     const timeout = setTimeout(() => {
-      if (mountedRef.current) setLoading(false);
+      if (mountedRef.current) {
+        setLoading(false);
+        setProfileLoaded(true);
+      }
     }, 1500);
 
-    authGetSession().then(({ data: { session }, error }) => {
+    authGetSession().then(async ({ data: { session }, error }) => {
       if (!mountedRef.current) return;
 
       if (error) {
@@ -742,15 +865,43 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setSession(session);
         setUser(session.user);
 
+        // When online, quickly verify if user still exists in auth
+        if (!isOffline()) {
+          const { data: authUserData, error: authUserError } = await authGetUser();
+          if (!mountedRef.current) return;
+
+          const isAuthInvalid =
+            !authUserData?.user && !authUserError
+              ? true
+              : Boolean(
+                  authUserError &&
+                  (authUserError.status === 401 ||
+                   authUserError.status === 403 ||
+                   authUserError.message?.toLowerCase().includes('not found') ||
+                   authUserError.name === 'AuthSessionMissingError')
+                );
+
+          if (isAuthInvalid) {
+            await handleInvalidSession('Your account is no longer available. Please sign in with another account.');
+            clearTimeout(timeout);
+            setLoading(false);
+            return;
+          }
+        }
+
         fetchProfile(session.user.id).finally(() => {
           clearTimeout(timeout);
-          if (mountedRef.current) setLoading(false);
+          if (mountedRef.current) {
+            setProfileLoaded(true);
+            setLoading(false);
+          }
         });
       } else if (cachedSnapshot?.user && isOffline()) {
         setSession(cachedSnapshot.session ?? null);
         setUser(cachedSnapshot.user ?? null);
         setProfile(cachedSnapshot.profile ?? null);
         setRole(cachedSnapshot.role ?? null);
+        setProfileLoaded(true);
         clearTimeout(timeout);
         setLoading(false);
       } else {
@@ -761,6 +912,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(null);
         setProfile(null);
         setRole(null);
+        setProfileLoaded(true);
         clearTimeout(timeout);
         setLoading(false);
       }
@@ -772,6 +924,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(cachedSnapshot.user ?? null);
         setProfile(cachedSnapshot.profile ?? null);
         setRole(cachedSnapshot.role ?? null);
+        setProfileLoaded(true);
       } else {
         cachedSnapshotRef.current = null;
         writeAuthSnapshot(null);
@@ -780,6 +933,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setUser(null);
         setProfile(null);
         setRole(null);
+        setProfileLoaded(true);
       }
 
       clearTimeout(timeout);
@@ -809,16 +963,21 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setUser(cachedSnapshotRef.current.user ?? null);
             setProfile(cachedSnapshotRef.current.profile ?? null);
             setRole(cachedSnapshotRef.current.role ?? null);
+            setProfileLoaded(true);
             setLoading(false);
             return;
           }
 
           cachedSnapshotRef.current = null;
           writeAuthSnapshot(null);
+          if (typeof window !== 'undefined') {
+            window.localStorage.removeItem('vc-query-cache:v1');
+          }
           setSession(null);
           setUser(null);
           setProfile(null);
           setRole(null);
+          setProfileLoaded(true);
           setLoading(false);
           return;
         }
@@ -837,6 +996,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
         setProfile(null);
         setRole(null);
+        setProfileLoaded(true);
         setLoading(false);
       }
     );
@@ -846,7 +1006,33 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearTimeout(timeout);
       subscription.unsubscribe();
     };
-  }, [fetchProfile, setSession, setUser, setProfile, setRole]);
+  }, [fetchProfile, setSession, setUser, setProfile, setRole, handleInvalidSession]);
+
+  // ================= WINDOW FOCUS & VISIBILITY RE-VERIFICATION =================
+  useEffect(() => {
+    const PROFILE_REVERIFY_COOLDOWN_MS = 30_000;
+
+    const handleReverify = () => {
+      if (isOffline() || !userRef.current?.id) return;
+      const now = Date.now();
+      if (now - lastProfileReverifyAtRef.current < PROFILE_REVERIFY_COOLDOWN_MS) return;
+      lastProfileReverifyAtRef.current = now;
+      void fetchProfile(userRef.current.id);
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        handleReverify();
+      }
+    };
+
+    window.addEventListener('focus', handleReverify);
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      window.removeEventListener('focus', handleReverify);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [fetchProfile]);
 
   // ================= SIGN UP =================
   const signUp = useCallback(async ({
@@ -1126,12 +1312,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch (e) {
       console.error('Error resetting active status on logout:', e);
     } finally {
+      if (typeof window !== 'undefined') {
+        window.localStorage.removeItem('vc-query-cache:v1');
+        window.dispatchEvent(new CustomEvent('vc:clear-query-cache'));
+      }
       cachedSnapshotRef.current = null;
       writeAuthSnapshot(null);
       setUser(null);
       setSession(null);
       setProfile(null);
       setRole(null);
+      setProfileLoaded(false);
     }
   }, [user?.id]);
 
@@ -1142,12 +1333,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       profile,
       role,
       loading,
+      profileLoaded,
       signUp,
       signIn,
       signOut,
       refreshProfile,
     }),
-    [user, session, profile, role, loading, signUp, signIn, signOut, refreshProfile]
+    [user, session, profile, role, loading, profileLoaded, signUp, signIn, signOut, refreshProfile]
   );
 
   return (

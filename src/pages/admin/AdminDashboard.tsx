@@ -1,9 +1,10 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
-import { CheckCircle, XCircle, Users, Clock, BarChart3, Bell, Loader2, Shield, DollarSign, MessageSquare } from 'lucide-react';
+import { CheckCircle, XCircle, Users, Clock, BarChart3, Bell, Loader2, Shield, DollarSign, MessageSquare, Trash2, Flag } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { toast } from 'sonner';
@@ -79,6 +80,34 @@ const AdminDashboard: React.FC = () => {
     enabled: !!currentVillage,
   });
 
+  // Pending account deletion requests (Super Admin or delegated Admin)
+  const { data: pendingDeletionCount = 0 } = useQuery({
+    queryKey: ['pending-deletion-count'],
+    queryFn: async () => {
+      const { count, error } = await (supabase as any)
+        .from('account_deletion_requests')
+        .select('*', { count: 'exact', head: true })
+        .eq('status', 'pending');
+      if (error) return 0;
+      return count ?? 0;
+    },
+    enabled: isSuperAdmin || role === 'admin',
+  });
+
+  // Pending community content reports
+  const { data: pendingReportsCount = 0 } = useQuery({
+    queryKey: ['pending-reports-count'],
+    queryFn: async () => {
+      const { count, error } = await (supabase as any)
+        .from('content_reports')
+        .select('*', { count: 'exact', head: true })
+        .eq('status', 'pending');
+      if (error) return 0;
+      return count ?? 0;
+    },
+    enabled: isSuperAdmin || role === 'admin',
+  });
+
   const approveUser = useMutation({
     mutationFn: async (userId: string) => {
       const { error } = await (supabase as any)
@@ -151,6 +180,54 @@ const AdminDashboard: React.FC = () => {
           </div>
         ))}
       </div>
+
+      {/* Account Deletion Requests Banner */}
+      {(isSuperAdmin || role === 'admin') && pendingDeletionCount > 0 && (
+        <div className="mb-4 p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-amber-500/20 flex items-center justify-center flex-shrink-0 text-amber-600 dark:text-amber-400">
+              <Trash2 size={18} />
+            </div>
+            <div>
+              <p className="font-semibold text-sm text-foreground">
+                {pendingDeletionCount} Account Deletion Request{pendingDeletionCount > 1 ? 's' : ''} Pending
+              </p>
+              <p className="text-xs text-muted-foreground">
+                User requested permanent account deletion requiring review & verification.
+              </p>
+            </div>
+          </div>
+          <Link to="/admin/deletion-requests" className="flex-shrink-0">
+            <Button size="sm" variant="outline" className="w-full sm:w-auto border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 text-xs font-semibold">
+              Review Requests ({pendingDeletionCount})
+            </Button>
+          </Link>
+        </div>
+      )}
+
+      {/* Community Content Reports Banner */}
+      {pendingReportsCount > 0 && (
+        <div className="mb-6 p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-rose-500/20 flex items-center justify-center flex-shrink-0 text-rose-600 dark:text-rose-400">
+              <Flag size={18} />
+            </div>
+            <div>
+              <p className="font-semibold text-sm text-foreground">
+                {pendingReportsCount} Content Report{pendingReportsCount > 1 ? 's' : ''} Pending Review
+              </p>
+              <p className="text-xs text-muted-foreground">
+                Community members reported posts, comments, memories, or discussions.
+              </p>
+            </div>
+          </div>
+          <Link to="/admin/reports" className="flex-shrink-0">
+            <Button size="sm" variant="outline" className="w-full sm:w-auto border-rose-500/40 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20 text-xs font-semibold">
+              Open Report Center ({pendingReportsCount})
+            </Button>
+          </Link>
+        </div>
+      )}
 
       {/* Pending Approvals */}
       <div className="vcp-card p-5">

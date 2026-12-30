@@ -1,9 +1,9 @@
 import React, { useEffect, useState, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, Link } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/services/supabaseService';
-import { useMutation } from '@tanstack/react-query';
-import { Camera, Phone, Briefcase, Edit2, Save, X, Loader2, KeyRound, Eye, EyeOff, ShieldCheck, Fingerprint, Lock, Trash2, LogOut, Info } from 'lucide-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Camera, Phone, Briefcase, Edit2, Save, X, Loader2, KeyRound, Eye, EyeOff, ShieldCheck, Fingerprint, Lock, Trash2, LogOut, Info, AlertTriangle, Shield, ExternalLink, Clock } from 'lucide-react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,6 +15,12 @@ import { cn } from '@/lib/utils';
 import { formatIndiaMonthYear } from '@/lib/dateTime';
 import { compressImage } from '@/lib/imageCompression';
 import { uploadMedia } from '@/services/mediaService';
+import {
+  submitAccountDeletionRequest,
+  getMyDeletionRequest,
+  cancelAccountDeletionRequest,
+} from '@/services/accountDeletionService';
+import { format, formatDistanceToNow } from 'date-fns';
 import {
   authenticateWithDeviceSecurity,
   clearPinLock,
@@ -75,6 +81,67 @@ const ProfilePage: React.FC = () => {
   const [appPin, setAppPin] = useState('');
   const [confirmAppPin, setConfirmAppPin] = useState('');
   const [savingPin, setSavingPin] = useState(false);
+
+  // Account deletion request state
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deletionReason, setDeletionReason] = useState('');
+  const [deleteConfirmInput, setDeleteConfirmInput] = useState('');
+  const [submittingDeletion, setSubmittingDeletion] = useState(false);
+  const [cancellingRequest, setCancellingRequest] = useState(false);
+
+  const { data: myDeletionRequest, refetch: refetchDeletionRequest } = useQuery({
+    queryKey: ['my-deletion-request', profile?.user_id],
+    queryFn: async () => {
+      const res = await getMyDeletionRequest();
+      return res.data;
+    },
+    enabled: !!profile?.user_id,
+  });
+
+  const handleRequestAccountDeletion = async () => {
+    if (!profile?.user_id) return;
+    if (deleteConfirmInput.trim().toLowerCase() !== 'delete') {
+      toast.error('Please type "DELETE" to confirm your deletion request.');
+      return;
+    }
+
+    setSubmittingDeletion(true);
+    try {
+      const res = await submitAccountDeletionRequest(deletionReason.trim() || undefined);
+      if (!res.success) {
+        toast.error(res.error || 'Failed to submit deletion request');
+        return;
+      }
+
+      toast.success(res.message || 'Account deletion request submitted. A Super Admin will review it.');
+      setDeleteModalOpen(false);
+      setDeleteConfirmInput('');
+      setDeletionReason('');
+      await refetchDeletionRequest();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to submit deletion request');
+    } finally {
+      setSubmittingDeletion(false);
+    }
+  };
+
+  const handleCancelDeletionRequest = async (requestId?: string) => {
+    setCancellingRequest(true);
+    try {
+      const res = await cancelAccountDeletionRequest(requestId);
+      if (!res.success) {
+        toast.error(res.error || 'Failed to cancel deletion request');
+        return;
+      }
+      toast.success(res.message || 'Deletion request cancelled successfully.');
+      await refetchDeletionRequest();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to cancel deletion request');
+    } finally {
+      setCancellingRequest(false);
+    }
+  };
+
   const appLockSupported = isAppLockSupported();
   const avatarUrl = localAvatarUrl !== undefined ? localAvatarUrl : profile?.avatar_url ?? null;
 
@@ -722,6 +789,205 @@ const ProfilePage: React.FC = () => {
           </Button>
         </div>
       </div>
+
+      {/* Privacy & Legal Policies */}
+      <div className="vcp-card p-5 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="font-semibold text-foreground flex items-center gap-2">
+              <Shield size={16} className="text-primary" />
+              Privacy &amp; Data Rights
+            </h3>
+            <p className="text-sm text-muted-foreground mt-0.5">
+              Review how your village data is protected and learn about your data rights
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" size="sm" className="gap-1.5 text-xs">
+              <Link to="/privacy">
+                <Shield size={14} />
+                Privacy Policy
+              </Link>
+            </Button>
+            <Button asChild variant="outline" size="sm" className="gap-1.5 text-xs">
+              <Link to="/delete-account">
+                <ExternalLink size={14} />
+                Data Deletion Info
+              </Link>
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Danger Zone: Account Deletion Request */}
+      {myDeletionRequest && (myDeletionRequest.status === 'pending' || myDeletionRequest.status === 'under_review') ? (
+        <div className="vcp-card p-5 border-amber-500/40 bg-amber-500/5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Clock size={16} className="text-amber-600 dark:text-amber-400" />
+                <h3 className="font-semibold text-amber-700 dark:text-amber-400">
+                  Account Scheduled for Permanent Deletion
+                </h3>
+                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30">
+                  30-Day Lifecycle
+                </span>
+              </div>
+              <p className="text-xs text-foreground font-medium mt-1.5">
+                {myDeletionRequest.scheduled_for ? (
+                  <>
+                    Your account is scheduled for permanent purge on{' '}
+                    <span className="font-bold underline text-amber-700 dark:text-amber-300">
+                      {format(new Date(myDeletionRequest.scheduled_for), 'PPP')}
+                    </span>{' '}
+                    ({formatDistanceToNow(new Date(myDeletionRequest.scheduled_for), { addSuffix: true })}).
+                  </>
+                ) : (
+                  <>Your deletion request was submitted on {format(new Date(myDeletionRequest.requested_at), 'PPP')}.</>
+                )}
+              </p>
+              <div className="p-2.5 rounded-lg bg-background/80 border border-amber-500/20 text-[11px] text-muted-foreground mt-2 space-y-1">
+                <p>• <strong>Personal Login & Avatar:</strong> Will be permanently destroyed on the scheduled date.</p>
+                <p>• <strong>Village Content Preserved:</strong> Posts, memories, and comments will remain in the village archive under neutral name <em>"Village Member"</em>.</p>
+                <p>• You can cancel this deletion request anytime before the scheduled date.</p>
+              </div>
+              {myDeletionRequest.reason && (
+                <p className="text-xs text-muted-foreground mt-2 italic">
+                  Reason provided: "{myDeletionRequest.reason}"
+                </p>
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => handleCancelDeletionRequest(myDeletionRequest.id)}
+              disabled={cancellingRequest}
+              className="w-full sm:w-auto text-xs border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 gap-1.5 flex-shrink-0"
+            >
+              {cancellingRequest ? <Loader2 size={13} className="animate-spin" /> : <X size={13} />}
+              <span>Cancel Deletion Request</span>
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="vcp-card p-5 border-destructive/40 bg-destructive/5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-semibold text-destructive flex items-center gap-2">
+                <AlertTriangle size={16} />
+                Danger Zone: Request Account Deletion
+              </h3>
+              <p className="text-sm text-muted-foreground mt-0.5">
+                Schedules your personal account for permanent deletion (30-day grace period)
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              onClick={() => {
+                setDeleteConfirmInput('');
+                setDeletionReason('');
+                setDeleteModalOpen(true);
+              }}
+              className="w-full sm:w-auto flex items-center justify-center gap-2"
+            >
+              <Trash2 size={14} />
+              <span>Request Deletion</span>
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Request Deletion Modal */}
+      {deleteModalOpen && (
+        <div
+          className="fixed inset-0 z-[10020] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 animate-in fade-in"
+          onClick={() => !submittingDeletion && setDeleteModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-card border-2 border-destructive/40 rounded-2xl shadow-2xl p-6 space-y-4 animate-in zoom-in-95"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-border pb-3">
+              <h3 className="font-bold text-destructive text-lg flex items-center gap-2">
+                <AlertTriangle size={20} />
+                Request Account Deletion
+              </h3>
+              {!submittingDeletion && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(false)}
+                  className="p-1 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted"
+                >
+                  <X size={18} />
+                </button>
+              )}
+            </div>
+
+            <div className="space-y-3 text-xs text-muted-foreground">
+              <p className="font-semibold text-sm text-foreground">
+                30-Day Deletion Grace Period
+              </p>
+              <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs space-y-1 text-left">
+                <p>• Your deletion request will be scheduled for permanent purge 30 days from today.</p>
+                <p>• You may cancel this deletion request at any time during the 30 days.</p>
+                <p>• <strong>Personal Data:</strong> Your login credentials, session, and Cloudinary avatar will be destroyed.</p>
+                <p>• <strong>Community Content Preserved:</strong> Posts, memories, comments, and discussions survive in the village archive and will be attributed to <em>"Village Member"</em>.</p>
+                <p>• <strong>Financial Records:</strong> Past donations remain intact with anonymous attribution to preserve village balance sheets.</p>
+              </div>
+
+              <div className="space-y-1.5 pt-1">
+                <Label className="text-xs text-foreground font-medium">Reason for Deletion (optional)</Label>
+                <Textarea
+                  placeholder="Help us understand why you are requesting deletion..."
+                  value={deletionReason}
+                  onChange={(e) => setDeletionReason(e.target.value)}
+                  disabled={submittingDeletion}
+                  className="text-xs h-20"
+                />
+              </div>
+
+              <p className="pt-1">
+                To confirm this request, type <strong className="text-destructive font-mono bg-destructive/20 px-1 py-0.5 rounded">DELETE</strong> below:
+              </p>
+              <Input
+                type="text"
+                placeholder="Type DELETE to confirm"
+                value={deleteConfirmInput}
+                onChange={(e) => setDeleteConfirmInput(e.target.value)}
+                disabled={submittingDeletion}
+                className="text-xs font-mono"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setDeleteModalOpen(false)}
+                disabled={submittingDeletion}
+                className="text-xs"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={handleRequestAccountDeletion}
+                disabled={submittingDeletion || deleteConfirmInput.trim().toLowerCase() !== 'delete'}
+                className="gap-2 text-xs"
+              >
+                {submittingDeletion ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                <span>Submit Deletion Request</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* WhatsApp-style Profile Photo Action Sheet Dialog */}
       {actionSheetOpen && (
         <div

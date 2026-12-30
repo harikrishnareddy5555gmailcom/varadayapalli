@@ -1,4 +1,4 @@
-﻿import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Eye, EyeOff, Phone, Lock, Loader2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
@@ -45,8 +45,16 @@ const LoginPage: React.FC = () => {
     const { error } = await signIn(identifierToSend, password);
     setLoading(false);
     if (error) {
-      // Show the specific error message (pending/banned/suspended/wrong password)
-      toast.error(error.message || 'Invalid mobile number or password');
+      const msg = (error.message || '').toLowerCase();
+      if (
+        msg.includes('invalid login credentials') ||
+        msg.includes('invalid_grant') ||
+        msg.includes('invalid credential')
+      ) {
+        toast.error('Invalid mobile number or password. Please check your credentials.');
+      } else {
+        toast.error(error.message || 'Invalid mobile number or password');
+      }
     }
     // Navigation handled by the useEffect above once AuthContext resolves
   };
@@ -144,6 +152,12 @@ const LoginPage: React.FC = () => {
                 Register
               </Link>
             </p>
+          </div>
+
+          <div className="mt-4 text-center">
+            <Link to="/privacy" className="text-xs text-muted-foreground/80 hover:text-foreground underline">
+              Privacy Policy
+            </Link>
           </div>
         </div>
       </div>

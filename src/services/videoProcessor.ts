@@ -266,6 +266,8 @@ export async function compressVideoSilent(
     let finished = false;
     let stallIntervalId = 0;
     let safetyTimerId = 0;
+    let renderTicker = 0;
+    let rvfcHandle = 0;
     let recorder: MediaRecorder | null = null;
     let video: HTMLVideoElement | null = null;
     let objUrl = "";
@@ -275,6 +277,11 @@ export async function compressVideoSilent(
     const cleanupVideo = () => {
       if (stallIntervalId) { clearInterval(stallIntervalId); stallIntervalId = 0; }
       if (safetyTimerId) { clearTimeout(safetyTimerId); safetyTimerId = 0; }
+      if (renderTicker) { clearInterval(renderTicker); renderTicker = 0; }
+      if (rvfcHandle && video && typeof (video as any).cancelVideoFrameCallback === "function") {
+        try { (video as any).cancelVideoFrameCallback(rvfcHandle); } catch { }
+        rvfcHandle = 0;
+      }
       if (audioCtx) {
         try { audioCtx.close(); } catch { }
         audioCtx = null;
@@ -317,6 +324,7 @@ export async function compressVideoSilent(
 
     video.onloadedmetadata = async () => {
       if (finished || !video) return;
+      onProgress(1); // Immediate 1% progress feedback so user knows video compression has actively engaged!
       try {
         const videoDuration = video.duration;
         const startSec = trimStart ?? 0;
@@ -427,12 +435,14 @@ export async function compressVideoSilent(
         const ext = mime.includes("mp4") ? ".mp4" : ".webm";
         const outType = mime.includes("mp4") ? "video/mp4" : "video/webm";
 
-        let renderTicker: number = 0;
-
         const stopRecording = () => {
           if (finished) return;
           finished = true;
           if (renderTicker) { clearInterval(renderTicker); renderTicker = 0; }
+          if (rvfcHandle && video && typeof (video as any).cancelVideoFrameCallback === "function") {
+            try { (video as any).cancelVideoFrameCallback(rvfcHandle); } catch { }
+            rvfcHandle = 0;
+          }
           if (signal) signal.removeEventListener("abort", onAbort);
           if (recorder && recorder.state !== "inactive") {
             try { recorder.stop(); } catch { }
@@ -454,17 +464,16 @@ export async function compressVideoSilent(
           } catch { }
         };
 
-        // Dual rendering loop: 30 FPS setInterval guarantees continuous frames even if requestVideoFrameCallback is throttled
-        renderTicker = window.setInterval(drawAndPushFrame, 33);
-
-        const rvfcSupported = "requestVideoFrameCallback" in video;
+        // Single, stable frame capture loop:
+        // Use requestVideoFrameCallback exclusively when supported to align with compositor cadence.
+        // Fall back to a single 30 FPS setInterval ticker ONLY if requestVideoFrameCallback is unsupported.
+        // Never run competing parallel loops.
+        const rvfcSupported = typeof (video as any).requestVideoFrameCallback === "function";
         const onFrameCallback = () => {
           if (finished || !video) return;
           drawAndPushFrame();
           if (video.currentTime < endSec - 0.1 && !video.ended && !finished) {
-            if (rvfcSupported) {
-              (video as any).requestVideoFrameCallback(onFrameCallback);
-            }
+            rvfcHandle = (video as any).requestVideoFrameCallback(onFrameCallback);
           }
         };
 
@@ -511,9 +520,9 @@ export async function compressVideoSilent(
         recorder.start(250);
 
         if (rvfcSupported) {
-          (video as any).requestVideoFrameCallback(onFrameCallback);
+          rvfcHandle = (video as any).requestVideoFrameCallback(onFrameCallback);
         } else {
-          onFrameCallback();
+          renderTicker = window.setInterval(drawAndPushFrame, 33);
         }
       } catch (e) {
         if (signal) signal.removeEventListener("abort", onAbort);

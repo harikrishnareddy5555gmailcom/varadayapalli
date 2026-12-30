@@ -11,11 +11,16 @@ import type { SampleIndex, SampleIndexEntry } from '../../../validation/isobmff/
 export interface AudioSampleReaderOptions {
   readonly payload: ByteReadablePayload;
   readonly sampleIndex: SampleIndex;
+  readonly batchWindowBytes?: number;
 }
 
 export class AudioSampleReader {
   private readonly payload: ByteReadablePayload;
   private readonly sampleIndex: SampleIndex;
+  private readonly batchWindowBytes: number;
+  private windowBuffer: Uint8Array | null = null;
+  private windowStartOffset = -1;
+  private windowEndOffset = -1;
 
   constructor(options: AudioSampleReaderOptions) {
     if (!options.payload || typeof options.payload.readRange !== 'function') {
@@ -42,6 +47,7 @@ export class AudioSampleReader {
 
     this.payload = options.payload;
     this.sampleIndex = options.sampleIndex;
+    this.batchWindowBytes = options.batchWindowBytes ?? 0;
   }
 
   get totalSamples(): number {
@@ -81,6 +87,8 @@ export class AudioSampleReader {
 
   /**
    * Reads the exact byte slice corresponding to a SampleIndexEntry.
+   * If batchWindowBytes > 0, reads are serviced from a bounded sliding memory window (e.g. 512 KB),
+   * minimizing async readRange calls while preserving O(1) bounded memory and exact byte boundaries.
    */
   async readSampleEntry(entry: SampleIndexEntry): Promise<Uint8Array> {
     const { offset, size, sampleIndex } = entry;
@@ -119,20 +127,68 @@ export class AudioSampleReader {
       });
     }
 
-    const sampleBuffer = await this.payload.readRange(offset, end);
+    // Direct unbatched read when batchWindowBytes <= 0
+    if (this.batchWindowBytes <= 0) {
+      const sampleBuffer = await this.payload.readRange(offset, end);
+      if (sampleBuffer.byteLength < size) {
+        throw new VmeError({
+          category: 'SOURCE',
+          code: 'ERR_SAMPLE_TRUNCATED',
+          message: `Audio sample ${sampleIndex} was truncated: expected ${size} bytes but received ${sampleBuffer.byteLength} bytes from source`,
+          isRetryable: false,
+          hasFallback: false,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      return sampleBuffer.byteLength === size ? sampleBuffer : sampleBuffer.subarray(0, size);
+    }
 
-    if (sampleBuffer.byteLength < size) {
+    // Check if the requested range is already present in the active bounded window
+    if (
+      this.windowBuffer !== null &&
+      offset >= this.windowStartOffset &&
+      end <= this.windowEndOffset
+    ) {
+      const localStart = offset - this.windowStartOffset;
+      const localEnd = localStart + size;
+      if (localEnd <= this.windowBuffer.byteLength) {
+        return this.windowBuffer.subarray(localStart, localEnd);
+      }
+    }
+
+    // Window cache miss: fetch a new bounded window starting at offset
+    let maxKnownBound = Number.MAX_SAFE_INTEGER;
+    const payloadSize = (this.payload as any).sizeBytes;
+    if (typeof payloadSize === 'number' && Number.isSafeInteger(payloadSize) && payloadSize > 0) {
+      maxKnownBound = payloadSize;
+    } else if (this.sampleIndex?.entries?.length > 0) {
+      for (const e of this.sampleIndex.entries) {
+        const eEnd = e.offset + e.size;
+        if (eEnd > maxKnownBound || maxKnownBound === Number.MAX_SAFE_INTEGER) {
+          maxKnownBound = Math.max(maxKnownBound === Number.MAX_SAFE_INTEGER ? 0 : maxKnownBound, eEnd);
+        }
+      }
+    }
+
+    const targetEnd = offset + this.batchWindowBytes;
+    const windowEnd = Math.max(end, Math.min(maxKnownBound, targetEnd));
+    const windowBuffer = await this.payload.readRange(offset, windowEnd);
+
+    if (windowBuffer.byteLength < size) {
       throw new VmeError({
         category: 'SOURCE',
         code: 'ERR_SAMPLE_TRUNCATED',
-        message: `Audio sample ${sampleIndex} was truncated: expected ${size} bytes but received ${sampleBuffer.byteLength} bytes from source`,
+        message: `Audio sample ${sampleIndex} was truncated: expected ${size} bytes but received ${windowBuffer.byteLength} bytes from source`,
         isRetryable: false,
         hasFallback: false,
         timestamp: new Date().toISOString(),
       });
     }
 
-    // Return exact slice if readRange returned a larger buffer
-    return sampleBuffer.byteLength === size ? sampleBuffer : sampleBuffer.subarray(0, size);
+    this.windowBuffer = windowBuffer;
+    this.windowStartOffset = offset;
+    this.windowEndOffset = offset + windowBuffer.byteLength;
+
+    return windowBuffer.byteLength === size ? windowBuffer : windowBuffer.subarray(0, size);
   }
 }

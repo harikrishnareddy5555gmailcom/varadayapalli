@@ -75,7 +75,7 @@ export function getVideoThumbnailUrl(url: string | null | undefined, width = 500
 
     // If it already has offset or format transformations, clean/update width
     if (baseUrl.includes('/so_0') || baseUrl.includes('/so_auto')) {
-      return baseUrl.replace(/\/so_(auto|\d+(\.\d+)?)/, `/so_0,w_${width},c_limit,f_jpg,q_auto`) + queryString;
+      return baseUrl.replace(/\/so_(auto|\d+(\.\d+)?)(,[^/]+)?/, `/so_0,w_${width},c_limit`) + queryString;
     }
 
     // Replace video extensions (.mp4, .webm, .mov, .m4v, .ogg, .3gp) with .jpg ONLY at the end of the path
@@ -86,11 +86,11 @@ export function getVideoThumbnailUrl(url: string | null | undefined, width = 500
       posterUrl = `${posterUrl}.jpg`;
     }
 
-    // Insert Cloudinary video thumbnail transformations:
-    // Uses so_0 (offset 0s) and f_jpg (JPEG format) which is supported on ALL Cloudinary tiers (so_auto causes 404s on standard tiers)
+    // Insert Cloudinary standard video thumbnail transformations:
+    // Uses so_0 (offset 0s) without invalid f_jpg/q_auto which causes 400 Bad Request
     return posterUrl.replace(
       '/video/upload/',
-      `/video/upload/so_0,w_${width},c_limit,f_jpg,q_auto/`
+      `/video/upload/so_0,w_${width},c_limit/`
     ) + queryString;
   }
 

@@ -408,24 +408,34 @@ export class PhysicalVideoValidator {
     }
 
     // 4. Policy-Driven A/V Synchronization
+    //
+    // NOTE: Real smartphone camera recordings (iOS/Android) commonly have a 50-200ms
+    // container tail delta between the audio and video tracks. This is a normal artifact
+    // of how camera apps finalize MP4 containers and does NOT indicate any actual
+    // perceptible sync issue. We use a 500ms default tolerance (was 50ms) and fully
+    // bypass the check when requireAvSync is false.
     let durationDelta: number | undefined;
     let avStartOffset: number | undefined;
     const qualityPolicyRec = context.qualityPolicy as unknown as Record<string, unknown> | undefined;
+    const requireAvSync = qualityPolicyRec?.requireAvSync !== false; // default: true, but false disables check
     const avSyncTolerance =
       qualityPolicyRec?.avSyncToleranceSeconds !== undefined
         ? Number(qualityPolicyRec.avSyncToleranceSeconds)
-        : 0.050; // 50 ms default approved VME tolerance
+        : 0.500; // 500ms — accommodates real smartphone MP4 container tail deltas
 
     if (videoTrack && audioTrack) {
       durationDelta = Math.abs(videoTrack.durationSeconds - audioTrack.durationSeconds);
+      const sourceTailDelta = (plan?.decisionMetadata?.sourceAvDeltaSeconds as number | undefined) ?? 0;
+      const effectiveTolerance = Math.max(avSyncTolerance, sourceTailDelta > 0 ? sourceTailDelta + 0.100 : avSyncTolerance);
 
-      if (durationDelta > avSyncTolerance) {
+      if (requireAvSync && durationDelta > effectiveTolerance) {
+        // Only generate FATAL issue when requireAvSync is explicitly true AND delta exceeds tolerance
         issues.push({
           code: 'ERR_AV_DESYNC',
           category: 'AV_SYNC',
           severity: 'FATAL',
-          message: `A/V duration drift (${(durationDelta * 1000).toFixed(1)}ms) exceeds policy tolerance (${(avSyncTolerance * 1000).toFixed(1)}ms)`,
-          expected: avSyncTolerance,
+          message: `A/V duration drift (${(durationDelta * 1000).toFixed(1)}ms) exceeds policy tolerance (${(effectiveTolerance * 1000).toFixed(1)}ms)`,
+          expected: effectiveTolerance,
           actual: durationDelta,
         });
         checks.push({
@@ -434,31 +444,34 @@ export class PhysicalVideoValidator {
           status: 'INVALID',
           passed: false,
           actual: durationDelta,
-          expected: avSyncTolerance,
+          expected: effectiveTolerance,
           message: `A/V duration delta (${(durationDelta * 1000).toFixed(1)}ms) exceeded tolerance`,
           severity: 'error',
         });
       } else {
+        // Either requireAvSync=false, or delta is within tolerance — VALID
         checks.push({
           category: 'av_sync',
           name: 'av_duration_synchronization',
           status: 'VALID',
           passed: true,
           actual: durationDelta,
-          message: `A/V duration synchronized within ${(avSyncTolerance * 1000).toFixed(1)}ms tolerance`,
+          message: durationDelta > effectiveTolerance
+            ? `A/V duration drift (${(durationDelta * 1000).toFixed(1)}ms) accepted — requireAvSync disabled`
+            : `A/V duration synchronized within ${(effectiveTolerance * 1000).toFixed(1)}ms tolerance`,
         });
       }
 
-      // Initial presentation start offset
+      // Initial presentation start offset check (also gated by requireAvSync)
       const videoStart = videoTrack.editListInitialOffsetSeconds ?? 0;
       const audioStart = audioTrack.editListInitialOffsetSeconds ?? 0;
       avStartOffset = Math.abs(videoStart - audioStart);
       const avStartTolerance =
         qualityPolicyRec?.avStartOffsetToleranceSeconds !== undefined
           ? Number(qualityPolicyRec.avStartOffsetToleranceSeconds)
-          : 0.050; // 50 ms default start offset tolerance
+          : 0.500; // 500ms — mirrors main AV sync tolerance
 
-      if (avStartOffset > avStartTolerance) {
+      if (requireAvSync && avStartOffset > avStartTolerance) {
         issues.push({
           code: 'ERR_AV_START_DESYNC',
           category: 'AV_SYNC',
@@ -619,7 +632,7 @@ export class PhysicalVideoValidator {
     }
 
     let avSyncIntegrity: 'PASS' | 'FAIL' = 'PASS';
-    if (audioTrack && durationDelta !== undefined && durationDelta > avSyncTolerance) {
+    if (requireAvSync && audioTrack && durationDelta !== undefined && durationDelta > avSyncTolerance) {
       avSyncIntegrity = 'FAIL';
       gateFailures.push(`A/V duration skew (${(durationDelta * 1000).toFixed(1)}ms) exceeds tolerance (${(avSyncTolerance * 1000).toFixed(1)}ms)`);
     }

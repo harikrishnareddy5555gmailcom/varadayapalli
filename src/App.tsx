@@ -72,6 +72,10 @@ const AppDownloadPage = React.lazy(() => import("@/pages/AppDownloadPage"));
 const GamesPage = React.lazy(() => import("@/pages/GamesPage"));
 const DocumentsPage = React.lazy(() => import("@/pages/DocumentsPage"));
 const AiAssistantPage = React.lazy(() => import("@/pages/AiAssistantPage"));
+const PrivacyPolicyPage = React.lazy(() => import("@/pages/PrivacyPolicyPage"));
+const PublicDeleteAccountPage = React.lazy(() => import("@/pages/PublicDeleteAccountPage"));
+const AccountDeletionRequestsPage = React.lazy(() => import("@/pages/admin/AccountDeletionRequestsPage"));
+const AdminReportsPage = React.lazy(() => import("@/pages/admin/AdminReportsPage"));
 
 const QUERY_CACHE_STORAGE_KEY = "vc-query-cache:v1";
 const QUERY_CACHE_MAX_AGE_MS = 1000 * 60 * 60 * 24 * 7;
@@ -160,7 +164,32 @@ function persistQueryCache(queryClient: QueryClient) {
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      retry: (failureCount, error: any) => {
+        // Stop retry storm on client / auth / not found errors
+        const status =
+          error?.status ||
+          error?.statusCode ||
+          (typeof error?.code === 'number' ? error.code : parseInt(error?.code, 10));
+        if ([400, 401, 403, 404, 409, 422, 502, 503, 504, 520, 521, 522, 523, 524, 525].includes(status)) {
+          return false;
+        }
+        const errorCode = String(error?.code || '');
+        const errorMsg = String(error?.message || '').toLowerCase();
+        if (
+          ['PGRST002', 'PGRST003', '57P03', '53300'].includes(errorCode) ||
+          error?.name === 'AuthSessionMissingError' ||
+          errorMsg.includes('jwt') ||
+          errorMsg.includes('relationship') ||
+          errorMsg.includes('service unavailable') ||
+          errorMsg.includes('gateway timeout') ||
+          errorMsg.includes('shutting down') ||
+          errorMsg.includes('could not query the database') ||
+          errorMsg.includes('failed to fetch')
+        ) {
+          return false;
+        }
+        return failureCount < 1;
+      },
       staleTime: 5 * 60_000, // 5 minutes — reduces refetch churn
       gcTime: 10 * 60_000,   // 10 minutes cache
       refetchOnWindowFocus: false, // prevents unnecessary fetches on tab switch
@@ -262,6 +291,19 @@ function QueryCachePersistence() {
       persistQueryCache(queryClient);
     };
 
+    const handleClearQueryCache = () => {
+      if (persistTimer !== null) {
+        window.clearTimeout(persistTimer);
+        persistTimer = null;
+      }
+      try {
+        queryClient.clear();
+        window.localStorage.removeItem(QUERY_CACHE_STORAGE_KEY);
+      } catch {}
+    };
+
+    window.addEventListener("vc:clear-query-cache", handleClearQueryCache);
+
     const unsubscribe = queryClient.getQueryCache().subscribe(() => {
       if (persistTimer !== null) {
         window.clearTimeout(persistTimer);
@@ -287,6 +329,7 @@ function QueryCachePersistence() {
       if (persistTimer !== null) {
         window.clearTimeout(persistTimer);
       }
+      window.removeEventListener("vc:clear-query-cache", handleClearQueryCache);
       window.removeEventListener("beforeunload", flush);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
@@ -297,7 +340,7 @@ function QueryCachePersistence() {
 
 // Guards as layout routes (use Outlet — avoids React Router ref warning)
 function AuthGuard() {
-  const { user, profile, loading } = useAuth();
+  const { user, profile, loading, profileLoaded } = useAuth();
   const location = useLocation();
 
   if (loading) return <LoadingScreen />;
@@ -305,6 +348,16 @@ function AuthGuard() {
     const redirectTarget = `${location.pathname}${location.search}`;
     return <Navigate to={`/login?redirect=${encodeURIComponent(redirectTarget)}`} replace />;
   }
+
+  const online = typeof navigator !== "undefined" ? navigator.onLine : true;
+  if (online && !profileLoaded) {
+    return <LoadingScreen />;
+  }
+
+  if (online && profileLoaded && !profile) {
+    return <Navigate to="/login" replace />;
+  }
+
   if (profile?.status === "pending") return <Navigate to="/pending-approval" replace />;
   if (profile?.status === "banned" || profile?.status === "suspended") {
     return (
@@ -320,14 +373,23 @@ function AuthGuard() {
 
   return (
     <AppLayout>
-      <Outlet />
+      <React.Suspense
+        fallback={
+          <div className="flex flex-col items-center justify-center min-h-[50vh] p-8 gap-3 animate-in fade-in duration-150">
+            <div className="w-9 h-9 rounded-full border-2 border-emerald-500/20 border-t-emerald-500 animate-spin" />
+            <span className="text-xs font-semibold text-gray-500 dark:text-gray-400">Loading page...</span>
+          </div>
+        }
+      >
+        <Outlet />
+      </React.Suspense>
     </AppLayout>
   );
 }
 
 function AdminGuard() {
-  const { role, loading } = useAuth();
-  if (loading) return <LoadingScreen />;
+  const { role, loading, profileLoaded, profile } = useAuth();
+  if (loading || (!profileLoaded && !profile)) return <LoadingScreen />;
   if (role !== "admin" && role !== "super_admin" && role !== "moderator") {
     return <Navigate to="/feed" replace />;
   }
@@ -462,40 +524,73 @@ function AppBehaviorManager() {
       return;
     }
 
-    const recordActivity = (includeElapsed: boolean) => {
-      const now = Date.now();
-      const startedAt = activityStartedAtRef.current ?? now;
-      const elapsedSeconds = includeElapsed ? Math.max(0, Math.round((now - startedAt) / 1000)) : 0;
-      activityStartedAtRef.current = now;
+    const HEARTBEAT_INTERVAL_MS = 60_000;
+    const MIN_COOLDOWN_MS = 15_000;
+    const MAX_BACKOFF_MS = 5 * 60_000;
+    let inFlight = false;
+    let lastAttemptAt = 0;
+    let nextAllowedAt = 0;
+    let consecutiveFailures = 0;
 
-      void Promise.resolve(
-        (supabase as any).rpc("record_user_activity", {
+    const recordActivity = async (includeElapsed: boolean, force = false) => {
+      if (typeof navigator !== "undefined" && !navigator.onLine) return;
+      if (inFlight) return;
+
+      const now = Date.now();
+      if (!force) {
+        if (now < nextAllowedAt) return;
+        if (lastAttemptAt > 0 && now - lastAttemptAt < MIN_COOLDOWN_MS) return;
+      }
+
+      inFlight = true;
+      lastAttemptAt = now;
+
+      try {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (!sessionData?.session?.access_token) return;
+
+        const startedAt = activityStartedAtRef.current ?? now;
+        const elapsedSeconds = includeElapsed ? Math.max(0, Math.round((now - startedAt) / 1000)) : 0;
+        activityStartedAtRef.current = now;
+
+        const { error } = await (supabase as any).rpc("record_user_activity", {
           _active_seconds: Math.min(elapsedSeconds, 120),
-        })
-      ).catch((err: any) => {
-        // Silently handle 401 or auth errors during token expiry
-      });
+        });
+
+        if (error) {
+          consecutiveFailures += 1;
+          nextAllowedAt = Date.now() + Math.min(MAX_BACKOFF_MS, HEARTBEAT_INTERVAL_MS * Math.pow(2, consecutiveFailures - 1));
+        } else {
+          consecutiveFailures = 0;
+          nextAllowedAt = 0;
+        }
+      } catch {
+        consecutiveFailures += 1;
+        nextAllowedAt = Date.now() + Math.min(MAX_BACKOFF_MS, HEARTBEAT_INTERVAL_MS * Math.pow(2, consecutiveFailures - 1));
+      } finally {
+        inFlight = false;
+      }
     };
 
     activityStartedAtRef.current = Date.now();
-    recordActivity(false);
+    void recordActivity(false);
 
     const intervalId = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        recordActivity(true);
+        void recordActivity(true);
       }
-    }, 20_000);
+    }, HEARTBEAT_INTERVAL_MS);
 
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
-        recordActivity(true);
+        void recordActivity(true);
       } else {
         activityStartedAtRef.current = Date.now();
-        recordActivity(false);
+        void recordActivity(false);
       }
     };
 
-    const onBeforeUnload = () => recordActivity(true);
+    const onBeforeUnload = () => void recordActivity(true, true);
 
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("beforeunload", onBeforeUnload);
@@ -504,9 +599,6 @@ function AppBehaviorManager() {
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("beforeunload", onBeforeUnload);
-      if (document.visibilityState === "visible") {
-        recordActivity(true);
-      }
     };
   }, [profile?.status, user?.id]);
 
@@ -584,6 +676,27 @@ function AppBehaviorManager() {
       type: "active",
     });
   }, [currentVillage, currentVillage?.id, user]);
+
+  // Preload primary village route bundles during idle time so page switching while uploading is instant
+  React.useEffect(() => {
+    if (!user) return;
+    const preloadRoutes = () => {
+      import("@/pages/EventsPage");
+      import("@/pages/ComplaintsPage");
+      import("@/pages/BusinessDirectoryPage");
+      import("@/pages/ProjectsPage");
+      import("@/pages/DiscussionsPage");
+      import("@/pages/PollsPage");
+      import("@/pages/MemoriesPage");
+    };
+    if (typeof window !== "undefined") {
+      if ("requestIdleCallback" in window) {
+        (window as any).requestIdleCallback(preloadRoutes);
+      } else {
+        setTimeout(preloadRoutes, 1500);
+      }
+    }
+  }, [user]);
 
   React.useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -673,6 +786,8 @@ function AppRoutes() {
       <Route path="/reset-password" element={<ResetPasswordPage />} />
       <Route path="/share/post/:postId" element={<SharePostRedirectPage />} />
       <Route path="/download" element={<AppDownloadPage />} />
+      <Route path="/privacy" element={<PrivacyPolicyPage />} />
+      <Route path="/delete-account" element={<PublicDeleteAccountPage />} />
 
       <Route path="/pending-approval" element={<PendingApprovalPage />} />
 
@@ -706,6 +821,8 @@ function AppRoutes() {
           <Route path="/admin/settings" element={<SettingsPage />} />
           <Route path="/admin/villages" element={<VillageManagementPage />} />
           <Route path="/admin/payment" element={<VillagePaymentSettingsPage />} />
+          <Route path="/admin/deletion-requests" element={<AccountDeletionRequestsPage />} />
+          <Route path="/admin/reports" element={<AdminReportsPage />} />
         </Route>
       </Route>
 

@@ -17,13 +17,21 @@ export type CompressedArtifactState =
   | "in_memory"
   | "persisting"
   | "durable"
-  | "failed";
+export type QueueEntityType =
+  | "status"
+  | "memory"
+  | "team_media"
+  | "game_memory"
+  | "feed_post"
+  | "generic";
 
 export interface QueueItem {
   id: string;
   userId: string;
   villageId: string;
   content: string;
+  entityType?: QueueEntityType;
+  entityMetadata?: Record<string, any>;
   mediaFile?: File | Blob | null;
   sourceMediaFile?: File | Blob | null;
   compressedMediaFile?: File | Blob | null;
@@ -57,6 +65,7 @@ export interface QueueItem {
   uploadedBytes?: number;
   uploadId?: string;
   diagnosticRunId?: string;
+  fileSize?: number;
 }
 
 export interface MediaArtifactRecord {
@@ -538,6 +547,7 @@ export async function addToUploadQueue(
       durationHours: options.durationHours,
       quality: options.quality,
       audioFile: options.audioFile,
+      fileSize: mediaFile?.size,
       diagnosticRunId,
     };
 
@@ -545,6 +555,115 @@ export async function addToUploadQueue(
     jobsStore.put(item);
 
     // Source artifact stored in upload_artifacts
+    if (mediaFile) {
+      const artifactRecord: MediaArtifactRecord = {
+        id: `${jobId}_source`,
+        jobId,
+        kind: "source",
+        file: mediaFile,
+        version: 1,
+        createdAt: item.createdAt,
+      };
+      artifactsStore.put(artifactRecord);
+    }
+
+    tx.oncomplete = async () => {
+      itemCache.set(jobId, item);
+      notifyListenersSync();
+      resolve(jobId);
+      const { triggerQueueProcessing } = await import("@/services/uploadQueueService");
+      triggerQueueProcessing();
+    };
+
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+export interface UniversalUploadParams {
+  userId: string;
+  villageId: string;
+  mediaFile: File | Blob | null;
+  entityType: QueueEntityType;
+  content?: string;
+  entityMetadata?: Record<string, any>;
+  quality?: "standard" | "hd";
+  trimStart?: number;
+  trimEnd?: number;
+  isAnnouncement?: boolean;
+  isEmergency?: boolean;
+  priorityLevel?: number;
+  isPinned?: boolean;
+  pinPriority?: number;
+  pinUntil?: string | null;
+  highlightColor?: string | null;
+  adminVerified?: boolean;
+  privacyType?: "everyone" | "village_only" | "friends_only" | "custom_exclude" | "admin_only" | "family_only";
+  excludedUserIds?: string[];
+  durationHours?: number;
+  audioFile?: File | Blob | null;
+}
+
+/**
+ * Universal upload queue enqueue method supporting any entity:
+ * status, memory, team_media, game_memory, feed_post, etc.
+ * Uploads run persistently in background even across page shifts.
+ */
+export async function enqueueUniversalUpload(params: UniversalUploadParams): Promise<string> {
+  const mediaFile = params.mediaFile;
+  const mediaType = mediaFile
+    ? (mediaFile.type.startsWith("video/")
+        ? "video"
+        : mediaFile.type.startsWith("audio/")
+        ? "audio"
+        : "image")
+    : null;
+
+  const diagnosticRunId = startUploadDiagnosticRun(undefined, (mediaFile as File) ?? undefined);
+
+  const jobId = `${params.entityType}_${Math.random().toString(36).substring(2)}${Date.now().toString()}`;
+  const db = await getDB();
+
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE_NAME, ARTIFACTS_STORE_NAME], "readwrite");
+    const jobsStore = tx.objectStore(STORE_NAME);
+    const artifactsStore = tx.objectStore(ARTIFACTS_STORE_NAME);
+
+    const item: QueueItem = {
+      id: jobId,
+      userId: params.userId,
+      villageId: params.villageId,
+      content: params.content || "",
+      mediaType,
+      entityType: params.entityType,
+      entityMetadata: params.entityMetadata || {},
+      trimStart: params.trimStart,
+      trimEnd: params.trimEnd,
+      isAnnouncement: params.isAnnouncement || false,
+      isEmergency: params.isEmergency || false,
+      priorityLevel: params.priorityLevel || 0,
+      isPinned: params.isPinned || false,
+      pinPriority: params.pinPriority || 0,
+      pinUntil: params.pinUntil || null,
+      highlightColor: params.highlightColor || null,
+      adminVerified: params.adminVerified || false,
+      privacyType: params.privacyType || "everyone",
+      excludedUserIds: params.excludedUserIds || [],
+      status: "queued",
+      progress: 0,
+      compressProgress: 0,
+      compressedArtifactState: "not_available",
+      version: 1,
+      retryCount: 0,
+      createdAt: new Date().toISOString(),
+      durationHours: params.durationHours || 24,
+      quality: params.quality || "standard",
+      audioFile: params.audioFile || null,
+      fileSize: mediaFile?.size,
+      diagnosticRunId,
+    };
+
+    jobsStore.put(item);
+
     if (mediaFile) {
       const artifactRecord: MediaArtifactRecord = {
         id: `${jobId}_source`,

@@ -6,8 +6,9 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
 import {
   Calendar, Plus, X, MapPin, Clock, Loader2, Users, Pencil, Trash2,
-  ChevronDown, ChevronUp, ListChecks, Bell, BellOff
+  ChevronDown, ChevronUp, ListChecks, Bell, BellOff, Flag
 } from 'lucide-react';
+import { ReportModal } from '@/components/ReportModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -237,6 +238,12 @@ const EventsPage: React.FC = () => {
   const [deleteEventId, setDeleteEventId] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
+  const [reportTarget, setReportTarget] = useState<{
+    contentType: 'event';
+    contentId: string;
+    contentSnippet: string;
+    reportedUserId?: string | null;
+  } | null>(null);
 
   const [mutedEventIds, setMutedEventIds] = useState<Set<string>>(new Set());
   const [allEventsMuted, setAllEventsMuted] = useState(false);
@@ -776,6 +783,25 @@ const EventsPage: React.FC = () => {
                           </Button>
                         </>
                       )}
+                      {user && user.id !== ev.created_by && (
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-7 w-7 text-muted-foreground hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20"
+                          onClick={e => {
+                            e.stopPropagation();
+                            setReportTarget({
+                              contentType: 'event',
+                              contentId: ev.id,
+                              contentSnippet: ev.title + (ev.description ? ': ' + ev.description : ''),
+                              reportedUserId: ev.created_by,
+                            });
+                          }}
+                          title="Report event"
+                        >
+                          <Flag size={13} />
+                        </Button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -812,6 +838,17 @@ const EventsPage: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {reportTarget && (
+        <ReportModal
+          isOpen={!!reportTarget}
+          onClose={() => setReportTarget(null)}
+          contentType={reportTarget.contentType}
+          contentId={reportTarget.contentId}
+          contentSnippet={reportTarget.contentSnippet}
+          reportedUserId={reportTarget.reportedUserId}
+        />
+      )}
     </div>
   );
 };

@@ -264,6 +264,13 @@ const RegisterPage: React.FC = () => {
               </Link>
             </p>
 
+            <p className="text-xs text-center text-muted-foreground mt-3">
+              By registering, you agree to our{' '}
+              <Link to="/privacy" className="text-primary underline">
+                Privacy Policy
+              </Link>
+            </p>
+
           </div>
         </div>
       </div>

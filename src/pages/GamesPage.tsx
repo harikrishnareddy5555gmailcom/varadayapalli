@@ -23,6 +23,8 @@ import { CricketBallEditDraft } from '@/components/games/cricket/types';
 import { KabaddiMatchPage } from '@/components/games/kabaddi/KabaddiMatchPage';
 import { compressImage } from '@/lib/imageCompression';
 import { StatusCompressionService } from '@/features/status/services/StatusCompressionService';
+import { enqueueUniversalUpload } from '@/services/uploadQueueService';
+import { useEntityUploads } from '@/hooks/useEntityUploads';
 import { uploadFile } from '@/services/storageService';
 import { deleteCloudinaryAsset, deleteCloudinaryAssets } from '@/services/cloudinaryDeleteService';
 import {
@@ -3945,24 +3947,12 @@ const PlayersTab: React.FC<{
       // 3. If direct REST delete fails, invoke edge function fallback
       if (error) {
         console.warn('[deleteMember] Direct REST delete failed, attempting Edge Function fallback:', error.message);
-        const { data: sessionData } = await supabase.auth.getSession();
-        const token = sessionData?.session?.access_token;
-        const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-        const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-        const res = await fetch(`${supabaseUrl}/functions/v1/game-player-delete`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'apikey': anonKey,
-            'Authorization': `Bearer ${token ?? anonKey}`,
-          },
-          body: JSON.stringify({ memberId: id }),
+        const { data: edgeData, error: edgeErr } = await supabase.functions.invoke('game-player-delete', {
+          body: { memberId: id },
         });
 
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData?.error || error.message);
+        if (edgeErr || edgeData?.error) {
+          throw new Error(edgeErr?.message || edgeData?.error || error.message);
         }
       }
 
@@ -4498,94 +4488,80 @@ const GameMemoriesTab: React.FC<{
   const [description, setDescription] = React.useState('');
   const [file, setFile] = React.useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = React.useState(0);
-  const [progress, setProgress] = React.useState(0);
-  const [uploadStage, setUploadStage] = React.useState<'idle' | 'compressing' | 'uploading'>('idle');
-  const uploadInFlightRef = React.useRef(false);
+  const [isSubmittingText, setIsSubmittingText] = React.useState(false);
 
-  const addMemory = useMutation({
-    mutationFn: async ({ caption, mediaFile }: { caption: string; mediaFile: File | null }) => {
-      if (uploadInFlightRef.current) throw new Error('Upload already in progress');
-      uploadInFlightRef.current = true;
-      if (!caption.trim() && !mediaFile) throw new Error('Add a caption or media');
-      let imageUrl: string | null = null;
-      if (mediaFile) {
-        let uploadable: File = mediaFile;
-        const isVideo = mediaFile.type.startsWith('video/');
+  const { activeUploads, isUploading } = useEntityUploads('game_memory', game.id);
+  const activeJob = activeUploads[0];
+  const progress = activeJob
+    ? (activeJob.status === 'compressing' ? activeJob.compressProgress : activeJob.progress)
+    : 0;
+  const uploadStage = activeJob?.status === 'compressing' ? 'compressing' : 'uploading';
 
-        if (isVideo) {
-          setUploadStage('compressing');
-          setProgress(1);
-          try {
-            const { file: compressedVideo, wasCompressed } = await StatusCompressionService.compressVideo(
-              mediaFile,
-              (pct: number) => {
-                setProgress(Math.min(45, Math.max(1, Math.round(pct * 0.45))));
-              },
-              undefined,
-              undefined,
-              undefined,
-              'standard',
-              `game_${game.id}_${Date.now()}`
-            );
-            uploadable = compressedVideo;
-            if (wasCompressed) {
-              const saved = (((mediaFile.size - compressedVideo.size) / mediaFile.size) * 100).toFixed(0);
-              toast.success(`Video optimized: ${(mediaFile.size / (1024 * 1024)).toFixed(1)}MB → ${(compressedVideo.size / (1024 * 1024)).toFixed(1)}MB (${saved}% saved)`);
-            }
-          } catch (compErr) {
-            console.warn('[VME][GAMES] Video compression fallback to original:', compErr);
-            uploadable = mediaFile;
-          }
-        } else if (mediaFile.type.startsWith('image/')) {
-          setUploadStage('compressing');
-          setProgress(25);
-          uploadable = await compressImage(mediaFile, 'memory');
-        }
+  React.useEffect(() => {
+    const handleCompleted = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      if (
+        customEvent.detail?.entityType === 'game_memory' &&
+        customEvent.detail?.entityMetadata?.gameId === game.id
+      ) {
+        qc.invalidateQueries({ queryKey: ['game-memories', game.id] });
+        toast.success('Match memory added!');
+      }
+    };
+    window.addEventListener('entity-upload-completed', handleCompleted);
+    return () => window.removeEventListener('entity-upload-completed', handleCompleted);
+  }, [game.id, qc]);
 
-        setUploadStage('uploading');
-        imageUrl = await uploadFile(uploadable, (pct: number) => {
-          if (isVideo) {
-            setProgress(Math.min(99, Math.round(45 + pct * 0.55)));
-          } else {
-            setProgress(pct);
-          }
+  const handleAddMemory = async () => {
+    if (!description.trim() && !file) {
+      toast.error('Add a caption or media');
+      return;
+    }
+
+    if (file) {
+      try {
+        const trimmed = description.trim();
+        await enqueueUniversalUpload({
+          userId,
+          villageId: game.village_id || '',
+          mediaFile: file,
+          entityType: 'game_memory',
+          content: trimmed || undefined,
+          entityMetadata: {
+            gameId: game.id,
+            caption: trimmed || undefined,
+          },
         });
+        setDescription('');
+        setFile(null);
+        setFileInputKey(key => key + 1);
+        toast.success('Memory queued for background upload!');
+      } catch (err: any) {
+        toast.error('Upload failed: ' + err.message);
+      }
+    } else {
+      // Text only
+      try {
+        setIsSubmittingText(true);
+        const { error } = await supabase.from('game_memories' as never).insert({
+          game_id: game.id,
+          user_id: userId,
+          image_url: null,
+          description: description.trim() || null,
+        } as never);
+        if (error) throw error;
+        setDescription('');
+        qc.invalidateQueries({ queryKey: ['game-memories', game.id] });
+        toast.success('Memory added to this match');
+      } catch (err: any) {
+        toast.error(err.message || 'Failed to add memory');
+      } finally {
+        setIsSubmittingText(false);
+      }
+    }
+  };
 
-        if (isVideo && imageUrl && imageUrl.includes('/video/upload/') && !/\.(mp4|webm|mov)(\?|$)/i.test(imageUrl)) {
-          const [base, query] = imageUrl.split('?');
-          imageUrl = `${base}.mp4${query ? `?${query}` : ''}`;
-        }
-      }
-      const { data, error } = await supabase.from('game_memories' as never).insert({
-        game_id: game.id,
-        user_id: userId,
-        image_url: imageUrl,
-        description: caption.trim() || null,
-      } as never).select('*').single();
-      if (error) throw error;
-      return data as unknown as GameMemoryRow;
-    },
-    onSuccess: (savedMemory) => {
-      setDescription('');
-      setFile(null);
-      setFileInputKey(key => key + 1);
-      setProgress(0);
-      setUploadStage('idle');
-      qc.setQueryData<GameMemoryRow[]>(['game-memories', game.id], (old = []) => [savedMemory, ...old.filter(memory => memory.id !== savedMemory.id)]);
-      qc.invalidateQueries({ queryKey: ['game-memories', game.id] });
-      toast.success('Memory added to this match');
-    },
-    onError: (e) => {
-      setProgress(0);
-      setUploadStage('idle');
-      if (!(e instanceof Error && e.message === 'Upload already in progress')) {
-        toast.error(e instanceof Error ? e.message : 'Failed to add memory');
-      }
-    },
-    onSettled: () => {
-      uploadInFlightRef.current = false;
-    },
-  });
+  const isPending = isUploading || isSubmittingText;
 
   const deleteMemory = useMutation({
     mutationFn: async (memoryId: string) => {
@@ -4611,22 +4587,22 @@ const GameMemoriesTab: React.FC<{
         <Card>
           <div style={{ padding: '16px 20px' }}>
             <h3 style={{ margin: '0 0 14px', fontWeight: 700, fontSize: 15 }}>Add Match Memory</h3>
-            <Textarea rows={3} placeholder={`Share a moment from ${game.title}`} value={description} onChange={e => setDescription(e.target.value)} disabled={addMemory.isPending} />
+            <Textarea rows={3} placeholder={`Share a moment from ${game.title}`} value={description} onChange={e => setDescription(e.target.value)} disabled={isPending} />
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 10 }}>
-              <Input key={fileInputKey} type="file" accept="image/*,video/*" onChange={e => setFile(e.target.files?.[0] ?? null)} disabled={addMemory.isPending} style={{ maxWidth: 280 }} />
+              <Input key={fileInputKey} type="file" accept="image/*,video/*" onChange={e => setFile(e.target.files?.[0] ?? null)} disabled={isPending} style={{ maxWidth: 280 }} />
               <button
-                onClick={() => addMemory.mutate({ caption: description, mediaFile: file })}
-                disabled={addMemory.isPending || (!description.trim() && !file)}
-                style={{ padding: '9px 18px', borderRadius: 10, background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: addMemory.isPending || (!description.trim() && !file) ? 0.55 : 1 }}
+                onClick={handleAddMemory}
+                disabled={isPending || (!description.trim() && !file)}
+                style={{ padding: '9px 18px', borderRadius: 10, background: 'hsl(var(--primary))', color: 'hsl(var(--primary-foreground))', border: 'none', fontWeight: 700, cursor: 'pointer', opacity: isPending || (!description.trim() && !file) ? 0.55 : 1 }}
               >
-                {addMemory.isPending ? (
+                {isUploading ? (
                   uploadStage === 'compressing'
                     ? `Optimizing ${progress}%…`
                     : `Uploading ${progress}%…`
                 ) : 'Add Memory'}
               </button>
             </div>
-            {addMemory.isPending && (
+            {isUploading && (
               <div style={{ marginTop: 10 }}>
                 <div style={{ width: '100%', height: 4, background: 'hsl(var(--muted))', borderRadius: 2, overflow: 'hidden' }}>
                   <div
@@ -4644,7 +4620,7 @@ const GameMemoriesTab: React.FC<{
                 </div>
               </div>
             )}
-            {file && !addMemory.isPending && <div style={{ marginTop: 8, fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>{file.name}</div>}
+            {file && !isPending && <div style={{ marginTop: 8, fontSize: 12, color: 'hsl(var(--muted-foreground))' }}>{file.name}</div>}
           </div>
         </Card>
       )}

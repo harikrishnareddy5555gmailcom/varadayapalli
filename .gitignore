@@ -11,6 +11,9 @@ node_modules
 dist
 dist-ssr
 *.local
+.env
+.env.*
+!.env.example
 local.properties
 android/local.properties
 
@@ -30,6 +33,9 @@ supabase/.temp/
 
 # Allow vendored package dist
 !packages/media-engine/dist/**
+
+# Generated E2E media fixtures (>1GB, exceeds GitHub 100MB limit)
+e2e/fixtures/media/
 
 .env
 .env.*

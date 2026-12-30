@@ -14,7 +14,7 @@
 
 import { supabase } from "./supabaseService";
 import { uploadFile } from "./storageService";
-import { compressVideoSilent, mergeImageAndAudioToVideo } from "./videoProcessor";
+import { mergeImageAndAudioToVideo } from "./videoProcessor";
 import { StatusCompressionService } from "@/features/status/services/StatusCompressionService";
 import { toast } from "sonner";
 import {
@@ -24,6 +24,8 @@ import {
 
 import {
   QueueItem,
+  QueueEntityType,
+  UniversalUploadParams,
   UploadSpeedInfo,
   saveQueueItem,
   getQueueItem,
@@ -33,6 +35,7 @@ import {
   removeSpeedInfo,
   subscribeToQueue,
   addToUploadQueue,
+  enqueueUniversalUpload,
   pauseQueueItem,
   resumeQueueItem,
   cancelQueueItem,
@@ -43,7 +46,7 @@ import {
   getQueueItemWithArtifacts,
 } from "@/features/status/services/StatusQueueService";
 
-export type { QueueItem, UploadSpeedInfo };
+export type { QueueItem, QueueEntityType, UniversalUploadParams, UploadSpeedInfo };
 export {
   saveQueueItem,
   getQueueItem,
@@ -51,6 +54,7 @@ export {
   deleteQueueItem,
   subscribeToQueue,
   addToUploadQueue,
+  enqueueUniversalUpload,
   pauseQueueItem,
   resumeQueueItem,
   cancelQueueItem,
@@ -126,7 +130,7 @@ function getAvailableSlots(queuedItems: QueueItem[]): QueueItem[] {
       item.mediaType === "video" &&
       ((item.trimStart != null && item.trimStart > 0.2) ||
        (item.trimEnd != null && item.trimEnd > 0 && item.duration != null && item.trimEnd < item.duration - 0.5) ||
-       (item.mediaFile?.size ?? 0) >= VIDEO_COMPRESS_THRESHOLD_BYTES);
+       ((item.fileSize ?? item.mediaFile?.size ?? 0) >= VIDEO_COMPRESS_THRESHOLD_BYTES));
 
     (item as any)._needsEncode = needsEncode;
 
@@ -430,79 +434,151 @@ async function runUploadJob(item: QueueItem) {
       }
     }
 
-    const compositeBackground = `font-sans|linear-gradient(135deg, #128c7e, #075e54)`;
-    const hours = item.durationHours || 24;
-    const expiresAt = new Date(Date.now() + Math.max(1, hours) * 60 * 60 * 1000).toISOString();
+    const entityType = item.entityType || "status";
+    recordDiagnosticEvent(item.diagnosticRunId, "SUPABASE_START", { entityType });
 
-    if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
+    let statusPostId: string | undefined;
 
-    recordDiagnosticEvent(item.diagnosticRunId, "SUPABASE_START");
-    const { data: statusPost, error: insertError } = await (supabase as any)
-      .from("village_statuses")
-      .insert({
+    if (entityType === "team_media") {
+      const { error: insertErr } = await (supabase as any).from("team_media").insert({
+        team_id: item.entityMetadata?.teamId,
+        uploader_id: item.userId,
+        media_url: finalPreviewUrl,
+        media_type: item.mediaType === "video" ? "video" : "image",
+        caption: item.content || item.entityMetadata?.caption || null,
+        file_name: finalFile?.name || (item.mediaFile as File)?.name || "media",
+        file_size: finalFile?.size || 0,
+        duration: item.duration || item.entityMetadata?.durationSeconds || null,
+      });
+      if (insertErr) throw insertErr;
+
+      if (item.entityMetadata?.teamId && item.villageId) {
+        import("@/lib/notifications").then(({ sendTeamMembersNotification }) => {
+          const isVid = item.mediaType === "video";
+          const teamName = item.entityMetadata?.teamName || "Team";
+          sendTeamMembersNotification({
+            teamId: item.entityMetadata?.teamId,
+            villageId: item.villageId,
+            title: `📸 ${teamName}: New ${isVid ? "Video" : "Photo"} Added`,
+            message: item.content ? item.content.substring(0, 100) : `${isVid ? "A video" : "A photo"} was added.`,
+            type: "general",
+            actionUrl: `/teams?team=${item.entityMetadata?.teamId}&tab=media`,
+            excludeUserId: item.userId,
+          }).catch(err => console.warn("Failed to send team media notification:", err));
+        }).catch(() => {});
+      }
+    } else if (entityType === "game_memory") {
+      const { error: insertErr } = await (supabase as any).from("game_memories" as never).insert({
+        game_id: item.entityMetadata?.gameId,
+        user_id: item.userId,
+        image_url: finalPreviewUrl,
+        description: item.content || item.entityMetadata?.caption || null,
+      } as never);
+      if (insertErr) throw insertErr;
+    } else if (entityType === "memory") {
+      const { error: insertErr } = await (supabase as any).from("memories").insert({
+        village_id: item.villageId,
+        author_id: item.userId,
+        caption: item.content || item.entityMetadata?.caption || null,
+        image_urls: [finalPreviewUrl],
+        location_tag: item.entityMetadata?.locationTag || null,
+      });
+      if (insertErr) throw insertErr;
+    } else if (entityType === "feed_post") {
+      const isVid = item.mediaType === "video" || (finalPreviewUrl && /\.(mp4|mov|webm|ogg|m4v)(\?|$)/i.test(finalPreviewUrl));
+      const { error: insertErr } = await (supabase as any).from("posts").insert({
         village_id: item.villageId,
         author_id: item.userId,
         content: item.content || null,
-        media_url: finalPreviewUrl,
-        media_type: item.mediaType,
-        background: compositeBackground,
-        author_is_secret: false,
-        expires_at: expiresAt,
-        is_announcement: item.isAnnouncement,
-        is_emergency: item.isEmergency,
-        priority_level: item.priorityLevel,
-        is_pinned: item.isPinned,
-        pin_priority: item.pinPriority,
-        pin_until: item.pinUntil,
-        highlight_color: item.highlightColor,
-        admin_verified: item.adminVerified,
-      })
-      .select("id")
-      .single();
+        post_type: finalPreviewUrl ? (isVid ? "video" : "image") : "text",
+        media_urls: finalPreviewUrl ? [finalPreviewUrl] : null,
+        location_tag: item.entityMetadata?.locationTag || null,
+        is_announcement: item.isAnnouncement ?? false,
+        is_pinned: item.isPinned ?? false,
+      });
+      if (insertErr) throw insertErr;
+    } else {
+      // Default: village_statuses
+      const compositeBackground = `font-sans|linear-gradient(135deg, #128c7e, #075e54)`;
+      const hours = item.durationHours || 24;
+      const expiresAt = new Date(Date.now() + Math.max(1, hours) * 60 * 60 * 1000).toISOString();
 
-    if (insertError) throw insertError;
-    recordDiagnosticEvent(item.diagnosticRunId, "SUPABASE_END", { statusId: statusPost.id });
+      if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
-    if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
+      const { data: statusPost, error: insertError } = await (supabase as any)
+        .from("village_statuses")
+        .insert({
+          village_id: item.villageId,
+          author_id: item.userId,
+          content: item.content || null,
+          media_url: finalPreviewUrl,
+          media_type: item.mediaType,
+          background: compositeBackground,
+          author_is_secret: false,
+          expires_at: expiresAt,
+          is_announcement: item.isAnnouncement,
+          is_emergency: item.isEmergency,
+          priority_level: item.priorityLevel,
+          is_pinned: item.isPinned,
+          pin_priority: item.pinPriority,
+          pin_until: item.pinUntil,
+          highlight_color: item.highlightColor,
+          admin_verified: item.adminVerified,
+        })
+        .select("id")
+        .single();
 
-    // Insert hidden users if custom privacy setup
-    if (item.privacyType === "custom_exclude" && item.excludedUserIds.length > 0) {
-      const hiddenRows = item.excludedUserIds.map((hiddenUserId) => ({
-        status_id: statusPost.id,
-        user_id: hiddenUserId,
-      }));
-      const { error: hiddenError } = await (supabase as any)
-        .from("village_status_hidden_users")
-        .insert(hiddenRows);
-      if (hiddenError) throw hiddenError;
-    }
+      if (insertError) throw insertError;
+      statusPostId = statusPost?.id;
+      recordDiagnosticEvent(item.diagnosticRunId, "SUPABASE_END", { statusId: statusPostId });
 
-    if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
+      if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
-    // Insert mentions
-    const mentions = extractMentions(item.content);
-    if (mentions.length > 0) {
-      const { data: profiles } = await (supabase as any)
-        .from("profiles")
-        .select("user_id, full_name")
-        .eq("village_id", item.villageId);
-
-      const mentionedIds = (profiles ?? [])
-        .filter((p: any) => mentions.includes(p.full_name?.replace(/\s+/g, "")))
-        .map((p: any) => p.user_id);
-
-      if (mentionedIds.length > 0) {
-        const mentionRows = mentionedIds.map((mId: string) => ({
+      // Insert hidden users if custom privacy setup
+      if (item.privacyType === "custom_exclude" && item.excludedUserIds.length > 0) {
+        const hiddenRows = item.excludedUserIds.map((hiddenUserId) => ({
           status_id: statusPost.id,
-          mentioned_user_id: mId,
+          user_id: hiddenUserId,
         }));
-        await (supabase as any).from("village_status_mentions").insert(mentionRows);
+        const { error: hiddenError } = await (supabase as any)
+          .from("village_status_hidden_users")
+          .insert(hiddenRows);
+        if (hiddenError) throw hiddenError;
+      }
+
+      if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
+
+      // Insert mentions
+      const mentions = extractMentions(item.content);
+      if (mentions.length > 0) {
+        const { data: profiles } = await (supabase as any)
+          .from("profiles")
+          .select("user_id, full_name")
+          .eq("village_id", item.villageId);
+
+        const mentionedIds = (profiles ?? [])
+          .filter((p: any) => mentions.includes(p.full_name?.replace(/\s+/g, "")))
+          .map((p: any) => p.user_id);
+
+        if (mentionedIds.length > 0) {
+          const mentionRows = mentionedIds.map((mId: string) => ({
+            status_id: statusPost.id,
+            mentioned_user_id: mId,
+          }));
+          await (supabase as any).from("village_status_mentions").insert(mentionRows);
+        }
+      }
+
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("village-status-uploaded", {
+          detail: { villageId: item.villageId, statusId: statusPostId },
+        }));
       }
     }
 
     if (abortCtrl.signal.aborted) throw new Error("Cancelled by user");
 
-    // 5. Completed — fire a DOM event so VillageStatusBar can instantly refresh
+    // 5. Completed — fire entity-specific event for instant UI invalidation
     item.status = "completed";
     item.progress = 100;
     await saveQueueItem(item);
@@ -511,8 +587,13 @@ async function runUploadJob(item: QueueItem) {
     completeUploadDiagnosticRun(item.diagnosticRunId);
 
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent("village-status-uploaded", {
-        detail: { villageId: item.villageId, statusId: statusPost.id },
+      window.dispatchEvent(new CustomEvent("entity-upload-completed", {
+        detail: {
+          jobId: item.id,
+          entityType,
+          entityMetadata: item.entityMetadata,
+          publicUrl: finalPreviewUrl,
+        },
       }));
     }
 

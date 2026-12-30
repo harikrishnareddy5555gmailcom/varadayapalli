@@ -78,7 +78,7 @@ export class ProcessingPlanner implements MediaPlannerPort {
     const container = this.selectContainer(codec);
 
     // 5. Resolution Planning (Orientation-aware visual display geometry)
-    const targetResolution = this.planResolution(
+    let targetResolution = this.planResolution(
       analysis.resolution,
       analysis.orientationDegrees,
       qualityPolicy.qualityTarget,
@@ -86,8 +86,33 @@ export class ProcessingPlanner implements MediaPlannerPort {
       reasons,
     );
 
+    // Apply explicit qualityPolicy targetResolution bounding if provided
+    if (qualityPolicy.targetResolution) {
+      const tr = qualityPolicy.targetResolution as any;
+      let maxW: number | undefined = tr.width ?? tr.maxWidth;
+      let maxH: number | undefined = tr.height ?? tr.maxHeight;
+      if (maxW && maxH && targetResolution) {
+        if (targetResolution.height > targetResolution.width && maxW > maxH) {
+          const tmp = maxW;
+          maxW = maxH;
+          maxH = tmp;
+        } else if (targetResolution.width > targetResolution.height && maxH > maxW) {
+          const tmp = maxW;
+          maxW = maxH;
+          maxH = tmp;
+        }
+        const scale = Math.min(maxW / targetResolution.width, maxH / targetResolution.height, 1.0);
+        if (scale < 1.0) {
+          const scaledW = Math.round((targetResolution.width * scale) / 2) * 2;
+          const scaledH = Math.round((targetResolution.height * scale) / 2) * 2;
+          reasons.push(`Target resolution bounded by qualityPolicy to ${scaledW}x${scaledH}`);
+          targetResolution = { width: scaledW, height: scaledH };
+        }
+      }
+    }
+
     // 6. FPS Planning (Conservative & Motion Safe)
-    const { targetFps, fpsAction } = this.planFps(
+    let { targetFps, fpsAction } = this.planFps(
       analysis.frameRate,
       analysis.framePacing,
       motion,
@@ -96,8 +121,15 @@ export class ProcessingPlanner implements MediaPlannerPort {
       reasons,
     );
 
+    // Cap at 30 fps for balanced web/cloud distribution to prevent bitrate inflation
+    if (targetFps && targetFps > 30 && qualityPolicy.qualityTarget !== 'maximum') {
+      targetFps = 30;
+      fpsAction = 'reduce';
+      reasons.push('FPS capped at 30 to prevent excessive bitrate on high-fps source media');
+    }
+
     // 7. Bitrate Planning
-    const { targetBitrateBps, minBitrateBps, maxBitrateBps } = this.planBitrate(
+    let { targetBitrateBps, minBitrateBps, maxBitrateBps } = this.planBitrate(
       analysis,
       targetResolution,
       targetFps,
@@ -105,6 +137,26 @@ export class ProcessingPlanner implements MediaPlannerPort {
       motion,
       reasons,
     );
+
+    // Clamp by explicit policy target bitrate if provided
+    if (qualityPolicy.targetBitrateRange?.targetBps) {
+      targetBitrateBps = Math.min(targetBitrateBps, qualityPolicy.targetBitrateRange.targetBps);
+      minBitrateBps = qualityPolicy.targetBitrateRange.minBps ?? Math.round(targetBitrateBps * 0.7);
+      maxBitrateBps = qualityPolicy.targetBitrateRange.maxBps ?? Math.round(targetBitrateBps * 1.3);
+      reasons.push(`Target bitrate clamped to qualityPolicy targetBps: ${targetBitrateBps}`);
+    }
+
+    // Clamp by duration-aware maxSizeBytes cap if provided
+    const duration = analysis.durationSeconds ?? (context.metadata?.selectedSegment as any)?.endTimeSeconds;
+    if (qualityPolicy.maxSizeBytes && duration && duration > 0) {
+      const maxBpsFromSize = Math.round((qualityPolicy.maxSizeBytes * 8 * 0.85) / duration);
+      if (maxBpsFromSize < targetBitrateBps) {
+        targetBitrateBps = Math.max(1_000_000, maxBpsFromSize);
+        minBitrateBps = Math.round(targetBitrateBps * 0.7);
+        maxBitrateBps = Math.round(targetBitrateBps * 1.25);
+        reasons.push(`Target bitrate capped to ${targetBitrateBps} to satisfy maxSizeBytes`);
+      }
+    }
 
     // 8. Audio Planning
     const explicitStripAudio =
@@ -184,6 +236,7 @@ export class ProcessingPlanner implements MediaPlannerPort {
       classification,
       motion,
       fpsAction,
+      targetFps,
       isProcessingRequired,
       observedSourceBitrateBps: analysis.bitrateBps ?? 'unknown',
       plannedTargetBitrateBps: targetBitrateBps,
@@ -198,6 +251,9 @@ export class ProcessingPlanner implements MediaPlannerPort {
       sourceOrientationDegrees: sourceOrientation,
       normalizedOrientationDegrees: 0,
       orientationDegrees: 0,
+      ...(analysis.audioStreams?.[0]?.durationSeconds !== undefined && analysis.durationSeconds !== undefined
+        ? { sourceAvDeltaSeconds: Math.abs(analysis.durationSeconds - analysis.audioStreams[0].durationSeconds) }
+        : {}),
       ...(selectedSegment ? { selectedSegment } : {}),
       ...(maxOutputSizeBytes !== undefined ? { maxOutputSizeBytes } : {}),
       constraints: {

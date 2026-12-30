@@ -3,8 +3,9 @@ import { useTranslation } from '@/contexts/LanguageContext';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { formatDistanceToNow, isPast } from 'date-fns';
 import {
-  BarChart2, Plus, Trash2, CheckCircle, Clock, Users, X, Loader2, VoteIcon, TrendingUp
+  BarChart2, Plus, Trash2, CheckCircle, Clock, Users, X, Loader2, VoteIcon, TrendingUp, Flag
 } from 'lucide-react';
+import { ReportModal } from '@/components/ReportModal';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
@@ -74,6 +75,12 @@ const PollsPage: React.FC = () => {
   const [question, setQuestion] = useState('');
   const [options, setOptions] = useState(['', '']);
   const [endsAt, setEndsAt] = useState('');
+  const [reportTarget, setReportTarget] = useState<{
+    contentType: 'poll';
+    contentId: string;
+    contentSnippet: string;
+    reportedUserId?: string | null;
+  } | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const [reactions, setReactions] = useState<{
     id: string;
@@ -437,8 +444,22 @@ const PollsPage: React.FC = () => {
                       {isClosed ? t('closed') : t('active')}
                     </span>
                     {isAdmin && (
-                      <button onClick={() => deleteMutation.mutate(poll.id)} className="text-muted-foreground hover:text-destructive p-1.5 rounded-full hover:bg-destructive/10 transition-colors">
+                      <button onClick={() => deleteMutation.mutate(poll.id)} className="text-muted-foreground hover:text-destructive p-1.5 rounded-full hover:bg-destructive/10 transition-colors" title="Delete poll">
                         <Trash2 size={14} />
+                      </button>
+                    )}
+                    {user && user.id !== poll.created_by && (
+                      <button
+                        onClick={() => setReportTarget({
+                          contentType: 'poll',
+                          contentId: poll.id,
+                          contentSnippet: poll.question,
+                          reportedUserId: poll.created_by,
+                        })}
+                        className="text-muted-foreground hover:text-red-500 p-1.5 rounded-full hover:bg-red-50 dark:hover:bg-red-950/20 transition-colors"
+                        title="Report poll"
+                      >
+                        <Flag size={14} />
                       </button>
                     )}
                   </div>
@@ -585,9 +606,9 @@ const PollsPage: React.FC = () => {
                           <div className="flex flex-wrap gap-1.5">
                             {voteDetails
                               .filter(v => v.poll_id === poll.id && v.option_index === i)
-                              .map((voter: any) => (
-                                <span key={voter.user_id} className="text-[11px] text-primary px-2 py-0.5 rounded-full" style={{ backgroundColor: 'hsla(var(--primary), 0.1)' }}>
-                                  {voter.profiles?.full_name || 'Unknown'}
+                              .map((voter: any, idx: number) => (
+                                <span key={voter.id || voter.user_id || `voter-${idx}`} className="text-[11px] text-primary px-2 py-0.5 rounded-full" style={{ backgroundColor: 'hsla(var(--primary), 0.1)' }}>
+                                  {voter.profiles?.full_name || 'Village Member'}
                                 </span>
                               ))}
                           </div>
@@ -619,6 +640,17 @@ const PollsPage: React.FC = () => {
             </div>
           );
         })
+      )}
+
+      {reportTarget && (
+        <ReportModal
+          isOpen={!!reportTarget}
+          onClose={() => setReportTarget(null)}
+          contentType={reportTarget.contentType}
+          contentId={reportTarget.contentId}
+          contentSnippet={reportTarget.contentSnippet}
+          reportedUserId={reportTarget.reportedUserId}
+        />
       )}
     </div>
   );

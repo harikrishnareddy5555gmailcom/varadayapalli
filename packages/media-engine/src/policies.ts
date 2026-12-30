@@ -23,6 +23,8 @@ export interface QualityPolicy {
   readonly requireFrameIntegrity: boolean;
   readonly requireTimestampIntegrity: boolean;
   readonly requireAvSync: boolean;
+  readonly avSyncToleranceSeconds?: number;
+  readonly avStartOffsetToleranceSeconds?: number;
   readonly allowedFormats?: readonly string[];
 }
 

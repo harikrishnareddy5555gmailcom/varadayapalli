@@ -64,40 +64,35 @@ export async function sendPasswordResetEmail({ email, redirectTo }: PasswordRese
 
   const targetRedirect = redirectTo || `${window.location.origin}/reset-password`;
 
-  // 2️⃣ Exclusively invoke server-side Supabase Edge Function send-reset-email
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-  if (!supabaseUrl || !anonKey) {
-    throw new Error('Application environment is not configured.');
-  }
-
-  let response: Response;
+  // 2️⃣ Exclusively invoke server-side Supabase Edge Function send-reset-email via official client
   try {
-    response = await fetch(`${supabaseUrl}/functions/v1/send-reset-email`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'apikey': anonKey,
-        'Authorization': `Bearer ${anonKey}`,
-      },
-      body: JSON.stringify({
+    const { data, error } = await supabase.functions.invoke('send-reset-email', {
+      body: {
         email: cleanEmail,
         redirectTo: targetRedirect,
-      }),
+      },
     });
-  } catch (netErr) {
-    throw new Error('Network error connecting to password reset service. Please check your connection and try again.');
-  }
 
-  const data = await response.json().catch(() => ({}));
-
-  if (!response.ok || data?.error) {
-    let msg = data?.error || 'Failed to send password reset email.';
-    if (typeof msg === 'string' && (msg.toLowerCase().includes('security') || msg.toLowerCase().includes('rate limit') || msg.toLowerCase().includes('once every'))) {
-      msg = 'For security purposes, password reset emails can only be requested once every 60 seconds. Please check your inbox or wait 1 minute before trying again.';
+    if (error) {
+      let msg = error.message || 'Failed to send password reset email.';
+      if (typeof msg === 'string' && (msg.toLowerCase().includes('security') || msg.toLowerCase().includes('rate limit') || msg.toLowerCase().includes('once every'))) {
+        msg = 'For security purposes, password reset emails can only be requested once every 60 seconds. Please check your inbox or wait 1 minute before trying again.';
+      }
+      throw new Error(msg);
     }
-    throw new Error(msg);
+
+    if (data?.error) {
+      let msg = data.error;
+      if (typeof msg === 'string' && (msg.toLowerCase().includes('security') || msg.toLowerCase().includes('rate limit') || msg.toLowerCase().includes('once every'))) {
+        msg = 'For security purposes, password reset emails can only be requested once every 60 seconds. Please check your inbox or wait 1 minute before trying again.';
+      }
+      throw new Error(msg);
+    }
+  } catch (err: any) {
+    if (err.message && !err.message.includes('fetch') && !err.message.includes('Failed to send')) {
+      throw err;
+    }
+    throw new Error('Network error connecting to password reset service. Please check your connection and try again.');
   }
 
   return {

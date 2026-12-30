@@ -243,7 +243,11 @@ export class WorkerPipelineExecutor {
         aTrack.sampleTable.rawTables,
         sourceSize !== undefined ? { sourceSize } : undefined,
       );
-      audioReader = new AudioSampleReader({ payload, sampleIndex: audioSampleIndex });
+      audioReader = new AudioSampleReader({
+        payload,
+        sampleIndex: audioSampleIndex,
+        batchWindowBytes: 512 * 1024,
+      });
       audioResolver = new TrackTimingResolver({
         timescale: aTrack.timescale > 0 ? aTrack.timescale : 44100,
         totalSamples: audioSampleIndex.totalSamples,
@@ -599,44 +603,86 @@ export class WorkerPipelineExecutor {
 
       // 10. Video Sample Ingestion Loop with Flow-Control Backpressure
       let waitCount = 0;
-      for (let i = 0; i < videoSampleIndex.totalSamples; i++) {
-        mockContext.throwIfCancelled();
-        if (runtimeError) throw runtimeError;
+      const backpressureScheduler = typeof MessageChannel !== 'undefined'
+        ? (() => {
+            const channel = new MessageChannel();
+            let resolveTick: (() => void) | null = null;
+            channel.port1.onmessage = () => {
+              const cb = resolveTick;
+              resolveTick = null;
+              if (cb) cb();
+            };
+            let consecutiveTicks = 0;
+            let lastYieldTime = performance.now();
+            return {
+              tick: () => {
+                consecutiveTicks++;
+                const now = performance.now();
+                if (consecutiveTicks >= 32 || now - lastYieldTime >= 16) {
+                  consecutiveTicks = 0;
+                  lastYieldTime = now;
+                  return new Promise<void>((r) => setTimeout(r, 1));
+                }
+                return new Promise<void>((r) => {
+                  resolveTick = r;
+                  channel.port2.postMessage(null);
+                });
+              },
+              dispose: () => {
+                resolveTick = null;
+                channel.port1.onmessage = null;
+                channel.port1.close();
+                channel.port2.close();
+              },
+            };
+          })()
+        : {
+            tick: () => new Promise<void>((r) => setTimeout(r, 1)),
+            dispose: () => {},
+          };
 
-        lastSampleIndex = i;
-        const timing = videoResolver.resolveSampleTiming(i);
-        lastTiming = timing;
-        tracker.onSourceVideoSample(i, timing.ptsUs, timing.dtsUs);
-
-        if (activeSegment && (timing.ptsUs < startUs || timing.ptsUs > endUs)) {
-          if (timing.ptsUs > endUs) break;
-          if (timing.ptsUs < startUs && !timing.isKeyframe) continue;
-        }
-
-        // Flow-control backpressure: wait if decoder decodeQueueSize, encoder encodeQueueSize, or frameQueue capacity is saturated
-        while (
-          videoDecoderLifecycle.decodeQueueSize > 24 ||
-          videoEncoderLifecycle.encodeQueueSize > 24 ||
-          frameQueue.size() >= frameQueue.capacity ||
-          videoDecoderLifecycle.activeFrameCount > 32
-        ) {
+      try {
+        for (let i = 0; i < videoSampleIndex.totalSamples; i++) {
           mockContext.throwIfCancelled();
           if (runtimeError) throw runtimeError;
-          await new Promise((r) => setTimeout(r, 1));
+
+          lastSampleIndex = i;
+          const timing = videoResolver.resolveSampleTiming(i);
+          lastTiming = timing;
+          tracker.onSourceVideoSample(i, timing.ptsUs, timing.dtsUs);
+
+          if (activeSegment && (timing.ptsUs < startUs || timing.ptsUs > endUs)) {
+            if (timing.ptsUs > endUs) break;
+            if (timing.ptsUs < startUs && !timing.isKeyframe) continue;
+          }
+
+          // Flow-control backpressure: wait if decoder decodeQueueSize, encoder encodeQueueSize, or frameQueue capacity is saturated
+          while (
+            videoDecoderLifecycle.decodeQueueSize > 24 ||
+            videoEncoderLifecycle.encodeQueueSize > 24 ||
+            frameQueue.size() >= frameQueue.capacity ||
+            videoDecoderLifecycle.activeFrameCount > 32
+          ) {
+            mockContext.throwIfCancelled();
+            if (runtimeError) throw runtimeError;
+            await backpressureScheduler.tick();
+          }
+
+          const sampleBytes = await videoReader.readSample(i);
+          const preparedBytes = AvcSampleAdapter.prepareSample(
+            sampleBytes,
+            vTrack.nalLengthSize ?? 4,
+          );
+
+          videoDecoderLifecycle.decode({
+            type: timing.isKeyframe ? 'key' : 'delta',
+            timestamp: timing.ptsUs,
+            duration: timing.durationUs,
+            data: preparedBytes,
+          });
         }
-
-        const sampleBytes = await videoReader.readSample(i);
-        const preparedBytes = AvcSampleAdapter.prepareSample(
-          sampleBytes,
-          vTrack.nalLengthSize ?? 4,
-        );
-
-        videoDecoderLifecycle.decode({
-          type: timing.isKeyframe ? 'key' : 'delta',
-          timestamp: timing.ptsUs,
-          duration: timing.durationUs,
-          data: preparedBytes,
-        });
+      } finally {
+        backpressureScheduler.dispose();
       }
 
       // 11. Flush Decoder & Close Bounded Queue

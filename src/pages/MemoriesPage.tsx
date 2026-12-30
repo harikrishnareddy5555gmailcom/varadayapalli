@@ -1342,13 +1342,16 @@ import {
   XCircle, ZoomIn, ChevronLeft, ChevronRight, Search, SlidersHorizontal,
   Image as ImageIcon, Send, Maximize2, Filter, Zap, ZapOff, SmilePlus,
   CheckCircle2, WifiOff, Users, PlusCircle, ArrowUp, Plus, ArrowDown, RotateCcw, ArrowLeft, Pause, MoreVertical,
-  Volume2, VolumeX,
+  Volume2, VolumeX, Flag,
 } from "lucide-react";
+import { ReportModal } from "@/components/ReportModal";
 import { supabase } from "@/services/supabaseService";
 import { uploadFile } from "@/services/storageService";
 import { useAuth } from "@/contexts/AuthContext";
 import { useVillage } from "@/contexts/VillageContext";
 import { useTranslation } from "@/contexts/LanguageContext";
+import { useMemoriesUploadQueue, PendingMemoryUpload, MemoryUploadFileItem } from "@/hooks/useMemoriesUploadQueue";
+import { MultiVideoUploadManager } from "@/components/memories/MultiVideoUploadManager";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { toast } from "sonner";
 import { compressImages } from "@/lib/imageCompression";
@@ -1425,6 +1428,7 @@ interface UploadJob {
     etaSec: number | null;
   };
   hasCompression?: boolean;
+  isPreCompressed?: boolean;
 }
 
 interface LightboxItem { url: string; type: "image" | "video"; }
@@ -1506,9 +1510,9 @@ function uploadStatusText(job: UploadJob) {
 }
 
 function uploadPercent(job: UploadJob) {
-  if (job.status === "done") return 100;
+  if (job.status === "done" || job.isPreCompressed) return 100;
   if (job.status === "compressing") {
-    return Math.min(45, Math.max(1, Math.round((job.compressProgress || 0) * 0.45)));
+    return Math.min(100, Math.max(1, Math.round(job.compressProgress || 0)));
   }
   if (job.status === "uploading") {
     if (job.hasCompression || (job.compressProgress && job.compressProgress > 0)) {
@@ -1582,26 +1586,6 @@ function scrollMemoriesViewportToTop(behavior: ScrollBehavior = "smooth") {
     async function triggerDownload(url, hint) {
       await downloadFile(url, hint);
     }
-
-async function compressVideoSilent(
-  file: File,
-  onProgress: (p: number) => void,
-  signal?: AbortSignal,
-  trimStart?: number,
-  trimEnd?: number,
-  quality: "standard" | "hd" = "standard",
-  jobId?: string
-): Promise<{ file: File; wasCompressed: boolean }> {
-  return StatusCompressionService.compressVideo(
-    file,
-    onProgress,
-    signal,
-    trimStart,
-    trimEnd,
-    quality,
-    jobId
-  );
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // EMOJI PICKER
@@ -2765,15 +2749,27 @@ function UploadManager({ jobs, onRemove, isOnline }: {
             <div className="flex items-center justify-between mb-0.5">
               <span className="text-xs font-medium text-gray-700 dark:text-gray-300 truncate max-w-[140px]">{job.file.name}</span>
               <div className="flex items-center gap-1 flex-shrink-0 ml-1">
-                {job.status === "done" && <CheckCircle2 size={13} className="text-green-500" />}
+                {(job.status === "done" || job.isPreCompressed) && <CheckCircle2 size={13} className="text-emerald-500" />}
                 {job.status === "error" && <span className="text-[10px] text-red-500">Failed</span>}
                 {job.status === "paused" && <WifiOff size={12} className="text-amber-500" />}
-                {(job.status === "uploading" || job.status === "compressing") && <span className="text-[10px] font-bold text-orange-500">{`${uploadPercent(job)}%`}</span>}
-                {!["uploading","compressing"].includes(job.status) && <button onClick={() => onRemove(job.id)} className="text-gray-300 hover:text-gray-500 ml-0.5"><X size={13} /></button>}
+                {!job.isPreCompressed && (job.status === "uploading" || job.status === "compressing") && <span className="text-[10px] font-bold text-orange-500">{`${uploadPercent(job)}%`}</span>}
+                {job.status !== "uploading" && <button onClick={() => onRemove(job.id)} className="text-gray-300 hover:text-gray-500 ml-0.5"><X size={13} /></button>}
               </div>
             </div>
-            {job.status === "queued" && <div className="text-[10px] text-gray-400 flex items-center gap-1"><span className="w-1.5 h-1.5 rounded-full bg-gray-300 dark:bg-gray-600 animate-pulse inline-block" /> Queued · {fmtSize(job.originalSize)}</div>}
-            {(job.status === "compressing" || job.status === "uploading") && (
+            {job.status === "queued" && (
+              job.isPreCompressed ? (
+                <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-medium flex items-center gap-1">
+                  <CheckCircle2 size={11} className="text-emerald-500" />
+                  Ready to share · {fmtSize(job.compressedSize || job.originalSize)}
+                  {job.compressedSize && job.compressedSize < job.originalSize ? ` (${(((job.originalSize - job.compressedSize) / job.originalSize) * 100).toFixed(0)}% smaller)` : ""}
+                </div>
+              ) : (
+                <div className="text-[10px] text-gray-400 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-gray-300 dark:bg-gray-600 animate-pulse inline-block" /> Queued · {fmtSize(job.originalSize)}
+                </div>
+              )
+            )}
+            {!job.isPreCompressed && (job.status === "compressing" || job.status === "uploading") && (
               <div>
                 <div className="w-full h-1.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
                   <div
@@ -2793,7 +2789,7 @@ function UploadManager({ jobs, onRemove, isOnline }: {
               </div>
             )}
             {job.status === "paused" && <span className="text-[10px] text-amber-500">Waiting for connection…</span>}
-            {job.status === "done" && <span className="text-[10px] text-green-500">Done{job.compressedSize && job.compressedSize < job.originalSize ? ` · saved ${(((job.originalSize - job.compressedSize) / job.originalSize) * 100).toFixed(0)}%` : ""}</span>}
+            {job.status === "done" && <span className="text-[10px] text-emerald-600 font-medium">Ready{job.compressedSize && job.compressedSize < job.originalSize ? ` · saved ${(((job.originalSize - job.compressedSize) / job.originalSize) * 100).toFixed(0)}%` : ""}</span>}
             {job.status === "error" && <span className="text-[10px] text-red-400">{job.error ?? "Upload failed"}</span>}
           </div>
         </div>
@@ -2804,275 +2800,592 @@ function UploadManager({ jobs, onRemove, isOnline }: {
 
 
 // ─────────────────────────────────────────────────────────────────────────────
-// FLOATING UPLOAD PANEL — mobile-first collapsed pill, tap to expand
+// IN-FLIGHT VIDEO PREVIEW & WHATSAPP PROGRESS RING
 // ─────────────────────────────────────────────────────────────────────────────
 
-function FloatingUploadPanel({ jobs, onRemove, onCancelJob, onRetryJob }: {
-  jobs: UploadJob[];
-  onRemove: (id: string) => void;
-  onCancelJob: (id: string) => void;
-  onRetryJob: (id: string) => void;
+function InFlightVideoPlayerModal({
+  video,
+  onClose,
+}: {
+  video: { url: string; title?: string; sizeInfo?: string } | null;
+  onClose: () => void;
 }) {
-  // Starts collapsed — user taps to reveal the thumbnail grid
-  const [collapsed, setCollapsed] = useState(true);
-
-  if (!jobs.length) return null;
-
-  const uploadingCount = jobs.filter((j) => ["uploading", "compressing", "queued", "paused"].includes(j.status)).length;
-  const doneCount = jobs.filter((j) => j.status === "done").length;
-  const errorCount = jobs.filter((j) => j.status === "error").length;
-
-  const activeUploads = jobs.filter((j) => ["uploading", "compressing", "queued"].includes(j.status));
-  const avgProgress = activeUploads.length > 0
-    ? Math.round(activeUploads.reduce((acc, job) => acc + uploadPercent(job), 0) / activeUploads.length)
-    : 0;
-
-  const activeUploadingJobs = jobs.filter((j) => j.status === "uploading" && j.speedInfo);
-  const totalSpeedMBs = activeUploadingJobs.reduce((acc, j) => acc + (j.speedInfo?.speedMBs ?? 0), 0);
-  const activeEtas = activeUploadingJobs.map((j) => j.speedInfo?.etaSec).filter((eta): eta is number => eta !== null && eta !== undefined);
-  const maxEta = activeEtas.length > 0 ? Math.max(...activeEtas) : null;
-  const speedLabel = totalSpeedMBs > 0
-    ? ` · ${totalSpeedMBs.toFixed(1)} MB/s${maxEta !== null ? ` · ${maxEta < 60 ? maxEta + 's' : Math.ceil(maxEta / 60) + 'm'} left` : ''}`
-    : '';
+  if (!video) return null;
 
   return (
-    <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-[150] w-full max-w-sm px-3 pointer-events-none">
-      <style>{`
-        @keyframes panelSlideUp {
-          from { opacity:0; transform: translateY(16px); }
-          to   { opacity:1; transform: translateY(0); }
-        }
-      `}</style>
+    <div
+      className="fixed inset-0 z-[200] flex items-center justify-center p-3 bg-black/85 backdrop-blur-md animate-in fade-in duration-200"
+      onClick={onClose}
+    >
       <div
-        className="bg-white/90 dark:bg-gray-900/90 backdrop-blur-xl rounded-2xl shadow-2xl border border-gray-200/80 dark:border-gray-700 overflow-hidden pointer-events-auto"
-        style={{ animation: "panelSlideUp 0.25s cubic-bezier(0.34,1.56,0.64,1) both" }}
+        className="relative w-full max-w-xl bg-gray-900 rounded-2xl overflow-hidden border border-gray-800 shadow-2xl flex flex-col"
+        onClick={(e) => e.stopPropagation()}
       >
-        {/* ── Header ─────────────────────────────────────────────────────── */}
-        <div
-          className="relative flex items-center gap-3 px-4 py-3 cursor-pointer select-none border-b border-gray-100 dark:border-gray-800"
-          onClick={() => setCollapsed((v) => !v)}
-        >
-          {/* Spinner / check */}
-          {uploadingCount > 0 ? (
-            <div className="w-5 h-5 rounded-full border-2 border-orange-500 border-t-transparent animate-spin flex-shrink-0" />
-          ) : (
-            <CheckCircle2 size={18} className="text-green-500 flex-shrink-0" />
-          )}
-
-          <div className="flex-1 min-w-0">
-            <p className="text-sm font-bold text-gray-800 dark:text-gray-100 leading-tight">
-              {uploadingCount > 0
-                ? `Uploading ${uploadingCount} file${uploadingCount > 1 ? "s" : ""}…`
-                : `${doneCount} uploaded${errorCount > 0 ? ` · ${errorCount} failed` : ""}`}
+        {/* Header */}
+        <div className="flex items-center justify-between px-4 py-3 border-b border-gray-800/80 bg-gray-950/70">
+          <div className="min-w-0 pr-2">
+            <p className="text-xs font-bold text-gray-200 truncate">
+              {video.title || "Video Quality Check"}
             </p>
-            {uploadingCount > 0 && (
-              <p className="text-[10px] text-gray-400">{avgProgress}% avg{speedLabel} · tap to {collapsed ? "expand" : "collapse"}</p>
+            {video.sizeInfo && (
+              <p className="text-[11px] text-emerald-400 mt-0.5 font-medium">{video.sizeInfo}</p>
             )}
           </div>
-
-          {/* Mini thumbnail strip — shown in collapsed (pill) mode only */}
-          {collapsed && (
-            <div className="flex -space-x-1.5 flex-shrink-0">
-              {jobs.slice(0, 4).map((job, i) => (
-                <div
-                  key={job.id}
-                  className="w-7 h-7 rounded-lg overflow-hidden border-2 border-white dark:border-gray-900 shadow-sm bg-gray-200 flex-shrink-0"
-                  style={{ zIndex: 4 - i }}
-                >
-                  {job.type === "video" ? (
-                    <video src={job.preview} className="w-full h-full object-cover" muted playsInline preload="metadata" />
-                  ) : (
-                    <img src={job.preview} alt="" className="w-full h-full object-cover" />
-                  )}
-                </div>
-              ))}
-              {jobs.length > 4 && (
-                <div
-                  className="w-7 h-7 rounded-lg border-2 border-white dark:border-gray-900 shadow-sm bg-orange-50 flex items-center justify-center flex-shrink-0"
-                  style={{ zIndex: 0 }}
-                >
-                  <span className="text-[8px] font-bold text-orange-500">+{jobs.length - 4}</span>
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="flex items-center gap-2 flex-shrink-0">
-            {uploadingCount === 0 && doneCount > 0 && (
-              <button
-                onClick={(e) => { e.stopPropagation(); jobs.forEach((j) => onRemove(j.id)); }}
-                className="text-[10px] font-semibold text-gray-400 hover:text-gray-600 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 px-2 py-0.5 rounded-lg transition-colors"
-              >
-                Dismiss
-              </button>
-            )}
-            <ChevronLeft
-              size={16}
-              className={`text-gray-400 transition-transform duration-200 ${collapsed ? "-rotate-90" : "rotate-90"}`}
-            />
-          </div>
-
-          {/* Progress bar under header */}
-          {uploadingCount > 0 && (
-            <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-gray-100 dark:bg-gray-800">
-              <div
-                className="h-full bg-gradient-to-r from-orange-500 to-rose-500 transition-all duration-500"
-                style={{ width: `${avgProgress}%` }}
-              />
-            </div>
-          )}
+          <button
+            onClick={onClose}
+            className="p-1 rounded-lg text-gray-400 hover:text-white hover:bg-gray-800 transition-colors"
+          >
+            <X size={18} />
+          </button>
         </div>
 
-        {/* Thumbnail grid — only shown when expanded */}
-        {!collapsed && (
-          <div className="p-3">
-            <div className="grid grid-cols-3 gap-1.5">
-              {jobs.map((job) => {
-                const percent = uploadPercent(job);
-                const busy = ["queued", "compressing", "uploading", "paused"].includes(job.status);
-                const statusColor =
-                  job.status === "done" ? "text-green-400" :
-                  job.status === "error" ? "text-red-400" :
-                  job.status === "paused" ? "text-amber-400" : "text-orange-300";
+        {/* Video Player */}
+        <div className="relative aspect-video w-full bg-black flex items-center justify-center">
+          <video
+            src={video.url}
+            controls
+            autoPlay
+            playsInline
+            className="w-full h-full object-contain"
+          />
+        </div>
 
-                return (
-                  <div
-                    key={job.id}
-                    className="relative aspect-square rounded-xl overflow-hidden bg-gray-100 dark:bg-gray-800 shadow-sm"
-                  >
-                    {/* Thumbnail */}
-                    {job.type === "video" ? (
-                      <video
-                        src={job.preview}
-                        className="w-full h-full object-cover"
-                        muted
-                        playsInline
-                        preload="metadata"
-                      />
-                    ) : (
-                      <img src={job.preview} alt="" className="w-full h-full object-cover" />
-                    )}
+        {/* Footer */}
+        <div className="px-4 py-2.5 bg-gray-950/80 flex items-center justify-between text-xs text-gray-400">
+          <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
+            <CheckCircle2 size={13} /> Verified quality · In-flight player
+          </span>
+          <button
+            onClick={onClose}
+            className="px-3.5 py-1 bg-white/10 hover:bg-white/20 text-white rounded-lg text-xs font-semibold transition-colors"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
-                    {/* Dark gradient at bottom */}
-                    <div className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/70 to-transparent" />
+function WhatsAppProgressRing({
+  file,
+  onCancel,
+  onRetry,
+  onPlay,
+  onPause,
+  onResume,
+  size = 56,
+}: {
+  file: MemoryUploadFileItem;
+  onCancel: () => void;
+  onRetry: () => void;
+  onPlay?: () => void;
+  onPause?: () => void;
+  onResume?: () => void;
+  size?: number;
+}) {
+  const percent = file.overallProgress || 0;
+  const strokeWidth = 3.5;
+  const radius = (size - strokeWidth * 2) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const strokeDashoffset = circumference * (1 - percent / 100);
 
-                    {/* Status label bottom-left */}
-                    <span className={`absolute bottom-1 left-1.5 text-[8px] font-bold leading-none ${statusColor}`}>
-                      {job.status === "compressing" ? `${job.compressProgress}%` :
-                       job.status === "uploading" ? `${percent}%` :
-                       job.status === "done" ? "✓" :
-                       job.status === "error" ? "✗" :
-                       job.status === "paused" ? "⏸" : "…"}
-                    </span>
+  const isError = file.status === "error";
+  const isDone = file.status === "done";
+  const isCompressing = file.status === "compressing";
+  const isPaused = file.status === "paused";
 
-                    {/* Video icon */}
-                    {job.type === "video" && (
-                      <VideoIcon size={9} className="absolute bottom-1 right-1.5 text-white/70" />
-                    )}
+  return (
+    <div className="relative flex flex-col items-center justify-center select-none pointer-events-auto">
+      <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
+        {/* SVG Progress Ring */}
+        <svg
+          className="w-full h-full -rotate-90 transform"
+          viewBox={`0 0 ${size} ${size}`}
+        >
+          {/* Background Track Circle */}
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            className="stroke-white/30"
+            strokeWidth={strokeWidth}
+            fill="rgba(0, 0, 0, 0.45)"
+          />
+          {/* Active Running Loading Circle (Continuously spins so user sees live motion immediately on mobile) */}
+          {!isDone && !isError && !isPaused && (
+            <circle
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              className={`${
+                isCompressing ? "stroke-cyan-400" : "stroke-emerald-400"
+              } animate-spin opacity-85`}
+              style={{
+                transformOrigin: `${size / 2}px ${size / 2}px`,
+                animationDuration: isCompressing ? "1.2s" : "1.6s",
+              }}
+              strokeWidth={strokeWidth}
+              strokeDasharray={`${circumference * 0.28} ${circumference * 0.72}`}
+              strokeLinecap="round"
+              fill="none"
+            />
+          )}
+          {/* Animated Progress Stroke */}
+          {!isDone && (
+            <circle
+              cx={size / 2}
+              cy={size / 2}
+              r={radius}
+              className={`${
+                isError
+                  ? "stroke-red-500"
+                  : isPaused
+                  ? "stroke-amber-400"
+                  : isCompressing
+                  ? "stroke-cyan-300"
+                  : "stroke-emerald-400"
+              } transition-all duration-300 ease-out`}
+              strokeWidth={strokeWidth}
+              strokeDasharray={circumference}
+              strokeDashoffset={strokeDashoffset}
+              strokeLinecap="round"
+              fill="none"
+            />
+          )}
+        </svg>
 
-                    {/* Busy overlay with circular progress */}
-                    {busy && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                        <button
-                          onClick={() => onCancelJob(job.id)}
-                          className="relative w-9 h-9 rounded-full bg-black/60 flex items-center justify-center text-white hover:bg-black/80 transition-colors active:scale-95"
-                          title="Cancel"
-                        >
-                          {job.status !== "paused" ? (
-                            <svg className="absolute inset-0 w-full h-full -rotate-90" viewBox="0 0 36 36">
-                              <circle cx="18" cy="18" r="15" stroke="rgba(255,255,255,0.2)" strokeWidth="2.5" fill="none" />
-                              <circle
-                                cx="18" cy="18" r="15"
-                                stroke="rgb(249,115,22)"
-                                strokeWidth="2.5"
-                                fill="none"
-                                strokeLinecap="round"
-                                strokeDasharray={`${2 * Math.PI * 15}`}
-                                strokeDashoffset={`${2 * Math.PI * 15 * (1 - percent / 100)}`}
-                                className="transition-all duration-300"
-                              />
-                            </svg>
-                          ) : null}
-                          <X size={11} />
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Error retry overlay */}
-                    {job.status === "error" && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/50">
-                        <button
-                          onClick={() => onRetryJob(job.id)}
-                          className="w-9 h-9 rounded-full bg-red-500/80 flex items-center justify-center text-white hover:bg-red-500 active:scale-95 transition-all"
-                          title="Retry"
-                        >
-                          <RotateCcw size={11} />
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Done dismiss */}
-                    {job.status === "done" && (
-                      <button
-                        onClick={() => onRemove(job.id)}
-                        className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/40 flex items-center justify-center text-white hover:bg-black/60 transition-colors"
-                        title="Dismiss"
-                      >
-                        <X size={9} />
-                      </button>
-                    )}
-
-                    {/* Upload progress bar at bottom for compressing and uploading */}
-                    {(job.status === "uploading" || job.status === "compressing") && (
-                      <div className="absolute bottom-0 inset-x-0 h-1 bg-black/40">
-                        <div
-                          className={`h-full transition-all duration-300 ${
-                            job.status === "compressing"
-                              ? "bg-cyan-400"
-                              : "bg-gradient-to-r from-orange-400 to-rose-400"
-                          }`}
-                          style={{ width: `${percent}%` }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+        {/* Center Action Button */}
+        {isDone ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onPlay) onPlay();
+            }}
+            className="absolute inset-0 m-auto w-9 h-9 rounded-full bg-emerald-500/90 hover:bg-emerald-600 text-white flex items-center justify-center shadow-lg active:scale-95 transition-transform"
+            title="Play video"
+          >
+            <Play size={16} className="text-white ml-0.5 fill-white" />
+          </button>
+        ) : isError ? (
+          <div className="absolute inset-0 m-auto flex items-center justify-center gap-1">
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onRetry(); }}
+              className="w-7 h-7 rounded-full bg-red-500/90 hover:bg-red-600 text-white flex items-center justify-center active:scale-90 transition-transform shadow-md"
+              title="Retry upload"
+            >
+              <RotateCcw size={13} />
+            </button>
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); onCancel(); }}
+              className="w-7 h-7 rounded-full bg-black/60 hover:bg-red-600 text-white flex items-center justify-center active:scale-90 transition-transform shadow-md"
+              title="Remove file"
+            >
+              <X size={13} />
+            </button>
           </div>
+        ) : isPaused ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onResume) onResume();
+            }}
+            className="absolute inset-0 m-auto w-9 h-9 rounded-full bg-amber-500 hover:bg-amber-600 text-white flex items-center justify-center active:scale-90 transition-transform shadow-lg shadow-amber-500/40"
+            title="Resume upload"
+          >
+            <Play size={16} className="text-white ml-0.5 fill-white" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onPause) onPause();
+            }}
+            className="absolute inset-0 m-auto w-8 h-8 rounded-full bg-black/50 hover:bg-amber-500 text-white flex items-center justify-center active:scale-90 transition-transform shadow-md group/pause"
+            title="Pause upload to prioritize another file"
+          >
+            <Pause size={14} className="text-white fill-white" />
+          </button>
+        )}
+      </div>
+
+      {/* WhatsApp Status Pill */}
+      <div className="mt-1.5 px-2.5 py-0.5 rounded-full bg-black/75 backdrop-blur-sm border border-white/10 text-white text-[10px] font-medium flex items-center gap-1 shadow-md max-w-full truncate">
+        {isDone ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onPlay) onPlay();
+            }}
+            className="text-emerald-400 font-semibold hover:underline flex items-center gap-1"
+          >
+            <CheckCircle2 size={11} /> Ready · Play
+          </button>
+        ) : isError ? (
+          <span className="text-red-400 font-semibold">Failed · Tap retry</span>
+        ) : isPaused ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (onResume) onResume();
+            }}
+            className="text-amber-300 font-semibold flex items-center gap-1 hover:underline cursor-pointer"
+          >
+            <Play size={9} className="fill-amber-300" /> Paused · Tap to resume
+          </button>
+        ) : isCompressing ? (
+          <>
+            <Loader2 size={11} className="text-cyan-400 animate-spin flex-shrink-0" />
+            <span className="text-cyan-300 font-semibold">Optimizing {percent > 0 ? `${percent}%` : "1%"}</span>
+          </>
+        ) : (
+          <>
+            <Loader2 size={11} className="text-emerald-400 animate-spin flex-shrink-0" />
+            <span className="text-emerald-400 font-bold">{percent}%</span>
+            {file.speedInfo && file.speedInfo.speedMBs > 0 && (
+              <span className="text-white/70 text-[9px] truncate">
+                · {file.speedInfo.speedMBs.toFixed(1)}MB/s
+              </span>
+            )}
+          </>
         )}
       </div>
     </div>
   );
 }
 
+function PendingMemoryCard({
+  upload,
+  onCancel,
+  onCancelFile,
+  onPauseFile,
+  onResumeFile,
+  onRetryFile,
+  onPlayVideo,
+}: {
+  upload: PendingMemoryUpload;
+  onCancel: () => void;
+  onCancelFile: (fileId: string) => void;
+  onPauseFile: (fileId: string) => void;
+  onResumeFile: (fileId: string) => void;
+  onRetryFile: (fileId: string) => void;
+  onPlayVideo: (video: { url: string; title?: string; sizeInfo?: string }) => void;
+}) {
+  const isVideoFile = (f: MemoryUploadFileItem) => f.fileType === "video";
+  const doneCount = upload.files.filter((f) => f.status === "done").length;
+  const isLiveOnFeed = !!upload.supabaseMemoryId;
+
+  const getPlayHandler = (f: MemoryUploadFileItem) => {
+    return () => {
+      const sizeInfo = f.compressedSize && f.compressedSize < f.originalSize
+        ? `${fmtSize(f.originalSize)} → ${fmtSize(f.compressedSize)} (${(((f.originalSize - f.compressedSize) / f.originalSize) * 100).toFixed(0)}% saved)`
+        : fmtSize(f.fileSize);
+      onPlayVideo({ url: f.previewUrl, title: f.fileName, sizeInfo });
+    };
+  };
+
+  const renderMediaGrid = () => {
+    if (!upload.files.length) return null;
+
+    if (upload.files.length === 1) {
+      const file = upload.files[0];
+      return (
+        <div
+          className="rounded-xl overflow-hidden relative aspect-video bg-black dark:bg-gray-900 cursor-pointer group"
+          onClick={file.status === "done" && isVideoFile(file) ? getPlayHandler(file) : undefined}
+        >
+          {isVideoFile(file) ? (
+            <video src={file.previewUrl} className="w-full h-full object-cover opacity-60" muted playsInline />
+          ) : (
+            <img src={file.previewUrl} alt="" className="w-full h-full object-cover opacity-75" />
+          )}
+          {/* Top-Right Per-File Remove Button */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onCancelFile(file.id);
+            }}
+            className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/60 hover:bg-red-600 text-white flex items-center justify-center transition-colors shadow-md active:scale-95"
+            title={`Remove this ${isVideoFile(file) ? "video" : "image"}`}
+          >
+            <X size={14} />
+          </button>
+          <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+            <WhatsAppProgressRing
+              file={file}
+              onCancel={() => onCancelFile(file.id)}
+              onPause={() => onPauseFile(file.id)}
+              onResume={() => onResumeFile(file.id)}
+              onRetry={() => onRetryFile(file.id)}
+              onPlay={isVideoFile(file) ? getPlayHandler(file) : undefined}
+              size={64}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (upload.files.length === 2) {
+      return (
+        <div className="grid grid-cols-2 gap-1.5 rounded-xl overflow-hidden h-60">
+          {upload.files.map((file) => (
+            <div
+              key={file.id}
+              className="relative h-full bg-black dark:bg-gray-900 overflow-hidden cursor-pointer group"
+              onClick={file.status === "done" && isVideoFile(file) ? getPlayHandler(file) : undefined}
+            >
+              {isVideoFile(file) ? (
+                <video src={file.previewUrl} className="w-full h-full object-cover opacity-60" muted playsInline />
+              ) : (
+                <img src={file.previewUrl} alt="" className="w-full h-full object-cover opacity-75" />
+              )}
+              {/* Top-Right Per-File Remove Button */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCancelFile(file.id);
+                }}
+                className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/60 hover:bg-red-600 text-white flex items-center justify-center transition-colors shadow-md active:scale-95"
+                title={`Remove this ${isVideoFile(file) ? "video" : "image"}`}
+              >
+                <X size={14} />
+              </button>
+              <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+                <WhatsAppProgressRing
+                  file={file}
+                  onCancel={() => onCancelFile(file.id)}
+                  onPause={() => onPauseFile(file.id)}
+                  onResume={() => onResumeFile(file.id)}
+                  onRetry={() => onRetryFile(file.id)}
+                  onPlay={isVideoFile(file) ? getPlayHandler(file) : undefined}
+                  size={52}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    if (upload.files.length === 3) {
+      return (
+        <div className="grid grid-cols-12 grid-rows-2 gap-1.5 rounded-xl overflow-hidden h-72">
+          <div
+            className="relative col-span-7 row-span-2 h-full bg-black overflow-hidden cursor-pointer group"
+            onClick={upload.files[0].status === "done" && isVideoFile(upload.files[0]) ? getPlayHandler(upload.files[0]) : undefined}
+          >
+            {isVideoFile(upload.files[0]) ? (
+              <video src={upload.files[0].previewUrl} className="w-full h-full object-cover opacity-60" muted playsInline />
+            ) : (
+              <img src={upload.files[0].previewUrl} alt="" className="w-full h-full object-cover opacity-75" />
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCancelFile(upload.files[0].id);
+              }}
+              className="absolute top-2 right-2 z-10 w-7 h-7 rounded-full bg-black/60 hover:bg-red-600 text-white flex items-center justify-center transition-colors shadow-md active:scale-95"
+              title={`Remove this ${isVideoFile(upload.files[0]) ? "video" : "image"}`}
+            >
+              <X size={14} />
+            </button>
+            <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+              <WhatsAppProgressRing
+                file={upload.files[0]}
+                onCancel={() => onCancelFile(upload.files[0].id)}
+                onPause={() => onPauseFile(upload.files[0].id)}
+                onResume={() => onResumeFile(upload.files[0].id)}
+                onRetry={() => onRetryFile(upload.files[0].id)}
+                onPlay={isVideoFile(upload.files[0]) ? getPlayHandler(upload.files[0]) : undefined}
+                size={52}
+              />
+            </div>
+          </div>
+          {upload.files.slice(1, 3).map((file) => (
+            <div
+              key={file.id}
+              className="relative col-span-5 h-full bg-black overflow-hidden cursor-pointer group"
+              onClick={file.status === "done" && isVideoFile(file) ? getPlayHandler(file) : undefined}
+            >
+              {isVideoFile(file) ? (
+                <video src={file.previewUrl} className="w-full h-full object-cover opacity-60" muted playsInline />
+              ) : (
+                <img src={file.previewUrl} alt="" className="w-full h-full object-cover opacity-75" />
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCancelFile(file.id);
+                }}
+                className="absolute top-2 right-2 z-10 w-6 h-6 rounded-full bg-black/60 hover:bg-red-600 text-white flex items-center justify-center transition-colors shadow-md active:scale-95"
+                title={`Remove this ${isVideoFile(file) ? "video" : "image"}`}
+              >
+                <X size={13} />
+              </button>
+              <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+                <WhatsAppProgressRing
+                  file={file}
+                  onCancel={() => onCancelFile(file.id)}
+                  onPause={() => onPauseFile(file.id)}
+                  onResume={() => onResumeFile(file.id)}
+                  onRetry={() => onRetryFile(file.id)}
+                  onPlay={isVideoFile(file) ? getPlayHandler(file) : undefined}
+                  size={46}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    // 4 or more files
+    const visibleFiles = upload.files.slice(0, 4);
+    return (
+      <div className="grid grid-cols-2 gap-1.5 rounded-xl overflow-hidden h-72">
+        {visibleFiles.map((file, idx) => (
+          <div
+            key={file.id}
+            className="relative h-full bg-black overflow-hidden cursor-pointer group"
+            onClick={file.status === "done" && isVideoFile(file) ? getPlayHandler(file) : undefined}
+          >
+            {isVideoFile(file) ? (
+              <video src={file.previewUrl} className="w-full h-full object-cover opacity-60" muted playsInline />
+            ) : (
+              <img src={file.previewUrl} alt="" className="w-full h-full object-cover opacity-75" />
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onCancelFile(file.id);
+              }}
+              className="absolute top-2 right-2 z-10 w-6 h-6 rounded-full bg-black/60 hover:bg-red-600 text-white flex items-center justify-center transition-colors shadow-md active:scale-95"
+              title={`Remove this ${isVideoFile(file) ? "video" : "image"}`}
+            >
+              <X size={13} />
+            </button>
+            <div className="absolute inset-0 flex items-center justify-center bg-black/25">
+              <WhatsAppProgressRing
+                file={file}
+                onCancel={() => onCancelFile(file.id)}
+                onPause={() => onPauseFile(file.id)}
+                onResume={() => onResumeFile(file.id)}
+                onRetry={() => onRetryFile(file.id)}
+                onPlay={isVideoFile(file) ? getPlayHandler(file) : undefined}
+                size={46}
+              />
+            </div>
+            {idx === 3 && upload.files.length > 4 && (
+              <div className="absolute bottom-2 right-2 bg-black/75 text-white text-[11px] font-bold px-2 py-0.5 rounded-full shadow">
+                +{upload.files.length - 4} more
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  };
+
+  return (
+    <div className="bg-white dark:bg-gray-800 rounded-2xl shadow-sm border border-orange-200/80 dark:border-orange-900/40 overflow-hidden transition-all p-3 sm:p-4 animate-in fade-in duration-300">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center gap-2.5">
+          <div className="relative">
+            <Avatar className="w-9 h-9 sm:w-10 sm:h-10 ring-2 ring-orange-200 dark:ring-orange-900/40">
+              <AvatarImage src={upload.authorAvatar ?? ""} />
+              <AvatarFallback className="bg-gradient-to-br from-orange-400 to-rose-500 text-white font-bold text-sm">
+                {upload.authorName?.charAt(0)?.toUpperCase() ?? "U"}
+              </AvatarFallback>
+            </Avatar>
+            <div className="absolute -bottom-0.5 -right-0.5 w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white dark:border-gray-800 flex items-center justify-center">
+              <div className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+            </div>
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <p className="font-semibold text-sm text-gray-900 dark:text-gray-100 leading-tight">
+                {upload.authorName}
+              </p>
+              {isLiveOnFeed ? (
+                <span className="text-[10px] font-bold bg-green-100 dark:bg-green-950/40 text-green-700 dark:text-green-300 px-2 py-0.5 rounded-full flex items-center gap-1 border border-green-200/60 dark:border-green-800/40">
+                  <CheckCircle2 size={10} className="text-green-600" /> Live on feed · {doneCount} of {upload.files.length} uploaded
+                </span>
+              ) : (
+                <span className="text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 px-2 py-0.5 rounded-full flex items-center gap-1">
+                  <Loader2 size={10} className="animate-spin" /> Uploading in background...
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-gray-400 dark:text-gray-500 mt-0.5">
+              {isLiveOnFeed
+                ? "✨ Post is live in village! Remaining files syncing in background · అందరికీ కనిపిస్తోంది"
+                : "Only you see this · Persists even if you leave or reload · అందరికీ అప్‌లోడ్ పూర్తయ్యాక కనిపిస్తుంది"}
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onCancel}
+          className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/30 rounded-xl transition-colors"
+          title="Cancel and discard"
+        >
+          <X size={18} />
+        </button>
+      </div>
+
+      {/* Caption */}
+      {upload.caption && (
+        <div className="mb-3 text-sm text-gray-800 dark:text-gray-200 whitespace-pre-wrap leading-relaxed">
+          <RichEmojiText text={upload.caption} />
+        </div>
+      )}
+
+      {/* Location */}
+      {upload.locationTag && (
+        <div className="flex items-center gap-1 text-[11px] text-orange-500 dark:text-orange-400 font-medium mb-2.5">
+          <MapPin size={12} />
+          <span>{upload.locationTag}</span>
+        </div>
+      )}
+
+      {/* Media Grid with WhatsApp circular progress */}
+      {renderMediaGrid()}
+
+      {/* Footer */}
+      <div className="mt-3 pt-2.5 border-t border-gray-100 dark:border-gray-700/60 flex items-center justify-between text-xs text-gray-400 dark:text-gray-500">
+        <div className="flex items-center gap-1.5">
+          <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+          <span>{upload.files.length} file{upload.files.length > 1 ? "s" : ""} · Tap ready videos to test play</span>
+        </div>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="text-red-500 hover:text-red-600 font-medium text-[11px] hover:underline"
+        >
+          Discard
+        </button>
+      </div>
+    </div>
+  );
+}
 // ─────────────────────────────────────────────────────────────────────────────
 // MEDIA THUMB
 // ─────────────────────────────────────────────────────────────────────────────
 
-// function MediaThumb({ item, onClick, className = "" }: { item: LightboxItem; onClick: () => void; className?: string }) {
-//   return (
-//     <div className={`relative overflow-hidden cursor-pointer group bg-gray-100 dark:bg-gray-800 ${className}`} onClick={onClick}>
-//       {item.type === "video" ? (
-//         <><video
-//           src={item.url}
-//           className="w-full h-full object-cover opacity-80"
-//           preload="metadata"
-//           controls
-//           playsInline
-//         />
-//         {/* //<video src={item.url} className="w-full h-full object-cover opacity-80" muted preload="metadata" playsInline /> */}
-//         <div className="absolute inset-0 flex items-center justify-center bg-black/20 group-hover:bg-black/35 transition-colors">
-//           <div className="w-10 h-10 rounded-full bg-white/90 shadow-lg flex items-center justify-center group-hover:scale-110 transition-transform"><Play size={16} className="text-gray-800 ml-0.5" /></div>
-//         </div></>
-//       ) : (
-//         <><img src={item.url} alt="" className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" loading="lazy" />
-//         <div className="absolute inset-0 bg-black/0 group-hover:bg-black/10 transition-colors" />
-//         <ZoomIn size={14} className="absolute bottom-1.5 right-1.5 text-white opacity-0 group-hover:opacity-90 drop-shadow transition-opacity" /></>
-//       )}
-//     </div>
-//   );
-// }
 function VideoThumbnailFrame({ url, width, className = "" }: { url: string; width: number; className?: string }) {
   const [err, setErr] = useState(false);
   if (err) {
@@ -3141,6 +3454,12 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
 }) {
   const [showComments, setShowComments] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [reportTarget, setReportTarget] = useState<{
+    contentType: 'memory';
+    contentId: string;
+    contentSnippet: string;
+    reportedUserId?: string | null;
+  } | null>(null);
   // In grid view (2 or 3 cols), show compact card with just media + minimal info
   const isCompact = gridCols > 1;
   const canDelete = memory.author_id === currentUserId || canDeleteAsAdmin || isSuperAdmin;
@@ -3390,6 +3709,20 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
           <div className="flex items-center gap-0.5">
             {canFeature && <button onClick={() => onFeature(memory.id, !memory.is_featured)} className={`p-1.5 rounded-xl transition-all ${memory.is_featured ? "text-amber-500 bg-amber-50 dark:bg-amber-950/40" : "text-gray-300 dark:text-gray-600 hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30"}`}><Star size={14} className={memory.is_featured ? "fill-amber-500" : ""} /></button>}
             {canDelete && <button onClick={() => onDelete(memory.id)} className="p-1.5 rounded-xl text-gray-300 dark:text-gray-600 hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-all"><Trash2 size={14} /></button>}
+            {currentUserId && currentUserId !== memory.author_id && (
+              <button
+                onClick={() => setReportTarget({
+                  contentType: 'memory',
+                  contentId: memory.id,
+                  contentSnippet: memory.caption || 'Village Memory',
+                  reportedUserId: memory.author_id,
+                })}
+                className="p-1.5 rounded-xl text-gray-300 dark:text-gray-600 hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30 transition-all"
+                title="Report memory"
+              >
+                <Flag size={14} />
+              </button>
+            )}
           </div>
         </div>
         {memory.caption && <p className="text-sm text-gray-800 dark:text-gray-200 leading-relaxed mb-3 whitespace-pre-wrap">{memory.caption}</p>}
@@ -3416,6 +3749,16 @@ function MemoryCard({ memory, currentUserId, isAdmin, isSuperAdmin, canDeleteAsA
           memoryAuthorId={memory.profiles?.user_id || (memory as any).user_id || (memory as any).created_by || (memory as any).author_id}
           currentUserId={currentUserId}
           isAdmin={isAdmin}
+        />
+      )}
+      {reportTarget && (
+        <ReportModal
+          isOpen={!!reportTarget}
+          onClose={() => setReportTarget(null)}
+          contentType={reportTarget.contentType}
+          contentId={reportTarget.contentId}
+          contentSnippet={reportTarget.contentSnippet}
+          reportedUserId={reportTarget.reportedUserId}
         />
       )}
     </div>
@@ -3952,7 +4295,7 @@ function CreatePostPanel({ profile, user, compressEnabled, setCompressEnabled, u
     setLocationTag("");
     setShowLocation(false);
     setShowEmojiCaption(false);
-    focusCaptionComposer();
+    setIsExpanded(false);
   };
 
   if (!isExpanded) {
@@ -4019,6 +4362,43 @@ function CreatePostPanel({ profile, user, compressEnabled, setCompressEnabled, u
             <input type="text" placeholder={t('addLocationTag')} value={locationTag} onChange={(e) => setLocationTag(e.target.value)}
               className="flex-1 text-sm bg-transparent outline-none text-gray-700 dark:text-gray-200 placeholder:text-gray-400" />
             <button onClick={() => { setShowLocation(false); setLocationTag(""); }}><X size={13} className="text-gray-400 hover:text-gray-600" /></button>
+          </div>
+        )}
+
+        {/* Selected media thumbnail preview strip (before posting) */}
+        {uploadJobs.filter((j) => !j.postId).length > 0 && (
+          <div className="flex items-center gap-2 overflow-x-auto py-1 scrollbar-thin">
+            {uploadJobs.filter((j) => !j.postId).map((job) => (
+              <div key={job.id} className="relative w-16 h-16 rounded-xl overflow-hidden bg-gray-100 dark:bg-gray-700 flex-shrink-0 border border-orange-200 dark:border-gray-600 group">
+                {job.type === "video" ? (
+                  <>
+                    <video src={job.preview} className="w-full h-full object-cover" />
+                    <div className="absolute bottom-1 left-1 bg-black/60 rounded px-1 text-[9px] text-white flex items-center gap-0.5">
+                      <Play size={8} className="fill-white" />
+                    </div>
+                  </>
+                ) : (
+                  <img src={job.preview} alt="" className="w-full h-full object-cover" />
+                )}
+                <button
+                  type="button"
+                  onClick={() => removeJob(job.id)}
+                  className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/70 hover:bg-red-500 text-white flex items-center justify-center transition-colors shadow"
+                  title="Remove"
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="w-16 h-16 rounded-xl border-2 border-dashed border-orange-200 dark:border-gray-600 hover:border-orange-400 flex flex-col items-center justify-center text-gray-400 hover:text-orange-500 transition-colors flex-shrink-0"
+              title="Add more"
+            >
+              <Plus size={16} />
+              <span className="text-[9px] mt-0.5 font-medium">Add</span>
+            </button>
           </div>
         )}
 
@@ -4090,6 +4470,19 @@ export default function MemoriesPage() {
   // Global upload jobs queue — persists across re-renders, survives tab switches
   // const [uploadJobs, setUploadJobs] = useState<UploadJob[]>([]);
   const [uploadJobs, setUploadJobs] = useState<UploadJob[]>([]);
+  const {
+    pendingUploads,
+    enqueueUpload,
+    cancelUpload,
+    cancelFileItem,
+    pauseFile,
+    resumeFile,
+    retryFile,
+    pauseAll,
+    resumeAll,
+    retryFailed,
+  } = useMemoriesUploadQueue();
+  const [previewVideo, setPreviewVideo] = useState<{ url: string; title?: string; sizeInfo?: string } | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   // Keep refs so async callbacks always have latest values
@@ -4168,6 +4561,22 @@ export default function MemoriesPage() {
     document.addEventListener("visibilitychange", onVis);
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [qc]);
+
+  // Warn user before closing or refreshing tab if uploads are in progress
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      const hasActive = uploadJobsRef.current.some((j) =>
+        ["compressing", "uploading", "queued"].includes(j.status)
+      );
+      if (hasActive) {
+        e.preventDefault();
+        e.returnValue = "Uploads are in progress. Leaving now will cancel unfinished uploads.";
+        return e.returnValue;
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, []);
 
   // ── Fetch memories ─────────────────────────────────────────────────────────
   const { data: memories = [], isLoading } = useQuery({
@@ -4298,31 +4707,130 @@ export default function MemoriesPage() {
   const totalVideos = useMemo(() => activeMemories.flatMap((m) => m.image_urls ?? []).filter((u) => isVideo(u)).length, [activeMemories]);
   const activeFiltersCount = [searchQuery.trim() !== "", mediaFilter !== "all", yearFilter !== "all"].filter(Boolean).length;
 
-  // ── File select — ALWAYS additive ─────────────────────────────────────────
-  const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    if (!files.length) return;
-    const valid = files.filter((f) => f.type.startsWith("video/") ? f.size <= 500 * 1024 * 1024 : f.size <= 20 * 1024 * 1024);
-    if (valid.length < files.length) toast.error("Some files exceed size limits (images 20MB, videos 500MB)");
-    const newJobs: UploadJob[] = valid.map((f) => ({
-      id: uid(), file: f, preview: URL.createObjectURL(f),
-      type: f.type.startsWith("video/") ? "video" : "image",
-      status: "queued", progress: 0, compressProgress: 0, originalSize: f.size, retryCount: 0, hasCompression: compressRef.current,
-    }));
-    setUploadJobs((prev) => [...prev, ...newJobs]);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  }, []);
-
   const updateJob = useCallback((id: string, patch: Partial<UploadJob>) => {
     uploadJobsRef.current = uploadJobsRef.current.map((j) => j.id === id ? { ...j, ...patch } : j);
     setUploadJobs((prev) => prev.map((j) => j.id === id ? { ...j, ...patch } : j));
   }, []);
 
+  const eagerControllersRef = useRef<Map<string, AbortController>>(new Map());
+
+  const startEagerCompression = useCallback(async (jobId: string, file: File, type: "image" | "video") => {
+    if (!compressRef.current) {
+      updateJob(jobId, { compressProgress: 100, isPreCompressed: true, status: "queued" });
+      return;
+    }
+
+    const controller = new AbortController();
+    eagerControllersRef.current.set(jobId, controller);
+    updateJob(jobId, { status: "compressing", compressProgress: 1 });
+
+    try {
+      if (type === "image") {
+        const [cf] = await compressImages([file], "memory");
+        if (controller.signal.aborted) return;
+        updateJob(jobId, {
+          status: "queued",
+          file: cf,
+          compressProgress: 100,
+          compressedSize: cf.size,
+          isPreCompressed: true,
+        });
+      } else {
+        const isStandardSmallVideo =
+          file.size < 60 * 1024 * 1024 &&
+          (file.name.toLowerCase().endsWith(".mp4") ||
+            file.name.toLowerCase().endsWith(".webm") ||
+            file.type.includes("mp4") ||
+            file.type.includes("webm"));
+
+        if (isStandardSmallVideo) {
+          updateJob(jobId, {
+            status: "queued",
+            compressProgress: 100,
+            compressedSize: file.size,
+            isPreCompressed: true,
+          });
+        } else {
+          const { file: cf, wasCompressed } = await StatusCompressionService.compressVideo(
+            file,
+            (pct) => {
+              if (!controller.signal.aborted) {
+                updateJob(jobId, { compressProgress: Math.max(1, Math.min(99, pct)) });
+              }
+            },
+            controller.signal,
+            undefined,
+            undefined,
+            "standard",
+            jobId
+          );
+          if (controller.signal.aborted) return;
+          updateJob(jobId, {
+            status: "queued",
+            file: wasCompressed ? cf : file,
+            compressProgress: 100,
+            compressedSize: wasCompressed ? cf.size : file.size,
+            isPreCompressed: true,
+          });
+        }
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        console.warn("[Memories] Eager compression fallback:", err);
+        updateJob(jobId, {
+          status: "queued",
+          compressProgress: 100,
+          isPreCompressed: true,
+        });
+      }
+    } finally {
+      eagerControllersRef.current.delete(jobId);
+    }
+  }, [updateJob]);
+
+  // ── File select — ALWAYS additive + Eagerly starts background compression ───
+  const handleFileSelect = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    if (!files.length) return;
+    const valid = files.filter((f) => f.type.startsWith("video/") ? f.size <= 1024 * 1024 * 1024 : f.size <= 20 * 1024 * 1024);
+    if (valid.length < files.length) toast.error("Some files exceed size limits (images 20MB, videos 1GB)");
+    const newJobs: UploadJob[] = valid.map((f) => ({
+      id: uid(),
+      file: f,
+      preview: URL.createObjectURL(f),
+      type: f.type.startsWith("video/") ? "video" : "image",
+      status: "queued",
+      progress: 0,
+      compressProgress: 0,
+      originalSize: f.size,
+      retryCount: 0,
+      hasCompression: compressRef.current,
+      isPreCompressed: false,
+    }));
+    setUploadJobs((prev) => [...prev, ...newJobs]);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+
+    // Eagerly pre-compress all selected items immediately upon selection!
+    newJobs.forEach((job) => {
+      startEagerCompression(job.id, job.file, job.type);
+    });
+  }, [startEagerCompression]);
+
   const removeJob = useCallback((id: string) => {
+    const eagerCtrl = eagerControllersRef.current.get(id);
+    if (eagerCtrl) {
+      eagerCtrl.abort();
+      eagerControllersRef.current.delete(id);
+    }
     setUploadJobs((prev) => { const j = prev.find((x) => x.id === id); if (j) URL.revokeObjectURL(j.preview); return prev.filter((x) => x.id !== id); });
   }, []);
 
   const cancelJob = useCallback((id: string) => {
+    const eagerCtrl = eagerControllersRef.current.get(id);
+    if (eagerCtrl) {
+      eagerCtrl.abort();
+      eagerControllersRef.current.delete(id);
+    }
     const job = uploadJobsRef.current.find((j) => j.id === id);
     if (!job) return;
 
@@ -4333,7 +4841,38 @@ export default function MemoriesPage() {
     }
 
     try { URL.revokeObjectURL(job.preview); } catch {}
+    uploadJobsRef.current = uploadJobsRef.current.filter((j) => j.id !== id);
     setUploadJobs((prev) => prev.filter((j) => j.id !== id));
+
+    setPendingPosts((prev) =>
+      prev
+        .map((p) => ({ ...p, jobIds: p.jobIds.filter((jId) => jId !== id) }))
+        .filter((p) => p.jobIds.length > 0 || !!p.caption.trim())
+    );
+  }, []);
+
+  const cancelPendingPost = useCallback((tempId: string) => {
+    const pending = pendingPostsRef.current.find((p) => p.tempId === tempId);
+    if (!pending) return;
+
+    pending.jobIds.forEach((id) => {
+      const controller = uploadAbortMap.current.get(id);
+      if (controller) {
+        controller.abort();
+        uploadAbortMap.current.delete(id);
+      }
+      const job = uploadJobsRef.current.find((j) => j.id === id);
+      if (job) {
+        try { URL.revokeObjectURL(job.preview); } catch {}
+      }
+    });
+
+    const jobSet = new Set(pending.jobIds);
+    uploadJobsRef.current = uploadJobsRef.current.filter((j) => !jobSet.has(j.id));
+    setUploadJobs((prev) => prev.filter((j) => !jobSet.has(j.id)));
+    setPendingPosts((prev) => prev.filter((p) => p.tempId !== tempId));
+    committingPostsRef.current.delete(tempId);
+    toast.info("Upload cancelled");
   }, []);
 
   const retryJob = useCallback((id: string) => {
@@ -4389,170 +4928,9 @@ export default function MemoriesPage() {
   //   });
   // }, [updateJob]);
 
-  // ── Process one job (compress → upload) ──────────────────────────────────
-  // The queue watcher pre-marks jobs as "compressing" before calling this.
-  // processJob picks up from there and transitions to uploading → done.
-  const processJob = useCallback(async (job: UploadJob): Promise<string> => {
-    // 🛑 PREVENT DUPLICATE EXECUTION
-    if (job.status !== "queued" && job.status !== "paused") {
-      if (job.publicUrl) return job.publicUrl;
-      throw new Error("Upload is already running");
-    }
 
-    if (!isOnlineRef.current) {
-      updateJob(job.id, { status: "paused", error: undefined });
-      throw new Error("offline");
-    }
 
-    // Helper: check if job was cancelled while we were working
-    const isCancelled = () => {
-      const current = uploadJobsRef.current.find((j) => j.id === job.id);
-      return !current || current.status === "error";
-    };
-
-    const controller = new AbortController();
-    uploadAbortMap.current.set(job.id, controller);
-
-    let fileToUpload = job.file;
-    const compress = compressRef.current;
-
-    try {
-      if (job.type === "image" && compress) {
-        updateJob(job.id, { status: "compressing", compressProgress: 0, hasCompression: true, error: undefined });
-        if (isCancelled() || controller.signal.aborted) throw new Error("Cancelled by user");
-        const [cf] = await compressImages([job.file], "memory");
-        if (isCancelled() || controller.signal.aborted) throw new Error("Cancelled by user");
-        fileToUpload = cf;
-        updateJob(job.id, { compressProgress: 100, compressedSize: cf.size, hasCompression: true });
-      } else if (job.type === "video" && (compress || job.trimStart || job.trimEnd)) {
-        updateJob(job.id, { status: "compressing", compressProgress: 0, hasCompression: true, error: undefined });
-        if (isCancelled() || controller.signal.aborted) throw new Error("Cancelled by user");
-        const { file: cf, wasCompressed } = await StatusCompressionService.compressVideo(
-          job.file,
-          (p) => {
-            if (!isCancelled() && !controller.signal.aborted) {
-              updateJob(job.id, { compressProgress: p });
-            }
-          },
-          controller.signal,
-          job.trimStart,
-          job.trimEnd,
-          job.quality || "standard",
-          job.id
-        );
-        if (isCancelled() || controller.signal.aborted) throw new Error("Cancelled by user");
-        if (wasCompressed) {
-          fileToUpload = cf;
-          updateJob(job.id, { compressProgress: 100, compressedSize: cf.size });
-          const saved = (((job.file.size - cf.size) / job.file.size) * 100).toFixed(0);
-          toast.success(`Video compressed: ${fmtSize(job.file.size)} to ${fmtSize(cf.size)} (${saved}% saved)`, { duration: 3500 });
-        } else {
-          updateJob(job.id, { compressProgress: 100 });
-          toast.info("Original video preserved at full quality", { duration: 3000 });
-        }
-      } else if (job.type === "video") {
-        fileToUpload = job.file;
-      }
-
-      if (isCancelled() || controller.signal.aborted) throw new Error("Cancelled by user");
-
-      const startedAt = Date.now();
-      const timeoutMs = fileToUpload.type.startsWith("video/") ? 12 * 60 * 1000 : 4 * 60 * 1000;
-      const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
-
-      updateJob(job.id, { status: "uploading", progress: 1, error: undefined, startedAt, lastProgressAt: startedAt });
-
-      let publicUrl: string;
-      try {
-        publicUrl = await uploadFile(fileToUpload, (progress, speedInfo) => {
-          if (!isCancelled() && !controller.signal.aborted) {
-            updateJob(job.id, {
-              progress: Math.max(1, Math.min(99, progress)),
-              lastProgressAt: Date.now(),
-              speedInfo: speedInfo ? { speedMBs: speedInfo.speedMBs, etaSec: speedInfo.etaSec } : undefined
-            });
-          }
-        }, controller.signal);
-
-        // Normalize Cloudinary video URLs so every browser and isVideo detects video correctly
-        if (job.type === "video" && publicUrl && publicUrl.includes("/video/upload/") && !/\.(mp4|webm|mov|m4v|ogg)(\?|$)/i.test(publicUrl)) {
-          const [base, query] = publicUrl.split("?");
-          publicUrl = `${base}.mp4${query ? `?${query}` : ""}`;
-        }
-      } catch (err: any) {
-        if (controller.signal.aborted) {
-          throw new Error(err?.message === "Cancelled by user" ? "Cancelled by user" : "Upload timed out. Please try again.");
-        }
-        throw err;
-      } finally {
-        window.clearTimeout(timeout);
-      }
-
-      // 🛑 STOP IF CANCELLED AFTER UPLOAD
-      if (isCancelled() || controller.signal.aborted) throw new Error("Cancelled by user");
-      
-      updateJob(job.id, { status: "done", publicUrl, progress: 100 });
-      return publicUrl;
-    } catch (err: any) {
-      if (err?.message === "Cancelled by user" || controller.signal.aborted) {
-        throw new Error("Cancelled by user");
-      }
-      throw err;
-    } finally {
-      uploadAbortMap.current.delete(job.id);
-    }
-  }, [updateJob, uploadFile]);
-
-  // ── Continuous upload queue processor ─────────────────────────────────────
-  // Defined AFTER uploadFile and processJob so all dependencies are initialized.
-  // Watches for newly queued jobs and starts them immediately.
-  // This means files added DURING an upload are picked up automatically.
-  // Uses a ref-based flag to prevent concurrent invocations.
-  const activeJobsRef = useRef<Set<string>>(new Set());
-  const processQueue = useCallback(() => {
-
-  if (!isOnlineRef.current) return;
-
-  const MAX_CONCURRENT = 3;
-  const queuedJobs = uploadJobsRef.current.filter((j) => j.status === "queued" && !activeJobsRef.current.has(j.id));
-  const availableSlots = MAX_CONCURRENT - activeJobsRef.current.size;
-
-  if (availableSlots <= 0 || queuedJobs.length === 0) return;
-
-  const jobsToStart = queuedJobs.slice(0, availableSlots);
-
-  jobsToStart.forEach((job) => {
-    activeJobsRef.current.add(job.id);
-    processJob(job)
-      .catch((err: any) => {
-        if (err?.message !== "offline" && err?.message !== "Cancelled by user") {
-          updateJob(job.id, { status: "error", error: err?.message ?? "Upload failed" });
-        }
-      })
-      .finally(() => {
-        activeJobsRef.current.delete(job.id);
-        processQueue(); // check for next jobs
-      });
-  });
-
-}, [processJob, updateJob]);
-
-  // Trigger the queue processor whenever a job becomes queued
-  useEffect(() => {
-
-    if (!isOnline) return;
-
-    const hasQueued = uploadJobs.some((j) => j.status === "queued");
-
-    if (hasQueued) {
-      processQueue();
-    }
-
-  }, [uploadJobs, isOnline, processQueue]);
-
-  // ── Submit — waits for all active/queued uploads then creates the memory ─────
-  // The continuous queue processor handles actual uploads.
-  // handleSubmit just waits for them all to finish, then writes the DB row.
+  // ── Submit — Backed by persistent memoriesUploadService ─────────────────────
   const handleSubmit = useCallback(async (caption: string, locationTag: string): Promise<boolean> => {
     const unsubmittedJobs = uploadJobsRef.current.filter((j) => !j.postId);
     const hasJobs = unsubmittedJobs.length > 0;
@@ -4567,156 +4945,90 @@ export default function MemoriesPage() {
       return false;
     }
 
-    setIsSubmitting(true);
+    // 1. Text-only memory: insert to Supabase directly
+    if (!hasJobs) {
+      setIsSubmitting(true);
+      try {
+        const { data: insertedMemory, error } = await supabase
+          .from("memories")
+          .insert({
+            village_id: currentVillage!.id,
+            author_id: user!.id,
+            caption: caption.trim() || null,
+            image_urls: [],
+            location_tag: locationTag || null,
+          })
+          .select("id, caption, image_urls, location_tag, created_at, updated_at, author_id, is_featured, is_hidden, deleted_at, deleted_by")
+          .single();
 
-    try {
-      // If all unsubmitted jobs are already finished uploading, insert with their URLs immediately!
-      const allJobsDone = hasJobs && unsubmittedJobs.every((j) => j.status === "done" && !!j.publicUrl);
-      const readyUrls = allJobsDone
-        ? (unsubmittedJobs.map((j) => j.publicUrl).filter(Boolean) as string[])
-        : [];
+        if (error) throw error;
 
-      // 1. CREATE MEMORY (with ready URLs if all jobs already uploaded)
-      const { data: insertedMemory, error } = await supabase
-        .from("memories")
-        .insert({
-          village_id: currentVillage!.id,
-          author_id: user!.id,
-          caption: caption || null,
-          image_urls: readyUrls,
-          location_tag: locationTag || null
-        })
-        .select("id, caption, image_urls, location_tag, created_at, updated_at, author_id, is_featured, is_hidden, deleted_at, deleted_by")
-        .single();
-
-      if (error) throw error;
-
-      const postId = insertedMemory.id;
-      const watchedJobIds = new Set(unsubmittedJobs.map((j) => j.id));
-
-      // 2. Stamp postId onto the unsubmitted jobs in both ref and state
-      if (hasJobs) {
-        uploadJobsRef.current = uploadJobsRef.current.map((j) =>
-          watchedJobIds.has(j.id) ? { ...j, postId } : j
-        );
-        setUploadJobs((prev) => prev.map((j) =>
-          watchedJobIds.has(j.id) ? { ...j, postId } : j
-        ));
+        qc.setQueryData<Memory[]>(["memories", currentVillage?.id], (old) => {
+          const nextMemory: Memory = {
+            id: insertedMemory.id,
+            caption: insertedMemory.caption,
+            image_urls: [],
+            location_tag: insertedMemory.location_tag,
+            created_at: insertedMemory.created_at,
+            updated_at: insertedMemory.updated_at,
+            author_id: insertedMemory.author_id,
+            is_featured: insertedMemory.is_featured ?? false,
+            is_hidden: insertedMemory.is_hidden ?? false,
+            deleted_at: insertedMemory.deleted_at ?? null,
+            deleted_by: insertedMemory.deleted_by ?? null,
+            deleted_by_profile: null,
+            profiles: {
+              full_name: profile?.full_name ?? "Village Member",
+              avatar_url: profile?.avatar_url ?? null,
+            },
+            like_count: 0,
+            comment_count: 0,
+            user_liked: false,
+            user_reaction: "❤️",
+            liked_by: [],
+          };
+          return [nextMemory, ...(old ?? []).filter((m) => m.id !== nextMemory.id)];
+        });
+        qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
+        toast.success("Memory shared!");
+        return true;
+      } catch (e: any) {
+        toast.error(e?.message ?? "Failed to share memory");
+        return false;
+      } finally {
+        setIsSubmitting(false);
       }
+    }
 
-      // 3. Optimistic UI update (with readyUrls so media appears instantly!)
-      qc.setQueryData<Memory[]>(["memories", currentVillage?.id], (old) => {
-        const nextMemory: Memory = {
-          id: insertedMemory.id,
-          caption: insertedMemory.caption,
-          image_urls: readyUrls.length > 0 ? readyUrls : (insertedMemory.image_urls ?? []),
-          location_tag: insertedMemory.location_tag,
-          created_at: insertedMemory.created_at,
-          updated_at: insertedMemory.updated_at,
-          author_id: insertedMemory.author_id,
-          is_featured: insertedMemory.is_featured ?? false,
-          is_hidden: insertedMemory.is_hidden ?? false,
-          deleted_at: insertedMemory.deleted_at ?? null,
-          deleted_by: insertedMemory.deleted_by ?? null,
-          deleted_by_profile: null,
-          profiles: {
-            full_name: profile?.full_name ?? "Village Member",
-            avatar_url: profile?.avatar_url ?? null,
-          },
-          like_count: 0,
-          comment_count: 0,
-          user_liked: false,
-          user_reaction: "❤️",
-          liked_by: [],
-        };
-        const filteredOld = (old ?? []).filter((memory) => memory.id !== nextMemory.id);
-        return [nextMemory, ...filteredOld];
+    // 2. With media: hand over to persistent background service (IndexedDB + Cloudinary)
+    try {
+      await enqueueUpload({
+        villageId: currentVillage!.id,
+        authorId: user!.id,
+        authorName: profile?.full_name ?? "Village Member",
+        authorAvatar: profile?.avatar_url ?? null,
+        caption: caption.trim(),
+        locationTag: locationTag || undefined,
+        files: unsubmittedJobs.map((j) => ({
+          file: j.file,
+          type: j.type,
+          preview: j.preview,
+          isPreCompressed: j.isPreCompressed,
+        })),
+        compressEnabled: compressRef.current,
       });
 
-      // 4. Background upload watcher (for any jobs still actively uploading)
-      if (hasJobs) {
-        if (!allJobsDone) {
-          processQueue();
-        }
+      // Clear local composer jobs (they are now managed globally!)
+      setUploadJobs([]);
+      uploadJobsRef.current = [];
 
-        (async () => {
-          if (!allJobsDone) {
-            // Wait for all watched jobs to leave active states
-            await new Promise<void>((resolve) => {
-              const checkUploads = () => {
-                const jobs = uploadJobsRef.current.filter((j) => watchedJobIds.has(j.id));
-                if (jobs.length === 0) {
-                  setTimeout(checkUploads, 100);
-                  return;
-                }
-                const stillActive = jobs.some((j) =>
-                  ["queued", "compressing", "uploading"].includes(j.status)
-                );
-                if (!stillActive) {
-                  resolve();
-                } else {
-                  setTimeout(checkUploads, 300);
-                }
-              };
-              setTimeout(checkUploads, 50);
-            });
-          }
-
-          const finalJobs = uploadJobsRef.current.filter((j) => watchedJobIds.has(j.id));
-          const failedJobs = finalJobs.filter((j) => j.status === "error");
-          const doneJobs = finalJobs.filter((j) => j.status === "done");
-          const mediaUrls = doneJobs.map((j) => j.publicUrl).filter(Boolean) as string[];
-
-          if (mediaUrls.length > 0) {
-            // Patch the memory row with uploaded URLs if not already populated
-            if (!allJobsDone) {
-              const { error: patchError } = await supabase.from("memories").update({ image_urls: mediaUrls }).eq("id", postId);
-              if (patchError) {
-                console.error("[Memories] Error updating memory image_urls:", patchError);
-              }
-            }
-            // Update React Query cache synchronously so the UI shows the media!
-            qc.setQueryData<Memory[]>(["memories", currentVillage?.id], (old) => {
-              return (old ?? []).map((m) => m.id === postId ? { ...m, image_urls: mediaUrls } : m);
-            });
-            qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
-          } else if (failedJobs.length > 0 && doneJobs.length === 0) {
-            // All files failed — clean up the empty memory row
-            await supabase.from("memories").delete().eq("id", postId);
-            qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
-            toast.error(`Upload failed: ${failedJobs[0]?.error ?? "Please try again"}`);
-          } else if (finalJobs.length === 0) {
-            // Jobs were cleared before they finished
-            await supabase.from("memories").delete().eq("id", postId);
-            qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
-          }
-
-          if (failedJobs.length > 0 && doneJobs.length > 0) {
-            toast.error(`${failedJobs.length} file(s) failed — rest uploaded successfully`);
-          }
-
-          // Clean up jobs and preview blob URLs
-          setUploadJobs((prev) => prev.filter((j) => !watchedJobIds.has(j.id)));
-          finalJobs.forEach((job) => {
-            try { URL.revokeObjectURL(job.preview); } catch {}
-          });
-        })();
-      } else {
-        qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
-      }
-
-      toast.success(allJobsDone ? "Memory shared!" : "Posting...");
+      toast.info("Uploading in background... Safe to navigate or refresh!");
       return true;
-
-    } catch (e: any) {
-      toast.error(e?.message ?? "Failed to share memory");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to start upload");
       return false;
-    } finally {
-      setIsSubmitting(false);
     }
-  }, [currentVillage, profile?.avatar_url, profile?.full_name, qc, user, processQueue]);
-
-
+  }, [currentVillage, user, profile, qc, enqueueUpload]);
 
   // ── Mutations ──────────────────────────────────────────────────────────────
 
@@ -4847,34 +5159,32 @@ export default function MemoriesPage() {
 
  const permanentDeleteMutation = useMutation({
   mutationFn: async (id: string) => {
-    const { data: sessionData } = await supabase.auth.getSession();
-    const token = sessionData?.session?.access_token;
-
-    const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
-    const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
-
-    const res = await fetch(
-      `${supabaseUrl}/functions/v1/memory-delete`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "apikey": anonKey,
-          "Authorization": `Bearer ${token ?? anonKey}`,
-        },
-        body: JSON.stringify({ memoryId: id }),
+    let edgeFnSuccess = false;
+    try {
+      const { data, error } = await supabase.functions.invoke("memory-delete", {
+        body: { memoryId: id },
+      });
+      if (!error && !data?.error) {
+        edgeFnSuccess = true;
       }
-    );
+    } catch {
+      // Edge function failed or is not deployed
+    }
 
-    const data = await res.json();
-    if (!res.ok) throw new Error(data?.error ?? `HTTP ${res.status}`);
-    if (data?.error) throw new Error(data.error);
+    if (!edgeFnSuccess) {
+      // Direct database delete fallback (handles 404 edge function gracefully)
+      const { error: dbError } = await (supabase as any)
+        .from("memories")
+        .delete()
+        .eq("id", id);
+      if (dbError) throw new Error(dbError.message || "Failed to delete memory");
+    }
   },
   onSuccess: () => {
     qc.invalidateQueries({ queryKey: ["memories", currentVillage?.id] });
-    toast.success("Memory deleted");
+    toast.success("Memory permanently deleted");
   },
-  onError: (e: Error) => toast.error("Unable to delete memory. Please try again."),
+  onError: (e: Error) => toast.error(e?.message || "Unable to delete memory. Please try again."),
 });
 
   const requestPostDelete = useCallback((memoryId: string) => {
@@ -5145,6 +5455,28 @@ export default function MemoriesPage() {
             ))}
           </div>
         </div>
+        {/* Persistent Pending Uploads & Multi-Video Upload Manager */}
+        {pendingUploads.length > 0 && (
+          <div className="space-y-4 mb-4">
+            {pendingUploads.map((upload) => (
+              <div key={upload.id} className="space-y-3">
+                <MultiVideoUploadManager
+                  upload={upload}
+                  onCancelUpload={(uid) => cancelUpload(uid)}
+                  onCancelFile={(uid, fid) => cancelFileItem(uid, fid)}
+                  onPauseFile={(uid, fid) => pauseFile(uid, fid)}
+                  onResumeFile={(uid, fid) => resumeFile(uid, fid)}
+                  onRetryFile={(uid, fid) => retryFile(uid, fid)}
+                  onPauseAll={(uid) => pauseAll(uid)}
+                  onResumeAll={(uid) => resumeAll(uid)}
+                  onRetryFailed={(uid) => retryFailed(uid)}
+                  onPlayVideo={(v) => setPreviewVideo(v)}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
         {/* FEED */}
         {isLoading ? (
           <div className="space-y-4">{[1,2,3].map((i) => <div key={i} className="bg-white dark:bg-gray-800 rounded-2xl h-64 animate-pulse border border-gray-100 dark:border-gray-700" style={{ animationDelay: `${i * 0.12}s` }} />)}</div>
@@ -5296,10 +5628,14 @@ export default function MemoriesPage() {
 
       {lightbox && <MediaLightbox items={lightbox.items} initialIndex={lightbox.index} onClose={() => setLightbox(null)} canDeleteCurrent={lightbox.canDeleteCurrent} onDeleteCurrent={lightbox.onDeleteCurrent} />}
 
-      {/* Floating upload panel — persists across navigation, shows all active uploads */}
-      {uploadJobs.length > 0 && (
-        <FloatingUploadPanel jobs={uploadJobs} onRemove={removeJob} onCancelJob={cancelJob} onRetryJob={retryJob} />
+      {previewVideo && (
+        <InFlightVideoPlayerModal
+          video={previewVideo}
+          onClose={() => setPreviewVideo(null)}
+        />
       )}
+
+
 
       {/* Floating scroll-to-top button */}
       <button

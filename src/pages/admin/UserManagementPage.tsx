@@ -1,10 +1,12 @@
 import React, { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { sendPasswordResetEmail } from '@/services/passwordResetService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
-import { Users, Search, Ban, CheckCircle, Loader2, Trash2, Key, PauseCircle, Eye, EyeOff, MoreVertical, ShieldAlert, BellRing, Activity, Clock } from 'lucide-react';
+import { Users, Search, Ban, CheckCircle, Loader2, Trash2, Key, PauseCircle, Eye, EyeOff, MoreVertical, ShieldAlert, BellRing, Activity, Clock, Flag, ShieldCheck } from 'lucide-react';
+import { getAdminPermissionsMap, toggleAdminAccountDeletionPermission } from '@/services/accountDeletionService';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -248,6 +250,41 @@ const UserManagementPage: React.FC = () => {
       toast.success(variables.enabled ? 'Admin will receive registration alerts' : 'Registration alerts disabled for admin');
     },
     onError: (error: Error) => toast.error(error.message || 'Failed to update registration alerts'),
+  });
+
+  const { data: adminPermissionsMap = {} } = useQuery({
+    queryKey: ['admin-permissions-map'],
+    queryFn: async () => {
+      const adminIds = (users as any[]).filter((u: any) => u._topRole === 'admin').map((a: any) => a.user_id);
+      return getAdminPermissionsMap(adminIds);
+    },
+    enabled: isSuperAdmin && (users as any[]).length > 0,
+  });
+
+  const toggleDeletionPermission = useMutation({
+    mutationFn: async ({ userId, userName, grant }: { userId: string; userName: string; grant: boolean }) => {
+      const res = await toggleAdminAccountDeletionPermission(userId, grant);
+      if (!res.success) throw new Error(res.error || 'Failed to update permission');
+      await writeAuditLog({
+        action_type: grant ? 'grant_permission' : 'revoke_permission',
+        entity_type: 'admin_permission',
+        entity_id: userId,
+        entity_name: userName,
+        performed_by: currentUser!.id,
+        performed_by_name: currentProfile?.full_name,
+        village_id: currentVillage?.id,
+        metadata: { permission: 'account_deletion_manage', granted: grant },
+      });
+    },
+    onSuccess: (_data, variables) => {
+      queryClient.invalidateQueries({ queryKey: ['admin-permissions-map'] });
+      toast.success(
+        variables.grant
+          ? `Account Deletion permission granted to ${variables.userName}`
+          : `Account Deletion permission revoked from ${variables.userName}`
+      );
+    },
+    onError: (err: any) => toast.error(err?.message || 'Failed to update deletion permission'),
   });
 
   const updateStatus = useMutation({
@@ -498,15 +535,39 @@ const UserManagementPage: React.FC = () => {
           </p>
         </div>
         {isSuperAdmin && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="text-xs text-muted-foreground flex-shrink-0"
-            onClick={() => setShowMobiles(!showMobiles)}
-          >
-            {showMobiles ? <EyeOff size={14} className="mr-1" /> : <Eye size={14} className="mr-1" />}
-            <span className="hidden sm:inline">{showMobiles ? 'Hide' : 'Show'}</span>
-          </Button>
+          <div className="flex items-center gap-2 flex-shrink-0">
+            <Link to="/admin/reports">
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-xs border-red-500/30 text-red-700 dark:text-red-400 hover:bg-red-500/10"
+              >
+                <Flag size={13} className="mr-1" />
+                <span className="hidden sm:inline">Reports Center</span>
+                <span className="sm:hidden">Reports</span>
+              </Button>
+            </Link>
+            <Link to="/admin/deletion-requests">
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-xs border-amber-500/30 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+              >
+                <Trash2 size={13} className="mr-1" />
+                <span className="hidden sm:inline">Deletion Requests</span>
+                <span className="sm:hidden">Requests</span>
+              </Button>
+            </Link>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-xs text-muted-foreground"
+              onClick={() => setShowMobiles(!showMobiles)}
+            >
+              {showMobiles ? <EyeOff size={14} className="mr-1" /> : <Eye size={14} className="mr-1" />}
+              <span className="hidden sm:inline">{showMobiles ? 'Hide' : 'Show'}</span>
+            </Button>
+          </div>
         )}
       </div>
 
@@ -585,6 +646,66 @@ const UserManagementPage: React.FC = () => {
                           <Loader2 size={15} className="animate-spin text-primary" />
                         ) : (
                           <BellRing size={15} className={enabled ? 'text-primary' : 'text-muted-foreground'} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {isSuperAdmin && (
+            <div className="rounded-lg border bg-card p-3">
+              <div className="mb-3 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold text-foreground flex items-center gap-1.5">
+                    <ShieldCheck size={16} className="text-destructive" />
+                    Account Deletion Management Delegation
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Authorize specific Admins to review requests and execute immediate account deletions.
+                  </p>
+                </div>
+              </div>
+
+              {alertEligibleAdmins.length === 0 ? (
+                <p className="py-2 text-xs text-muted-foreground">No active admins available for deletion delegation.</p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {alertEligibleAdmins.map((admin: any) => {
+                    const hasDeletionPerm = (adminPermissionsMap[admin.user_id] || []).includes('account_deletion_manage');
+                    const updating =
+                      toggleDeletionPermission.isPending &&
+                      toggleDeletionPermission.variables?.userId === admin.user_id;
+
+                    return (
+                      <button
+                        type="button"
+                        key={`del-perm-${admin.user_id}`}
+                        disabled={updating}
+                        onClick={() =>
+                          toggleDeletionPermission.mutate({
+                            userId: admin.user_id,
+                            userName: admin.full_name,
+                            grant: !hasDeletionPerm,
+                          })
+                        }
+                        className={cn(
+                          'flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-left transition-colors disabled:opacity-60',
+                          hasDeletionPerm ? 'border-red-500/40 bg-red-500/10' : 'border-border hover:bg-muted/40'
+                        )}
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-sm font-medium text-foreground">{admin.full_name}</span>
+                          <span className="block text-[11px] text-muted-foreground">
+                            {hasDeletionPerm ? 'Deletion Permission: GRANTED' : 'Deletion Permission: REVOKED'}
+                          </span>
+                        </span>
+                        {updating ? (
+                          <Loader2 size={15} className="animate-spin text-red-600" />
+                        ) : (
+                          <ShieldCheck size={15} className={hasDeletionPerm ? 'text-red-600' : 'text-muted-foreground'} />
                         )}
                       </button>
                     );
@@ -673,6 +794,11 @@ const UserManagementPage: React.FC = () => {
                       {u.role_change_locked && topRole === 'admin' && (
                         <Badge className="text-[9px] px-1.5 py-0 h-4 border flex-shrink-0 bg-amber-100 text-amber-700 border-amber-300">
                           Protected
+                        </Badge>
+                      )}
+                      {topRole === 'admin' && (adminPermissionsMap[u.user_id] || []).includes('account_deletion_manage') && (
+                        <Badge className="text-[9px] px-1.5 py-0 h-4 border flex-shrink-0 bg-red-100 text-red-700 border-red-300 dark:bg-red-950/40 dark:text-red-400">
+                          Deletion Manager
                         </Badge>
                       )}
                     </div>
@@ -789,14 +915,41 @@ const UserManagementPage: React.FC = () => {
                               {!isSelf && (
                                 <>
                                   {topRole === 'admin' && (
-                                    <DropdownMenuItem
-                                      className="text-amber-700 focus:text-amber-700"
-                                      onClick={() => toggleRoleProtection.mutate({ userId: u.user_id, locked: !u.role_change_locked, userName: u.full_name })}
-                                      disabled={isProtectionUpdating}
-                                    >
-                                      {isProtectionUpdating ? <Loader2 size={13} className="mr-2 animate-spin" /> : <ShieldAlert size={13} className="mr-2" />}
-                                      {u.role_change_locked ? 'Remove Role Protection' : 'Protect Admin Role'}
-                                    </DropdownMenuItem>
+                                    <>
+                                      <DropdownMenuItem
+                                        className="text-amber-700 focus:text-amber-700"
+                                        onClick={() => toggleRoleProtection.mutate({ userId: u.user_id, locked: !u.role_change_locked, userName: u.full_name })}
+                                        disabled={isProtectionUpdating}
+                                      >
+                                        {isProtectionUpdating ? <Loader2 size={13} className="mr-2 animate-spin" /> : <ShieldAlert size={13} className="mr-2" />}
+                                        {u.role_change_locked ? 'Remove Role Protection' : 'Protect Admin Role'}
+                                      </DropdownMenuItem>
+                                      <DropdownMenuItem
+                                        className={cn(
+                                          (adminPermissionsMap[u.user_id] || []).includes('account_deletion_manage')
+                                            ? 'text-rose-600 focus:text-rose-600'
+                                            : 'text-emerald-600 focus:text-emerald-600'
+                                        )}
+                                        onClick={() => {
+                                          const hasPerm = (adminPermissionsMap[u.user_id] || []).includes('account_deletion_manage');
+                                          toggleDeletionPermission.mutate({
+                                            userId: u.user_id,
+                                            userName: u.full_name,
+                                            grant: !hasPerm,
+                                          });
+                                        }}
+                                        disabled={toggleDeletionPermission.isPending}
+                                      >
+                                        {toggleDeletionPermission.isPending ? (
+                                          <Loader2 size={13} className="mr-2 animate-spin" />
+                                        ) : (
+                                          <ShieldCheck size={13} className="mr-2" />
+                                        )}
+                                        {(adminPermissionsMap[u.user_id] || []).includes('account_deletion_manage')
+                                          ? 'Revoke Deletion Rights'
+                                          : 'Grant Deletion Rights'}
+                                      </DropdownMenuItem>
+                                    </>
                                   )}
                                   <DropdownMenuItem
                                     className="text-info focus:text-info"

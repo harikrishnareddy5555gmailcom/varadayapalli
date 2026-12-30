@@ -13,6 +13,8 @@ export async function runBuild(args = process.argv.slice(2)) {
   const viteBin = resolve(process.cwd(), 'node_modules', 'vite', 'bin', 'vite.js');
 
   const { resolveNextWebBundleVersion, generateOtaBundle } = await import('./generate-ota-bundle.mjs');
+  const { patchMediaEngine } = await import('./patch-media-engine.mjs');
+  patchMediaEngine();
   const bundleVersion = process.env.OTA_VERSION || resolveNextWebBundleVersion();
   process.env.VITE_WEB_BUNDLE_VERSION = bundleVersion;
   process.env.OTA_VERSION = bundleVersion;

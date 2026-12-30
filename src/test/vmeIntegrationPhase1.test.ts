@@ -174,7 +174,7 @@ describe('VME -> Village Integration Phase 1 Contract Suite', () => {
           mediaType: 'video',
           mimeType: 'video/mp4',
           sizeBytes: 30 * 1024 * 1024,
-          durationSeconds: 60,
+          durationSeconds: 15,
           resolution: { width: 1920, height: 1080 },
         } as MediaAnalysis),
         process: vi.fn().mockResolvedValue({

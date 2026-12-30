@@ -4,7 +4,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/services/supabaseService';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
-import { MessageSquare, Plus, X, Send, Loader2, ChevronDown, ChevronUp, Trash2, Heart } from 'lucide-react';
+import { MessageSquare, Plus, X, Send, Loader2, ChevronDown, ChevronUp, Trash2, Heart, Flag } from 'lucide-react';
+import { ReportModal } from '@/components/ReportModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -24,7 +25,8 @@ const DiscussionRepliesSection: React.FC<{
   discussionId: string;
   discussionAuthorId: string;
   isAdmin: boolean;
-}> = ({ discussionId, discussionAuthorId, isAdmin }) => {
+  onReport?: (params: { contentType: 'discussion_reply'; contentId: string; contentSnippet: string; reportedUserId?: string | null }) => void;
+}> = ({ discussionId, discussionAuthorId, isAdmin, onReport }) => {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const [replyText, setReplyText] = useState('');
@@ -207,6 +209,21 @@ const DiscussionRepliesSection: React.FC<{
                           <Trash2 size={11} />
                         </button>
                       )}
+                      {user && user.id !== thread.author_id && (
+                        <button
+                          type="button"
+                          onClick={() => onReport?.({
+                            contentType: 'discussion_reply',
+                            contentId: thread.id,
+                            contentSnippet: thread.content,
+                            reportedUserId: thread.author_id,
+                          })}
+                          className="hover:text-red-500 text-muted-foreground/60 transition-colors"
+                          title="Report reply"
+                        >
+                          <Flag size={11} />
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -299,6 +316,21 @@ const DiscussionRepliesSection: React.FC<{
                                       title="Delete reply"
                                     >
                                       <Trash2 size={11} />
+                                    </button>
+                                  )}
+                                  {user && user.id !== reply.author_id && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onReport?.({
+                                        contentType: 'discussion_reply',
+                                        contentId: reply.id,
+                                        contentSnippet: reply.content,
+                                        reportedUserId: reply.author_id,
+                                      })}
+                                      className="hover:text-red-500 text-muted-foreground/60 transition-colors"
+                                      title="Report reply"
+                                    >
+                                      <Flag size={11} />
                                     </button>
                                   )}
                                 </div>
@@ -436,6 +468,12 @@ const DiscussionsPage: React.FC = () => {
   const [body, setBody] = useState('');
   const [expanded, setExpanded] = useState<string | null>(null);
   const [deleteDiscussionId, setDeleteDiscussionId] = useState<string | null>(null);
+  const [reportTarget, setReportTarget] = useState<{
+    contentType: 'discussion' | 'discussion_reply';
+    contentId: string;
+    contentSnippet: string;
+    reportedUserId?: string | null;
+  } | null>(null);
 
   const { data: discussions = [], isLoading } = useQuery({
     queryKey: ['discussions', currentVillage?.id],
@@ -556,15 +594,31 @@ const DiscussionsPage: React.FC = () => {
                           {d.profiles?.full_name} · {formatDistanceToNow(new Date(d.created_at), { addSuffix: true })}
                         </p>
                       </div>
-                      {isAdmin && (
-                        <button
-                          onClick={() => setDeleteDiscussionId(d.id)}
-                          className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors flex-shrink-0"
-                          title="Delete discussion"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
+                      <div className="flex items-center gap-1">
+                        {user && user.id !== d.author_id && (
+                          <button
+                            onClick={() => setReportTarget({
+                              contentType: 'discussion',
+                              contentId: d.id,
+                              contentSnippet: d.title + (d.body ? ': ' + d.body : ''),
+                              reportedUserId: d.author_id,
+                            })}
+                            className="p-1 rounded text-muted-foreground hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20 transition-colors flex-shrink-0"
+                            title="Report discussion"
+                          >
+                            <Flag size={14} />
+                          </button>
+                        )}
+                        {isAdmin && (
+                          <button
+                            onClick={() => setDeleteDiscussionId(d.id)}
+                            className="p-1 rounded text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors flex-shrink-0"
+                            title="Delete discussion"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
                     </div>
                     {d.body && <p className="text-sm text-muted-foreground mt-2 leading-relaxed"><RichEmojiText text={d.body} /></p>}
 
@@ -581,6 +635,7 @@ const DiscussionsPage: React.FC = () => {
                         discussionId={d.id}
                         discussionAuthorId={d.author_id}
                         isAdmin={isAdmin}
+                        onReport={setReportTarget}
                       />
                     )}
                   </div>
@@ -613,6 +668,17 @@ const DiscussionsPage: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {reportTarget && (
+        <ReportModal
+          isOpen={!!reportTarget}
+          onClose={() => setReportTarget(null)}
+          contentType={reportTarget.contentType}
+          contentId={reportTarget.contentId}
+          contentSnippet={reportTarget.contentSnippet}
+          reportedUserId={reportTarget.reportedUserId}
+        />
+      )}
     </div>
   );
 };

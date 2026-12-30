@@ -4,8 +4,9 @@ import {
   Home, Users, Settings, MessageSquare,
   Briefcase, Calendar, AlertTriangle, Building2,
   LogOut, MapPin, BarChart3, Globe,
-  Menu, X, IndianRupee, BookUser, Sun, Moon, ShieldAlert,
-  BookHeart, Vote, CreditCard, Trophy, FolderArchive, Download, Sparkles
+  Menu, X, IndianRupee, BookUser, Sun, Moon, Shield, ShieldAlert,
+  BookHeart, Vote, CreditCard, Trophy, FolderArchive, Download, Sparkles,
+  Trash2, Flag
 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
@@ -47,6 +48,8 @@ const navItems: NavItem[] = [
   { to: '/profile', icon: <BookUser size={18} />, label: 'Profile', labelTe: 'ప్రొఫైల్' },
   { to: '/admin', icon: <BarChart3 size={18} />, label: 'Admin Dashboard', labelTe: 'అడ్మిన్ డాష్‌బోర్డ్', adminOnly: true },
   { to: '/admin/users', icon: <Users size={18} />, label: 'Manage Users', labelTe: 'యూజర్ల నిర్వహణ', adminOnly: true },
+  { to: '/admin/deletion-requests', icon: <Trash2 size={18} />, label: 'Deletion Requests', labelTe: 'ఖాతా తొలగింపులు', adminOnly: true },
+  { to: '/admin/reports', icon: <Flag size={18} />, label: 'Content Reports', labelTe: 'కంటెంట్ నివేదికలు', adminOnly: true },
   { to: '/admin/audit', icon: <ShieldAlert size={18} />, label: 'Audit Log', labelTe: 'ఆడిట్ లాగ్', adminOnly: true },
   { to: '/admin/payment', icon: <CreditCard size={18} />, label: 'Payment Settings', labelTe: 'పేమెంట్ సెట్టింగ్స్', adminOnly: true },
   { to: '/admin/villages', icon: <Globe size={18} />, label: 'Villages', labelTe: 'గ్రామాలు', superAdminOnly: true },
@@ -201,6 +204,16 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
           {theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
           <span>{theme === 'dark' ? t('Light Mode') : t('Dark Mode')}</span>
         </button>
+
+        {/* Privacy Policy */}
+        <Link
+          to="/privacy"
+          onClick={onClose}
+          className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sidebar-foreground/70 hover:text-sidebar-foreground hover:bg-sidebar-accent transition-colors text-xs font-medium"
+        >
+          <Shield size={13} />
+          <span>{language === 'te' ? 'గోప్యతా విధానం' : 'Privacy Policy'}</span>
+        </Link>
 
         {profile && (
           <div className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-sidebar-accent transition-colors">

@@ -103,47 +103,19 @@ export interface VmeCompressVideoResult {
   };
 }
 
-let engineInstance: MediaEngine | null = null;
-let detectorInstance: BrowserCapabilityDetector | null = null;
+import {
+  getVmeEngine,
+  setVmeEngineForTest,
+  getVmeCapabilityDetector,
+  setVmeCapabilityDetectorForTest,
+} from "./vmeService";
 
-/**
- * Returns a lazily-initialized, singleton MediaEngine instance configured with default browser adapters.
- */
-export function getVmeEngine(): MediaEngine {
-  if (!engineInstance) {
-    const info = getEngineInfo();
-    console.info(`[VME][INTEGRATION] Initializing ${info.name} v${info.version}`);
-    engineInstance = MediaEngine.createDefaultBrowserEngine({
-      backendPreference: 'direct',
-      enableWorker: false,
-    });
-  }
-  return engineInstance;
-}
-
-/**
- * Allows injecting a test or custom MediaEngine instance.
- */
-export function setVmeEngineForTest(engine: MediaEngine | null): void {
-  engineInstance = engine;
-}
-
-/**
- * Returns a lazily-initialized BrowserCapabilityDetector instance.
- */
-export function getVmeCapabilityDetector(): BrowserCapabilityDetector {
-  if (!detectorInstance) {
-    detectorInstance = new BrowserCapabilityDetector();
-  }
-  return detectorInstance;
-}
-
-/**
- * Allows injecting a test capability detector.
- */
-export function setVmeCapabilityDetectorForTest(detector: BrowserCapabilityDetector | null): void {
-  detectorInstance = detector;
-}
+export {
+  getVmeEngine,
+  setVmeEngineForTest,
+  getVmeCapabilityDetector,
+  setVmeCapabilityDetectorForTest,
+};
 
 /**
  * Probes browser capabilities via VME BrowserCapabilityDetector.

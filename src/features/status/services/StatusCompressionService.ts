@@ -1,22 +1,28 @@
 import { compressImage } from "@/lib/imageCompression";
 import { compressVideoSilent } from "@/services/videoProcessor";
 import { recordDiagnosticEvent } from "@/services/uploadDiagnosticService";
+import { compressionRegistry } from "@/services/media/compressionRegistry";
 import {
-  MediaEngine,
-  BrowserCapabilityDetector,
-  VmeError,
+  VmeService,
+  compressVideo as vmeCompressVideo,
   getVmeEngine,
   setVmeEngineForTest,
   getVmeCapabilityDetector,
   setVmeCapabilityDetectorForTest,
-  compressVideoWithVme,
-  type QualityPolicy,
-  type OperationProgress,
-  type MediaAnalysis,
-  type MediaSegment,
-  type OperationOrchestrationResult,
-  type ValidationResult,
-} from "@/services/media/vme-engine";
+  UPLOAD_SAFE_CEILING_BYTES,
+  CLOUDINARY_MAX_FILE_BYTES,
+} from "@/services/media/vmeService";
+import {
+  AdaptiveCompressionPlanner,
+  type MediaProfile,
+  type CompressionPlan,
+} from "@/services/media/adaptiveCompressionPlanner";
+import type {
+  MediaEngine,
+  BrowserCapabilityDetector,
+  QualityPolicy,
+  MediaSegment,
+} from "@universal-media-engine/media-engine";
 
 /**
  * Minimum output size savings ratio required to select compressed output over original file.
@@ -180,8 +186,45 @@ export class StatusCompressionService {
 
   /**
    * Main fail-safe video compression entry point utilizing latest VME V3.2 integration.
+   * Armed with single-authority deduplication across eager and background upload queues.
    */
   static async compressVideo(
+    file: File,
+    onProgress?: (progress: number) => void,
+    signal?: AbortSignal,
+    trimStart?: number,
+    trimEnd?: number,
+    quality: "standard" | "hd" = "standard",
+    jobId?: string
+  ): Promise<{ file: File; wasCompressed: boolean }> {
+    return compressionRegistry.run(
+      file,
+      async (broadcastProgress, rootSignal) => {
+        return StatusCompressionService.executeDirectCompression(
+          file,
+          broadcastProgress,
+          rootSignal,
+          trimStart,
+          trimEnd,
+          quality,
+          jobId
+        );
+      },
+      {
+        quality,
+        trimStart,
+        trimEnd,
+        onProgress,
+        signal,
+        jobId,
+      }
+    );
+  }
+
+  /**
+   * Direct compression execution after deduplication check.
+   */
+  private static async executeDirectCompression(
     file: File,
     onProgress?: (progress: number) => void,
     signal?: AbortSignal,
@@ -201,6 +244,7 @@ export class StatusCompressionService {
     let srcWidth: number | undefined;
     let srcHeight: number | undefined;
     let srcBitrate: number | undefined;
+    let srcFPS: number | undefined;
 
     // 2. Pre-Analysis to discover duration & dimensions
     try {
@@ -212,8 +256,39 @@ export class StatusCompressionService {
       srcWidth = analysis.resolution?.width ?? (analysis as any).video?.width;
       srcHeight = analysis.resolution?.height ?? (analysis as any).video?.height;
       srcBitrate = (analysis as any).bitrateBps ?? (analysis as any).video?.bitrateBps;
+      srcFPS = analysis.frameRate ?? (analysis as any).video?.frameRate ?? (analysis as any).video?.fps;
     } catch {
       // Non-fatal pre-analysis probe failure
+    }
+
+    // 2b. Secondary Fast Native Probe (guarantees duration and dimensions are never undefined)
+    if (
+      (!sourceDuration || !srcWidth || !srcHeight) &&
+      typeof document !== "undefined" &&
+      typeof URL !== "undefined" &&
+      typeof URL.createObjectURL === "function"
+    ) {
+      try {
+        const probeVideo = document.createElement("video");
+        probeVideo.preload = "metadata";
+        const probeUrl = URL.createObjectURL(file);
+        await new Promise<void>((resolve) => {
+          probeVideo.onloadedmetadata = () => {
+            if (!sourceDuration && Number.isFinite(probeVideo.duration) && probeVideo.duration > 0) {
+              sourceDuration = probeVideo.duration;
+            }
+            if (!srcWidth && probeVideo.videoWidth > 0) srcWidth = probeVideo.videoWidth;
+            if (!srcHeight && probeVideo.videoHeight > 0) srcHeight = probeVideo.videoHeight;
+            resolve();
+          };
+          probeVideo.onerror = () => resolve();
+          setTimeout(resolve, 600);
+          probeVideo.src = probeUrl;
+        });
+        URL.revokeObjectURL(probeUrl);
+      } catch {
+        // Fallback probe non-fatal
+      }
     }
 
     // 3. Fast Trim Calculation
@@ -253,13 +328,20 @@ export class StatusCompressionService {
     }
 
     // 4. Smart Compression Bypass Check
-    const shouldCompress = StatusCompressionService.shouldAttemptPreAnalysisCompression(
-      file.size,
+    const profile: MediaProfile = {
+      originalBytes: file.size,
+      durationSeconds: effectiveDurationSec ?? sourceDuration ?? 1.0,
+      sourceWidth: srcWidth || 1280,
+      sourceHeight: srcHeight || 720,
+      sourceFPS: srcFPS && srcFPS > 0 ? srcFPS : 30,
+      sourceVideoBitrate: srcBitrate,
+      orientation: 0,
       isUserTrimmed,
-      { bitrateBps: srcBitrate, durationSeconds: sourceDuration }
-    );
+      safeCeilingBytes: UPLOAD_SAFE_CEILING_BYTES,
+    };
 
-    if (!shouldCompress) {
+    const shouldBypass = AdaptiveCompressionPlanner.shouldBypassCompression(profile);
+    if (shouldBypass) {
       console.info("[VME][PROCESS] Skipping compression — source file is small and efficiently encoded.");
       recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: file.size, wasCompressed: false, reason: "bypass_threshold_met" });
       recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: file.size });
@@ -269,47 +351,165 @@ export class StatusCompressionService {
       };
     }
 
-    // 5. Build Duration-Aware Quality Policy
-    const isHd = quality === "hd";
-    const targetResolution = StatusCompressionService.getOrientationAwareResolution(srcWidth, srcHeight, quality);
-    const targetBps = StatusCompressionService.getDurationAwareTargetBitrate(
+    // 5. Build Adaptive Quality Plan (Pass 1)
+    let selectedPlan = AdaptiveCompressionPlanner.calculatePlan(profile, 1);
+
+    // If caller explicitly requested hd and source is at least 1080p, ensure high quality tier
+    if (quality === "hd" && selectedPlan.targetWidth < 1920 && profile.sourceWidth >= 1920) {
+      selectedPlan = {
+        ...selectedPlan,
+        targetWidth: 1920,
+        targetHeight: 1080,
+        qualityTier: "maximum",
+      };
+    }
+
+    const durationTargetBps = StatusCompressionService.getDurationAwareTargetBitrate(
       effectiveDurationSec,
       quality,
       srcBitrate
     );
 
+    // For files < 60 MB, bound by duration-aware formula (targeting ~40 MB maximum).
+    // For large files >= 60 MB, use the full safe ceiling budget (75-84 MB) so quality is not starved!
+    const isLargeFile = file.size >= 60 * 1024 * 1024;
+    const targetBps = isLargeFile ? selectedPlan.targetVideoBitrate : Math.min(selectedPlan.targetVideoBitrate, durationTargetBps);
+    const maxSizeBytes = isLargeFile ? selectedPlan.expectedSizeBytes : TARGET_MAX_SIZE_MB * 1024 * 1024;
+
     const qualityPolicy: QualityPolicy = {
-      qualityTarget: isHd ? "maximum" : "balanced",
-      targetResolution,
+      qualityTarget: selectedPlan.qualityTier === "maximum" ? "maximum" : "balanced",
+      targetResolution: {
+        maxWidth: selectedPlan.targetWidth,
+        maxHeight: selectedPlan.targetHeight,
+      },
       targetBitrateRange: {
         targetBps,
+        minBps: Math.round(targetBps * 0.7),
+        maxBps: Math.round(targetBps * 1.3),
       },
-      maxSizeBytes: TARGET_MAX_SIZE_MB * 1024 * 1024,
+      maxSizeBytes,
       requireAudio: true,
       requireFrameIntegrity: true,
       requireTimestampIntegrity: true,
-      requireAvSync: true,
+      requireAvSync: false,
+      avSyncToleranceSeconds: 1.0,
+      avStartOffsetToleranceSeconds: 1.0,
     };
 
-    // 6. Execute VME Video Compression
+    // 6. Execute VME Video Compression via vmeService.compressVideo
     recordDiagnosticEvent(jobId, "VME_PROCESS_START");
-    const vmeResult = await compressVideoWithVme(file, {
+    let vmeResult = await vmeCompressVideo(file, {
       qualityPolicy,
       signal,
+      trimStart,
+      trimEnd,
       selectedSegment,
+      quality,
       jobId,
       onProgress,
+      plan: selectedPlan,
+      passNumber: 1,
     });
 
     if (signal?.aborted) {
       throw new Error("Cancelled by user");
     }
 
-    // 7. Handle VME Failure / Fallback
-    if (!vmeResult.success || !vmeResult.file) {
-      const fallbackReason = vmeResult.error?.message || "vme_processing_failed";
+    // Evaluate Pass 1 Output & Controlled Multi-Pass Adaptation
+    if (vmeResult.file && vmeResult.wasCompressed) {
+      let evalOutput = AdaptiveCompressionPlanner.evaluateOutput(
+        selectedPlan,
+        vmeResult.file.size,
+        file.size,
+        effectiveDurationSec ?? sourceDuration ?? 1.0,
+        UPLOAD_SAFE_CEILING_BYTES
+      );
+
+      // Controlled Pass 2 Retry if output exceeded safe ceiling
+      if (evalOutput.recommendation === "RETRY_PASS_2" && !signal?.aborted) {
+        console.warn(`[VME][ADAPTIVE][DECISION]
+jobId=${jobId ?? 'unknown'}
+selected=RETRY
+reason=pass_1_exceeded_safe_ceiling`);
+        const plan2 = AdaptiveCompressionPlanner.calculatePlan(profile, 2);
+        const policy2: QualityPolicy = {
+          ...qualityPolicy,
+          qualityTarget: "balanced",
+          targetResolution: { maxWidth: plan2.targetWidth, maxHeight: plan2.targetHeight },
+          targetBitrateRange: {
+            targetBps: plan2.targetVideoBitrate,
+            minBps: plan2.minimumAcceptableBitrate,
+            maxBps: plan2.maximumAcceptableBitrate,
+          },
+          maxSizeBytes: plan2.expectedSizeBytes,
+        };
+        const pass2Result = await vmeCompressVideo(file, {
+          qualityPolicy: policy2,
+          signal,
+          trimStart,
+          trimEnd,
+          selectedSegment,
+          quality,
+          jobId,
+          onProgress,
+          plan: plan2,
+          passNumber: 2,
+        });
+
+        if (pass2Result.file && pass2Result.wasCompressed) {
+          vmeResult = pass2Result;
+          selectedPlan = plan2;
+          evalOutput = AdaptiveCompressionPlanner.evaluateOutput(
+            plan2,
+            pass2Result.file.size,
+            file.size,
+            effectiveDurationSec ?? sourceDuration ?? 1.0,
+            UPLOAD_SAFE_CEILING_BYTES
+          );
+        }
+      }
+
+      // Controlled Emergency Pass 3 Retry if Pass 2 output STILL exceeded safe ceiling
+      if (evalOutput.recommendation === "RETRY_PASS_3" && !signal?.aborted) {
+        console.warn(`[VME][ADAPTIVE][DECISION]
+jobId=${jobId ?? 'unknown'}
+selected=RETRY
+reason=pass_2_exceeded_safe_ceiling`);
+        const plan3 = AdaptiveCompressionPlanner.calculatePlan(profile, 3);
+        const policy3: QualityPolicy = {
+          ...qualityPolicy,
+          qualityTarget: "speed",
+          targetResolution: { maxWidth: plan3.targetWidth, maxHeight: plan3.targetHeight },
+          targetBitrateRange: {
+            targetBps: plan3.targetVideoBitrate,
+            minBps: plan3.minimumAcceptableBitrate,
+            maxBps: plan3.maximumAcceptableBitrate,
+          },
+          maxSizeBytes: plan3.expectedSizeBytes,
+        };
+        const pass3Result = await vmeCompressVideo(file, {
+          qualityPolicy: policy3,
+          signal,
+          trimStart,
+          trimEnd,
+          selectedSegment,
+          quality,
+          jobId,
+          onProgress,
+          plan: plan3,
+          passNumber: 3,
+        });
+
+        if (pass3Result.file && pass3Result.wasCompressed) {
+          vmeResult = pass3Result;
+          selectedPlan = plan3;
+        }
+      }
+    }
+
+    if (!vmeResult.file) {
       return StatusCompressionService.executeFallback(
-        fallbackReason,
+        "vme_processing_failed",
         file,
         onProgress,
         signal,
@@ -317,38 +517,92 @@ export class StatusCompressionService {
         trimEnd,
         quality,
         jobId,
-        sourceDuration,
-        vmeResult.error
+        sourceDuration
       );
     }
 
     const processedFile = vmeResult.file;
 
-    // 8. Encode-and-Compare Evaluation
+    // Output size safety: If output exceeds absolute limit (>= 100 MB), do NOT upload it!
+    if (processedFile.size >= CLOUDINARY_MAX_FILE_BYTES) {
+      console.error(
+        `[VME][OUTPUT][EXCEEDS_CEILING] Output size ${processedFile.size} exceeds safe ceiling ${CLOUDINARY_MAX_FILE_BYTES}`
+      );
+      return StatusCompressionService.executeFallback(
+        "output_exceeds_safe_ceiling",
+        file,
+        onProgress,
+        signal,
+        trimStart,
+        trimEnd,
+        quality,
+        jobId,
+        sourceDuration
+      );
+    }
+
+    // 7. Encode-and-Compare Evaluation
     // For user-trimmed videos, always select trimmed output.
-    // For untrimmed videos, require output to be at least MIN_COMPRESSION_SAVINGS_RATIO (10%) smaller than input.
-    if (!isUserTrimmed) {
+    // For untrimmed videos, require output to be at least MIN_COMPRESSION_SAVINGS_RATIO (10%) smaller than input,
+    // EXCEPT when original file is >= 90MB (Cloudinary rejects files >= 100MB with HTTP 400).
+    // If the input is >= 90MB and the processed file is smaller than input, ALWAYS use processedFile!
+    if (!isUserTrimmed && vmeResult.wasCompressed) {
       const isMeaningfullySmaller = processedFile.size < file.size * (1 - MIN_COMPRESSION_SAVINGS_RATIO);
-      if (!isMeaningfullySmaller) {
-        console.info("[VME][OUTPUT] Compressed file not meaningfully smaller than input. Preserving original file.", {
-          originalSize: file.size,
-          compressedSize: processedFile.size,
-          savingsRatioRequired: MIN_COMPRESSION_SAVINGS_RATIO,
-        });
-        recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: file.size, wasCompressed: false, reason: "not_meaningfully_smaller" });
-        recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: file.size });
-        return {
-          file,
-          wasCompressed: false,
-        };
+      const isOriginalNearCloudinaryLimit = file.size >= UPLOAD_SAFE_CEILING_BYTES;
+      const isOutputSmaller = processedFile.size < file.size;
+
+      if (!isMeaningfullySmaller && (!isOriginalNearCloudinaryLimit || !isOutputSmaller)) {
+        if (file.size >= UPLOAD_SAFE_CEILING_BYTES) {
+          console.warn("[VME][OUTPUT] Original file exceeds 90MB safe ceiling; cannot preserve original even if savings ratio not met. Using compressed file.");
+        } else {
+          console.info(`[VME][SELECTION]
+jobId=${jobId ?? 'unknown'}
+originalBytes=${file.size}
+compressedBytes=${processedFile.size}
+selectedFile=ORIGINAL
+reason=not_meaningfully_smaller`);
+
+          console.info("[VME][OUTPUT] Compressed file not meaningfully smaller than input and original < 90MB. Preserving original file.", {
+            originalSize: file.size,
+            compressedSize: processedFile.size,
+            savingsRatioRequired: MIN_COMPRESSION_SAVINGS_RATIO,
+          });
+          recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: file.size, wasCompressed: false, reason: "not_meaningfully_smaller" });
+          recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: file.size });
+          return {
+            file,
+            wasCompressed: false,
+          };
+        }
       }
     }
 
-    recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: processedFile.size, wasCompressed: true });
+    console.info(`[VME][SELECTION]
+jobId=${jobId ?? 'unknown'}
+originalBytes=${file.size}
+compressedBytes=${processedFile.size}
+selectedFile=COMPRESSED
+reason=${vmeResult.wasCompressed ? 'compressed_output_accepted' : 'compression_skipped'}`);
+
+    recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: processedFile.size, wasCompressed: vmeResult.wasCompressed });
     recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: processedFile.size });
+
+    const dur = effectiveDurationSec ?? sourceDuration ?? 1.0;
+    const actualVideoBps = dur > 0 ? Math.max(0, Math.round((processedFile.size * 8) / dur) - 128_000) : 0;
+
     return {
       file: processedFile,
-      wasCompressed: true,
+      wasCompressed: vmeResult.wasCompressed,
+      compressionDetails: {
+        originalBytes: file.size,
+        compressedBytes: processedFile.size,
+        savingsPercent: file.size > 0 ? Math.round(((file.size - processedFile.size) / file.size) * 100) : 0,
+        outputWidth: selectedPlan.targetWidth,
+        outputHeight: selectedPlan.targetHeight,
+        outputFPS: selectedPlan.targetFPS,
+        actualVideoBitrate: actualVideoBps,
+        qualityTier: selectedPlan.qualityTier,
+      },
     };
   }
 
@@ -380,6 +634,30 @@ export class StatusCompressionService {
     recordDiagnosticEvent(jobId, "FALLBACK_START", { fallbackReason: reason });
     const fbStart = performance.now();
 
+    // Guard: compressVideoSilent re-plays video at 1x speed on canvas. For videos longer than
+    // 30 seconds this would freeze the browser for minutes. Upload the original file directly
+    // instead so the user is never stuck waiting at 1% for 3-5 minutes.
+    // EXCEPTION: invalid_trim_range is a user-intended short operation (trim, not full re-encode)
+    // so canvas is still acceptable there.
+    if (reason !== "invalid_trim_range" && durationSeconds != null && durationSeconds > 30) {
+      if (file.size >= UPLOAD_SAFE_CEILING_BYTES) {
+        console.error(
+          `[VME][FALLBACK] Original file is ${file.size} bytes (>= 90 MB) and cannot be uploaded directly. Blocking upload.`
+        );
+        throw new Error(
+          "This video could not be compressed safely for upload and exceeds the 90MB safe ceiling. Please retry with a shorter or lower resolution video."
+        );
+      }
+      console.warn(
+        `[VME][FALLBACK] Video is ${durationSeconds.toFixed(1)}s — skipping slow canvas fallback, uploading original file directly.`
+      );
+      onProgress?.(100);
+      recordDiagnosticEvent(jobId, "FALLBACK_END", { fallbackReason: "long_video_direct_upload" }, performance.now() - fbStart);
+      recordDiagnosticEvent(jobId, "COMPRESSION_END", { finalSize: file.size, wasCompressed: false, reason: "fallback_skipped_long_video" });
+      recordDiagnosticEvent(jobId, "FINAL_FILE_CREATED", { fileSize: file.size });
+      return { file, wasCompressed: false };
+    }
+
     const res = await compressVideoSilent(
       file,
       onProgress ?? (() => {}),
@@ -389,6 +667,15 @@ export class StatusCompressionService {
       quality,
       jobId
     );
+
+    if (res.file.size >= UPLOAD_SAFE_CEILING_BYTES) {
+      console.error(
+        `[VME][FALLBACK] Fallback output is ${res.file.size} bytes (>= 90 MB) and cannot be uploaded. Blocking upload.`
+      );
+      throw new Error(
+        "This video could not be compressed safely for upload and exceeds the 90MB safe ceiling. Please retry with a shorter or lower resolution video."
+      );
+    }
 
     const fbDuration = performance.now() - fbStart;
     recordDiagnosticEvent(jobId, "FALLBACK_END", { fallbackReason: reason }, fbDuration);

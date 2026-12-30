@@ -29,8 +29,9 @@ import { cn, optimizeCloudinaryUrl } from '@/lib/utils';
 import { TeamChatPanel } from '@/components/teams/TeamChatPanel';
 import { uploadFile } from '@/services/storageService';
 import { RichEmojiText } from '@/lib/commentUtils';
-import { compressImage } from '@/lib/imageCompression';
 import { StatusCompressionService } from '@/features/status/services/StatusCompressionService';
+import { enqueueUniversalUpload } from '@/services/uploadQueueService';
+import { useEntityUploads } from '@/hooks/useEntityUploads';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
 import { sendTeamMembersNotification, sendUserNotification } from '@/lib/notifications';
 import { PUBLIC_SITE_URL } from '@/lib/shareLinks';
@@ -203,9 +204,28 @@ const TeamMediaPanel: React.FC<{ team: any; isAdmin: boolean }> = ({ team, isAdm
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [caption, setCaption] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const [uploadStage, setUploadStage] = useState<'idle' | 'compressing' | 'uploading'>('idle');
-  const [uploadProgress, setUploadProgress] = useState(0);
+  const { activeUploads, isUploading } = useEntityUploads('team_media', team.id);
+
+  const activeJob = activeUploads[0];
+  const uploadProgress = activeJob
+    ? (activeJob.status === 'compressing' ? activeJob.compressProgress : activeJob.progress)
+    : 0;
+  const uploadStage = activeJob?.status === 'compressing' ? 'compressing' : 'uploading';
+
+  useEffect(() => {
+    const handleCompleted = (e: Event) => {
+      const customEvent = e as CustomEvent;
+      if (
+        customEvent.detail?.entityType === 'team_media' &&
+        customEvent.detail?.entityMetadata?.teamId === team.id
+      ) {
+        queryClient.invalidateQueries({ queryKey: ['team-media', team.id] });
+        toast.success('Team media uploaded successfully!');
+      }
+    };
+    window.addEventListener('entity-upload-completed', handleCompleted);
+    return () => window.removeEventListener('entity-upload-completed', handleCompleted);
+  }, [team.id, queryClient]);
 
   const { data: mediaItems = [], isLoading } = useQuery({
     queryKey: ['team-media', team.id],
@@ -228,93 +248,25 @@ const TeamMediaPanel: React.FC<{ team: any; isAdmin: boolean }> = ({ team, isAdm
   });
 
   const uploadMedia = async (file: File) => {
-    setUploading(true);
-    setUploadStage('idle');
-    setUploadProgress(0);
+    if (!user) return;
     try {
-      const isVideo = file.type.startsWith('video/');
-      let uploadable: File = file;
-      let durationSeconds: number | null = null;
-
-      if (isVideo) {
-        setUploadStage('compressing');
-        setUploadProgress(1);
-        try {
-          const { file: compressedVideo, wasCompressed } = await StatusCompressionService.compressVideo(
-            file,
-            (pct: number) => {
-              setUploadProgress(Math.min(45, Math.max(1, Math.round(pct * 0.45))));
-            },
-            undefined,
-            undefined,
-            undefined,
-            'standard',
-            `team_${team.id}_${Date.now()}`
-          );
-          uploadable = compressedVideo;
-          if (wasCompressed) {
-            const saved = (((file.size - compressedVideo.size) / file.size) * 100).toFixed(0);
-            toast.success(`Video optimized: ${(file.size / (1024 * 1024)).toFixed(1)}MB → ${(compressedVideo.size / (1024 * 1024)).toFixed(1)}MB (${saved}% saved)`);
-          }
-        } catch (compErr) {
-          console.warn('[VME][TEAMS] Video compression fallback to original:', compErr);
-          uploadable = file;
-        }
-      } else if (file.type.startsWith('image/')) {
-        setUploadStage('compressing');
-        setUploadProgress(25);
-        try {
-          uploadable = await compressImage(file, 'memory');
-        } catch {
-          uploadable = file;
-        }
-      }
-
-      setUploadStage('uploading');
-      let publicUrl = await uploadFile(uploadable, (pct: number) => {
-        if (isVideo) {
-          setUploadProgress(Math.min(99, Math.round(45 + pct * 0.55)));
-        } else {
-          setUploadProgress(pct);
-        }
-      });
-
-      if (isVideo && publicUrl && publicUrl.includes('/video/upload/') && !/\.(mp4|webm|mov)(\?|$)/i.test(publicUrl)) {
-        const [base, query] = publicUrl.split('?');
-        publicUrl = `${base}.mp4${query ? `?${query}` : ''}`;
-      }
-
-      const { error: insertErr } = await (supabase as any).from('team_media').insert({
-        team_id: team.id,
-        uploader_id: user!.id,
-        media_url: publicUrl,
-        media_type: isVideo ? 'video' : 'image',
-        caption: caption.trim() || null,
-        file_name: uploadable.name || file.name,
-        file_size: uploadable.size,
-        duration: durationSeconds,
-      });
-      if (insertErr) throw insertErr;
-
-      sendTeamMembersNotification({
-        teamId: team.id,
+      const trimmedCaption = caption.trim();
+      await enqueueUniversalUpload({
+        userId: user.id,
         villageId: team.village_id || '',
-        title: `📸 ${team.name}: New ${isVideo ? 'Video' : 'Photo'} Added`,
-        message: caption.trim() ? caption.trim().substring(0, 100) : `${isVideo ? 'A video' : 'A photo'} was added to ${team.name}.`,
-        type: 'general',
-        actionUrl: `/teams?team=${team.id}&tab=media`,
-        excludeUserId: user!.id,
-      }).catch(err => console.warn('Failed to send team media notification:', err));
-
+        mediaFile: file,
+        entityType: 'team_media',
+        content: trimmedCaption || undefined,
+        entityMetadata: {
+          teamId: team.id,
+          teamName: team.name,
+          caption: trimmedCaption || undefined,
+        },
+      });
       setCaption('');
-      queryClient.invalidateQueries({ queryKey: ['team-media', team.id] });
-      toast.success(`${isVideo ? 'Video' : 'Photo'} uploaded successfully!`);
+      toast.success('Media queued for background upload!');
     } catch (err: any) {
       toast.error('Upload failed: ' + err.message);
-    } finally {
-      setUploading(false);
-      setUploadStage('idle');
-      setUploadProgress(0);
     }
   };
 
@@ -343,11 +295,11 @@ const TeamMediaPanel: React.FC<{ team: any; isAdmin: boolean }> = ({ team, isAdm
         <div className="flex items-center gap-3 flex-wrap">
           <Button
             onClick={() => fileRef.current?.click()}
-            disabled={uploading}
+            disabled={isUploading}
             className="bg-primary hover:bg-primary/90 text-primary-foreground font-semibold text-xs gap-2"
           >
-            {uploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-            {uploading ? (
+            {isUploading ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+            {isUploading ? (
               uploadStage === 'compressing'
                 ? `Optimizing ${uploadProgress}%`
                 : `Uploading ${uploadProgress}%`

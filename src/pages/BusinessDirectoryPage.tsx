@@ -11,8 +11,9 @@ import { useVillage } from '@/contexts/VillageContext';
 import {
   Building2, Plus, X, Phone, MapPin, Tag, Search, Loader2,
   CheckCircle, Navigation, ExternalLink, Map, Trash2,
-  Pencil, Camera, Link2
+  Pencil, Camera, Link2, Flag
 } from 'lucide-react';
+import { ReportModal } from '@/components/ReportModal';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -118,8 +119,13 @@ const BusinessDirectoryPage: React.FC = () => {
   const [filterCat, setFilterCat] = useState('all');
   const [deleteBusinessId, setDeleteBusinessId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; index: number } | null>(null);
-  const [selectedBusiness, setSelectedBusiness] = useState<any | null>(null);
   const [mapKey, setMapKey] = useState(0);
+  const [reportTarget, setReportTarget] = useState<{
+    contentType: 'business';
+    contentId: string;
+    contentSnippet: string;
+    reportedUserId?: string | null;
+  } | null>(null);
 
   useOverlayBackNavigation(!!selectedBusiness, () => setSelectedBusiness(null), 'business-detail');
 
@@ -797,6 +803,25 @@ const BusinessDirectoryPage: React.FC = () => {
                         <Trash2 size={12} />
                       </Button>
                     )}
+                    {user && user.id !== b.owner_id && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 px-2.5 text-xs text-muted-foreground hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/20"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setReportTarget({
+                            contentType: 'business',
+                            contentId: b.id,
+                            contentSnippet: b.name + (b.description ? ': ' + b.description : ''),
+                            reportedUserId: b.owner_id,
+                          });
+                        }}
+                        title="Report business listing"
+                      >
+                        <Flag size={12} />
+                      </Button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1051,6 +1076,17 @@ const BusinessDirectoryPage: React.FC = () => {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {reportTarget && (
+        <ReportModal
+          isOpen={!!reportTarget}
+          onClose={() => setReportTarget(null)}
+          contentType={reportTarget.contentType}
+          contentId={reportTarget.contentId}
+          contentSnippet={reportTarget.contentSnippet}
+          reportedUserId={reportTarget.reportedUserId}
+        />
+      )}
     </div>
   );
 };

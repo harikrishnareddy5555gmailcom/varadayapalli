@@ -30,8 +30,33 @@ export interface ProcessedFrameResult {
 export class VideoFrameProcessor {
   private readonly frameManager = new VideoFrameLifecycleManager();
   private lastKeptPtsUs = -1;
+  private nextTargetPtsUs = -1;
   private cachedCanvas: OffscreenCanvas | null = null;
   private cachedCtx: OffscreenCanvasRenderingContext2D | null = null;
+
+  public stats = {
+    totalFrames: 0,
+    zeroCopyFrames: 0,
+    canvasFrames: 0,
+    droppedFrames: 0,
+    ptsIntervalsUs: [] as number[],
+  };
+
+  public getStats() {
+    return { ...this.stats };
+  }
+
+  public resetStats() {
+    this.stats = {
+      totalFrames: 0,
+      zeroCopyFrames: 0,
+      canvasFrames: 0,
+      droppedFrames: 0,
+      ptsIntervalsUs: [],
+    };
+    this.lastKeptPtsUs = -1;
+    this.nextTargetPtsUs = -1;
+  }
 
   processFrame(
     frame: FrameLike & {
@@ -44,17 +69,39 @@ export class VideoFrameProcessor {
     options: FrameProcessingOptions,
   ): ProcessedFrameResult {
     const ptsUs = frame.timestamp ?? 0;
+    this.stats.totalFrames++;
 
-    // 1. FPS Reduction Decision (Timestamp-based frame selection)
+    // 1. FPS Reduction Decision (Timeline-accumulator based frame selection for smooth VFR/CFR cadence)
     if (options.fpsAction === 'reduce' && options.targetFps && options.targetFps > 0) {
       const frameIntervalUs = Math.round(1000000 / options.targetFps);
-      if (this.lastKeptPtsUs >= 0 && ptsUs - this.lastKeptPtsUs < frameIntervalUs * 0.9) {
-        // Drop frame intentionally to achieve target FPS
+      const halfIntervalUs = Math.round(frameIntervalUs / 2);
+
+      if (this.nextTargetPtsUs < 0) {
+        // Anchor timeline to the first frame
+        this.nextTargetPtsUs = ptsUs + frameIntervalUs;
+      } else if (ptsUs < this.nextTargetPtsUs - halfIntervalUs) {
+        // Frame is closer to previous target slot than next slot -> drop to maintain target rate
+        this.stats.droppedFrames++;
         this.frameManager.release(frame);
         return { frame, ptsUs, isKept: false };
+      } else {
+        // Frame reached or exceeded target slot -> keep
+        if (ptsUs - this.nextTargetPtsUs > frameIntervalUs) {
+          // Large timestamp gap/pause in source: resync timeline to prevent runaway catchup
+          this.nextTargetPtsUs = ptsUs + frameIntervalUs;
+        } else {
+          // Advance smoothly by target interval
+          this.nextTargetPtsUs += frameIntervalUs;
+        }
       }
     }
 
+    if (this.lastKeptPtsUs >= 0) {
+      const deltaUs = ptsUs - this.lastKeptPtsUs;
+      if (this.stats.ptsIntervalsUs.length < 50) {
+        this.stats.ptsIntervalsUs.push(deltaUs);
+      }
+    }
     this.lastKeptPtsUs = ptsUs;
 
     // 2. Orientation & Resolution Scaling Calculation
@@ -83,6 +130,7 @@ export class VideoFrameProcessor {
       displayDims.width === targetWidth &&
       displayDims.height === targetHeight
     ) {
+      this.stats.zeroCopyFrames++;
       return { frame, ptsUs, isKept: true };
     }
 
@@ -134,6 +182,7 @@ export class VideoFrameProcessor {
           } catch {
             // Guard against already closed
           }
+          this.stats.canvasFrames++;
           return { frame: processed, ptsUs, isKept: true };
         }
       } catch (err) {
