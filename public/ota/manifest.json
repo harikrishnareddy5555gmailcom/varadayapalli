@@ -1,11 +1,11 @@
 {
-  "version": "2026.09.27.5",
-  "releaseDate": "2026-09-27T16:04:57.424Z",
+  "version": "2026.12.30.3",
+  "releaseDate": "2026-12-30T16:22:56.942Z",
   "minNativeVersion": "1.0.511",
   "minNativeBuild": 511,
   "apiCompatibilityVersion": "v1",
-  "bundleUrl": "https://varadayapalli.vercel.app/ota/releases/2026.09.27.5/bundle.zip",
-  "sha256": "414029364dc87a61bfe80fcbad1a98e2e8669aa64a86de60719e47cafbbae48d",
+  "bundleUrl": "https://varadayapalli.vercel.app/ota/releases/2026.12.30.3/bundle.zip",
+  "sha256": "856c8ea9df09fdaf379d5baec20f3cb1e88b71503f5022ebe91668f390e0a65f",
   "mandatory": false,
-  "changelog": "Over-The-Air web bundle update 2026.09.27.5"
+  "changelog": "Over-The-Air web bundle update 2026.12.30.3"
 }

@@ -1,73 +1,91 @@
-# Welcome to your Lovable project
+# Varadayapalli Village Connect
 
-## Project info
+A full-stack community platform built for **Varadayapalli** village — available on **Web (PWA)** and **Android** (Capacitor 8).
 
-**URL**: https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID
+Connects villagers in one place for daily updates, memories, events, polls, complaints, donations, local businesses, live tournament scoring, and community management.
 
-## How can I edit this code?
+---
 
-There are several ways of editing your application.
+## Features
 
-**Use Lovable**
+- **Community Feed & Village Statuses** — Posts, likes, nested comments, 24-hour statuses/stories, announcements, and shareable post links.
+- **Memories Gallery** — Multi-photo and multi-video uploads with adaptive in-browser video compression, upload queue concurrency control, reactions, and comments.
+- **Events & Smart Reminders** — Village events, sub-programs, and automated local/push notifications.
+- **Live Games & Tournaments** — Real-time Kabaddi & Cricket scoring, timers, teams, player stats, and commentary.
+- **Donations & Expense Tracking** — Transparent campaigns, donations, expenses, and audit reports (English & Telugu).
+- **Discussions, Polls & Complaints** — Community threads, live voting, and village issue tracking with status updates.
+- **Business Directory & Village Map** — Local shops/services and interactive Leaflet map view.
+- **Teams & Documents** — Volunteer teams, tasks, team chat, and cached village documents.
+- **Admin Dashboard** — User approvals, village management, payment settings, reports, account deletion workflow, and audit logs.
+- **AI Village Assistant** — Built-in assistant backed by Supabase Edge Functions.
 
-Simply visit the [Lovable Project](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and start prompting.
+---
 
-Changes made via Lovable will be committed automatically to this repo.
+## Tech Stack
 
-**Use your preferred IDE**
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui (Radix UI), TanStack React Query
+- **Mobile:** Capacitor 8 (Android), Push Notifications, Local Notifications, Biometric/App Lock, OTA Web Bundle Updates
+- **Backend:** Supabase (PostgreSQL, Auth, Realtime, Edge Functions, `pg_cron` + `pg_net`)
+- **Media:** Cloudinary & Cloudflare R2 with adaptive client-side video compression
+- **Email Delivery:** Brevo (password reset & automated weekly superadmin digest)
+- **Maps & Charts:** Leaflet, Recharts
 
-If you want to work locally using your own IDE, you can clone this repo and push changes. Pushed changes will also be reflected in Lovable.
+---
 
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
+## Reliability & Performance Architecture
 
-Follow these steps:
+- **Supabase Request Pipeline** (`src/lib/supabaseRequestPipeline.ts`) — Singleflight GET deduplication, priority FIFO queue (auth prioritized, max 3 concurrent calls per tab), 15s request timeout, and circuit breaker with exponential jittered cooldown.
+- **Realtime Coalescing** (`src/hooks/useVillageLiveUpdates.ts`) — Single multiplexed WebSocket channel per user with debounced/jittered active-only invalidation and background safety-net reconciliation.
+- **Multi-Layer Caching** — Persistent React Query cache (`localStorage`), Service Worker cache (`public/sw.js`) for static assets & Cloudinary images, and offline mutation queue (`src/lib/offlineQueue.ts`).
+- **Automated Maintenance** — Supabase `pg_cron` scheduled jobs for hourly status cleanup, daily account deletions, weekly Brevo superadmin digest, and mid-week keep-alive.
 
-```sh
-# Step 1: Clone the repository using the project's Git URL.
-git clone <YOUR_GIT_URL>
+---
 
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
+## Local Development
 
-# Step 3: Install the necessary dependencies.
-npm i
+```bash
+# 1. Install dependencies
+npm install
 
-# Step 4: Start the development server with auto-reloading and an instant preview.
+# 2. Configure environment variables
+# Create a .env file with your Supabase & Cloudinary configuration:
+# VITE_SUPABASE_URL=
+# VITE_SUPABASE_ANON_KEY=
+# VITE_CLOUDINARY_CLOUD_NAME=
+# VITE_CLOUDINARY_UPLOAD_PRESET=
+
+# 3. Start the dev server
 npm run dev
 ```
 
-**Edit a file directly in GitHub**
+---
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+## Build & Testing
 
-**Use GitHub Codespaces**
+```bash
+# Run unit tests
+npm test
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+# Production web build (+ OTA manifest generation)
+npm run build
 
-## What technologies are used for this project?
+# Sync web assets to Android (Capacitor)
+npx cap sync android
 
-This project is built with:
+# Build signed release Android APK
+npm run build:apk
+```
 
-- Vite
-- TypeScript
-- React
-- shadcn-ui
-- Tailwind CSS
+---
 
-## How can I deploy this project?
+## Deployment
 
-Simply open [Lovable](https://lovable.dev/projects/REPLACE_WITH_PROJECT_ID) and click on Share -> Publish.
+- **Web Hosting:** Deploy directly from the `main` branch on **Vercel**.
+- **Backend:** Deploy Supabase migrations and Edge Functions under `supabase/` via the Supabase CLI.
+- **Android:** Synced with Capacitor (`android/`), with `public/ota/releases/` excluded from APK packaging to keep the installer slim (`~8 MB`).
 
-## Can I connect a custom domain to my Lovable project?
+---
 
-Yes, you can!
+## Author & Ownership
 
-To connect a domain, navigate to Project > Settings > Domains and click Connect Domain.
-
-Read more here: [Setting up a custom domain](https://docs.lovable.dev/features/custom-domain#custom-domain)
+Built and maintained by **Hari Krishna Reddy** for **Varadayapalli**.
