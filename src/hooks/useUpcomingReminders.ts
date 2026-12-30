@@ -88,7 +88,7 @@ export function useUpcomingReminders({ villageId, userId }: UseUpcomingReminders
   const { data: events = [] } = useQuery<UpcomingEvent[]>({
     queryKey: ['upcoming-events-reminders', villageId],
     enabled: !!villageId && !!userId,
-    refetchInterval: 60_000,
+    refetchInterval: 15 * 60_000,
     queryFn: async () => {
       const now = new Date();
       const past1Hour = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
@@ -111,7 +111,7 @@ export function useUpcomingReminders({ villageId, userId }: UseUpcomingReminders
   const { data: programs = [] } = useQuery<UpcomingProgram[]>({
     queryKey: ['upcoming-programs-reminders', eventIds.join(',')],
     enabled: eventIds.length > 0,
-    refetchInterval: 60_000,
+    refetchInterval: 15 * 60_000,
     queryFn: async () => {
       const { data, error } = await (supabase as any)
         .from('event_programs')
@@ -139,7 +139,7 @@ export function useUpcomingReminders({ villageId, userId }: UseUpcomingReminders
   const { data: games = [] } = useQuery<UpcomingGame[]>({
     queryKey: ['upcoming-games-reminders', villageId],
     enabled: !!villageId && !!userId,
-    refetchInterval: 60_000,
+    refetchInterval: 15 * 60_000,
     queryFn: async () => {
       const now = new Date();
       const past1Hour = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
@@ -148,6 +148,7 @@ export function useUpcomingReminders({ villageId, userId }: UseUpcomingReminders
       const { data, error } = await (supabase as any)
         .from('games')
         .select('id, title, game_type, festival_date, venue, status')
+        .eq('village_id', villageId)
         .eq('status', 'planned')
         .gte('festival_date', past1Hour)
         .lte('festival_date', next7Days);

@@ -15,7 +15,10 @@ type LiveTableConfig = {
   queryPrefixes: string[];
 };
 
-const FAST_REFRESH_MS = 60_000;
+const FAST_REFRESH_MS = 2 * 60_000;
+const REALTIME_FALLBACK_REFRESH_MS = 10 * 60_000;
+const INVALIDATION_DEBOUNCE_MS = 1000;
+const INVALIDATION_JITTER_MS = 1000;
 
 const REALTIME_MANAGED_KEYS = new Set([
   'games',
@@ -320,6 +323,28 @@ export const useVillageLiveUpdates = () => {
     });
     channelsRef.current = [];
 
+    // Coalesce bursty realtime events with debounce + jitter to prevent thundering herd
+    const pendingPrefixes = new Set<string>();
+    let flushTimer: number | null = null;
+
+    const scheduleInvalidation = (prefixes: string[]) => {
+      for (const prefix of prefixes) {
+        pendingPrefixes.add(prefix);
+      }
+      if (flushTimer !== null) return;
+      const delay = INVALIDATION_DEBOUNCE_MS + Math.floor(Math.random() * INVALIDATION_JITTER_MS);
+      flushTimer = window.setTimeout(() => {
+        flushTimer = null;
+        if (pendingPrefixes.size === 0) return;
+        const batch = Array.from(pendingPrefixes);
+        pendingPrefixes.clear();
+        queryClient.invalidateQueries({
+          predicate: (query) => matchesQueryPrefix(query.queryKey, batch),
+          refetchType: 'active',
+        });
+      }, delay);
+    };
+
     const channelName = villageId ? `live:all:${villageId}` : 'live:all:global';
     const channel = supabase.channel(channelName);
 
@@ -460,9 +485,7 @@ export const useVillageLiveUpdates = () => {
             return;
           }
 
-          queryClient.invalidateQueries({
-            predicate: (query) => matchesQueryPrefix(query.queryKey, config.queryPrefixes),
-          });
+          scheduleInvalidation(config.queryPrefixes);
         }
       );
     });
@@ -478,6 +501,11 @@ export const useVillageLiveUpdates = () => {
     channelsRef.current.push(channel);
 
     return () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flushTimer = null;
+      }
+      pendingPrefixes.clear();
       supabase.removeChannel(channel);
       channelsRef.current = [];
     };
@@ -486,35 +514,78 @@ export const useVillageLiveUpdates = () => {
   useEffect(() => {
     if (!user) return;
 
-    const refreshActiveData = () => {
+    let lastConnectedRefreshAt = 0;
+    let lastRecoveryAt = 0;
+    let recoveryTimer: number | null = null;
+    const RECOVERY_COOLDOWN_MS = 60_000;
+
+    const refreshActiveData = (force = false) => {
       if (document.hidden || !navigator.onLine) return;
 
       const isSocketConnected = typeof supabase.realtime?.isConnected === 'function'
         ? supabase.realtime.isConnected()
         : false;
 
-      ACTIVE_REFRESH_QUERY_KEYS
-        .filter((queryKey) => {
-          if (!statusFeatureAvailable && queryKey[0] === 'village-statuses') return false;
-          
-          // Skip polling only for tables fully supported by Supabase Realtime in production
-          if (isSocketConnected && REALTIME_MANAGED_KEYS.has(String(queryKey[0]))) {
-            return false;
-          }
-          return true;
-        })
-        .forEach((queryKey) => {
+      // When Realtime WebSocket is healthy, only run a slow safety-net reconcile every 10 minutes
+      // instead of polling all active queries every 60s across 100-1000+ users.
+      const now = Date.now();
+      if (!force && isSocketConnected) {
+        if (lastConnectedRefreshAt > 0 && now - lastConnectedRefreshAt < REALTIME_FALLBACK_REFRESH_MS) {
+          return;
+        }
+        lastConnectedRefreshAt = now;
+      }
+
+      const keysToRefresh = ACTIVE_REFRESH_QUERY_KEYS.filter((queryKey) => {
+        if (!statusFeatureAvailable && queryKey[0] === 'village-statuses') return false;
+        if (!force && isSocketConnected && REALTIME_MANAGED_KEYS.has(String(queryKey[0]))) {
+          return false;
+        }
+        return true;
+      });
+
+      // Stagger batch slightly so connected tabs don't fire simultaneously
+      const jitterDelay = Math.floor(Math.random() * 2000);
+      window.setTimeout(() => {
+        if (document.hidden || !navigator.onLine) return;
+        keysToRefresh.forEach((queryKey) => {
           queryClient.refetchQueries({
             queryKey: [...queryKey],
             type: 'active',
           });
         });
+      }, jitterDelay);
     };
 
-    const intervalId = window.setInterval(refreshActiveData, FAST_REFRESH_MS);
+    const scheduleRecoverySync = () => {
+      if (document.hidden || !navigator.onLine) return;
+      const now = Date.now();
+      if (lastRecoveryAt > 0 && now - lastRecoveryAt < RECOVERY_COOLDOWN_MS) return;
+      lastRecoveryAt = now;
+      if (recoveryTimer !== null) return;
+      const jitterDelay = 1000 + Math.floor(Math.random() * 2000);
+      recoveryTimer = window.setTimeout(() => {
+        recoveryTimer = null;
+        refreshActiveData(true);
+      }, jitterDelay);
+    };
+
+    const onVisibilityChange = () => {
+      if (!document.hidden) scheduleRecoverySync();
+    };
+
+    const intervalId = window.setInterval(() => refreshActiveData(false), FAST_REFRESH_MS);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('online', scheduleRecoverySync);
 
     return () => {
       window.clearInterval(intervalId);
+      if (recoveryTimer !== null) {
+        window.clearTimeout(recoveryTimer);
+        recoveryTimer = null;
+      }
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('online', scheduleRecoverySync);
     };
   }, [queryClient, statusFeatureAvailable, user]);
 };

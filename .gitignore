@@ -1,16 +1,21 @@
 # Logs
 logs
 *.log
+hs_err_*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
+build-output.txt
 
+# Build & Dependencies
 node_modules
 dist
 dist-ssr
 *.local
+
+# Environment secrets
 .env
 .env.*
 !.env.example
@@ -27,16 +32,29 @@ android/local.properties
 *.njsproj
 *.sln
 *.sw?
+
+# Archives (keep OTA release bundles only)
 *.zip
 !public/ota/releases/**/bundle.zip
+
+# Supabase CLI temp files
 supabase/.temp/
 
 # Allow vendored package dist
 !packages/media-engine/dist/**
 
-# Generated E2E media fixtures (>1GB, exceeds GitHub 100MB limit)
+# E2E generated reports & large media fixtures
 e2e/fixtures/media/
+e2e/report/
+e2e/results/
 
-.env
-.env.*
-!.env.example
+# Local scratch, one-off scripts & phase diagnostic reports
+scratch/
+fix_sql.cjs
+script.cjs
+"!prev)}"
+PHASE_*.md
+FINAL_PORTABILITY_AUDIT_REPORT.md
+MOBILE_PLATFORM_AND_OTA_READINESS_REPORT.md
+STATUS_FEATURE_CHANGELOG.md
+implementation_plan.md

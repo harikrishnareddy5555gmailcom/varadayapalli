@@ -188,9 +188,12 @@ export function sanitizeUserFacingErrorMessage(
   return clean;
 }
 
+import { supabaseRequestPipeline } from './supabaseRequestPipeline';
+
 /**
  * Secure fetch wrapper for Supabase client:
- * Catches any network/HTTP exceptions and redacts sensitive URLs and headers before rethrowing.
+ * Routes all Supabase calls through the concurrency-limited, timeout-guarded,
+ * circuit-breaking request pipeline, and redacts sensitive URLs/headers on error.
  */
 export async function secureSupabaseFetch(
   input: RequestInfo | URL,
@@ -202,7 +205,7 @@ export async function secureSupabaseFetch(
   }
 
   try {
-    return await fetch(input, init);
+    return await supabaseRequestPipeline.execute(input, init, fetch);
   } catch (err: unknown) {
     if (err instanceof Error) {
       err.message = redactSensitiveText(err.message);

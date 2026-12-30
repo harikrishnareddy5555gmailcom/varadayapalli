@@ -524,8 +524,8 @@ function AppBehaviorManager() {
       return;
     }
 
-    const HEARTBEAT_INTERVAL_MS = 60_000;
-    const MIN_COOLDOWN_MS = 15_000;
+    const HEARTBEAT_INTERVAL_MS = 120_000;
+    const MIN_COOLDOWN_MS = 30_000;
     const MAX_BACKOFF_MS = 5 * 60_000;
     let inFlight = false;
     let lastAttemptAt = 0;
