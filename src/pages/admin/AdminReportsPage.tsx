@@ -67,7 +67,7 @@ export const AdminReportsPage: React.FC = () => {
   const [dismissTarget, setDismissTarget] = useState<ContentReport | null>(null);
   const [dismissNotes, setDismissNotes] = useState('');
 
-  const { data: reports = [], isLoading, isRefetching, refetch } = useQuery({
+  const { data: reports = [], isLoading, isError, error, isRefetching, refetch } = useQuery({
     queryKey: ['admin-content-reports', statusFilter, contentTypeFilter],
     queryFn: async () => {
       const res = await getAdminContentReports({
@@ -250,6 +250,18 @@ export const AdminReportsPage: React.FC = () => {
         <div className="py-16 text-center space-y-3">
           <Loader2 className="w-8 h-8 animate-spin mx-auto text-muted-foreground" />
           <p className="text-xs text-muted-foreground">Loading community reports...</p>
+        </div>
+      ) : isError ? (
+        <div className="py-12 text-center border border-destructive/30 rounded-2xl bg-destructive/10 space-y-3 p-6">
+          <AlertTriangle className="w-10 h-10 text-destructive mx-auto" />
+          <h3 className="font-semibold text-base text-destructive">Failed to Load Content Reports</h3>
+          <p className="text-xs text-muted-foreground max-w-md mx-auto">
+            {(error as Error)?.message || 'Permission denied or server error while loading reports.'}
+          </p>
+          <Button variant="outline" size="sm" onClick={() => refetch()} className="gap-1.5 rounded-xl">
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </Button>
         </div>
       ) : filteredReports.length === 0 ? (
         <div className="py-16 text-center border rounded-2xl bg-card space-y-3 p-6">

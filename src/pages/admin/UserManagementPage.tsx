@@ -45,17 +45,38 @@ const ROLE_ORDER: Record<string, number> = {
   user: 4,
 };
 
-const ONLINE_WINDOW_MS = 2 * 60 * 1000;
+const ONLINE_WINDOW_MS = 3 * 60 * 1000;
+const MIN_VALID_TIMESTAMP_MS = new Date('2020-01-01T00:00:00Z').getTime();
 
-const isUserOnline = (lastSeenAt?: string | null, nowMs = Date.now()) => {
+const hasValidLastSeen = (lastSeenAt?: string | null) => {
   if (!lastSeenAt) return false;
   const lastSeenMs = new Date(lastSeenAt).getTime();
-  if (!Number.isFinite(lastSeenMs)) return false;
+  return Number.isFinite(lastSeenMs) && lastSeenMs >= MIN_VALID_TIMESTAMP_MS;
+};
+
+const isUserOnline = (lastSeenAt?: string | null, nowMs = Date.now()) => {
+  if (!hasValidLastSeen(lastSeenAt)) return false;
+  const lastSeenMs = new Date(lastSeenAt!).getTime();
   return nowMs - lastSeenMs <= ONLINE_WINDOW_MS;
 };
 
-const formatLastSeen = (lastSeenAt: string, nowMs: number) =>
-  formatDistance(new Date(lastSeenAt), new Date(nowMs), { addSuffix: true });
+const formatLastSeenExact = (lastSeenAt?: string | null) => {
+  if (!hasValidLastSeen(lastSeenAt)) return null;
+  return new Date(lastSeenAt!).toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
+const formatLastSeen = (lastSeenAt?: string | null, nowMs = Date.now(), activeSecondsTotal?: number | null) => {
+  if (!hasValidLastSeen(lastSeenAt)) {
+    return Number(activeSecondsTotal ?? 0) >= 60 ? 'Recently signed out' : 'Not active yet';
+  }
+  return formatDistance(new Date(lastSeenAt!), new Date(nowMs), { addSuffix: true });
+};
 
 const formatActiveHours = (seconds?: number | null) => {
   const totalSeconds = Math.max(0, Number(seconds ?? 0));
@@ -123,7 +144,7 @@ const UserManagementPage: React.FC = () => {
   const { data: serverNow } = useQuery({
     queryKey: ['server-time', 'admin-users-activity'],
     enabled: showActiveStatus,
-    refetchInterval: showActiveStatus ? 5000 : false,
+    refetchInterval: showActiveStatus ? 30_000 : false,
     queryFn: async () => {
       const { data, error } = await (supabase as any).rpc('get_server_time');
       if (error) throw error;
@@ -150,7 +171,7 @@ const UserManagementPage: React.FC = () => {
 
   const { data: users = [], isLoading } = useQuery({
     queryKey: ['all-users', filterStatus, currentVillage?.id, showActiveStatus],
-    refetchInterval: showActiveStatus ? 5000 : false,
+    refetchInterval: showActiveStatus ? 30_000 : false,
     queryFn: async () => {
       let q = supabase
         .from('profiles')
@@ -479,7 +500,9 @@ const UserManagementPage: React.FC = () => {
     return u.full_name?.toLowerCase().includes(search.toLowerCase()) ||
       u.mobile_number?.includes(search);
   });
-  const activeNowCount = (users as any[]).filter((u: any) => isUserOnline(u.last_seen_at, activityNowMs)).length;
+  const activeNowCount = (users as any[]).filter(
+    (u: any) => u.user_id === currentUser?.id || isUserOnline(u.last_seen_at, activityNowMs)
+  ).length;
   const inactiveCount = Math.max(0, (users as any[]).length - activeNowCount);
   const alertEligibleAdmins = (users as any[]).filter((u: any) => u._topRole === 'admin' && u.status === 'active');
 
@@ -503,9 +526,7 @@ const UserManagementPage: React.FC = () => {
   const canChangeRole = (u: any) => {
     if (u.user_id === currentUser?.id) return false;
     if (u._topRole === 'super_admin') return false;
-    if (isSuperAdmin) return true;
-    if (isAdmin) return !u.role_change_locked;
-    return false;
+    return isSuperAdmin;
   };
 
   const canBan = (u: any) => {
@@ -755,7 +776,7 @@ const UserManagementPage: React.FC = () => {
               const isFemale   = u.gender === 'Female';
               const isRoleUpdating = assignRole.isPending && assignRole.variables?.userId === u.user_id;
               const isProtectionUpdating = toggleRoleProtection.isPending && toggleRoleProtection.variables?.userId === u.user_id;
-              const online = isUserOnline(u.last_seen_at, activityNowMs);
+              const online = u.user_id === currentUser?.id || isUserOnline(u.last_seen_at, activityNowMs);
 
               return (
                 <div
@@ -769,24 +790,35 @@ const UserManagementPage: React.FC = () => {
                     setViewTargetUser(u);
                   }}
                 >
-                  {/* Avatar */}
-                  <Avatar className="w-9 h-9 flex-shrink-0">
-                    {u.avatar_url ? (
-                      <img src={u.avatar_url} alt="" className="w-full h-full rounded-full object-cover" />
-                    ) : (
-                      <AvatarFallback className={cn(
-                        'font-bold text-sm',
-                        isFemale ? 'bg-pink-100 text-pink-700' : 'bg-primary/15 text-primary'
-                      )}>
-                        {u.full_name?.charAt(0)?.toUpperCase() ?? 'U'}
-                      </AvatarFallback>
+                  {/* Avatar with live presence dot */}
+                  <div className="relative flex-shrink-0">
+                    <Avatar className="w-10 h-10 sm:w-9 sm:h-9">
+                      {u.avatar_url ? (
+                        <img src={u.avatar_url} alt="" className="w-full h-full rounded-full object-cover" />
+                      ) : (
+                        <AvatarFallback className={cn(
+                          'font-bold text-sm',
+                          isFemale ? 'bg-pink-100 text-pink-700' : 'bg-primary/15 text-primary'
+                        )}>
+                          {u.full_name?.charAt(0)?.toUpperCase() ?? 'U'}
+                        </AvatarFallback>
+                      )}
+                    </Avatar>
+                    {showActiveStatus && (
+                      <span
+                        className={cn(
+                          'absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-card',
+                          online ? 'bg-emerald-500 animate-pulse' : 'bg-muted-foreground/40'
+                        )}
+                        aria-label={online ? 'Active now' : 'Offline'}
+                      />
                     )}
-                  </Avatar>
+                  </div>
 
                   {/* Info */}
-                  <div className="flex-1 min-w-0">
+                  <div className="flex-1 min-w-0 space-y-1">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <p className="font-semibold text-sm text-foreground truncate max-w-[140px] sm:max-w-none">{u.full_name}</p>
+                      <p className="font-semibold text-sm text-foreground truncate max-w-[165px] sm:max-w-none">{u.full_name}</p>
                       {isFemale && <span className="text-xs text-pink-500">♀</span>}
                       <Badge className={cn('text-[9px] px-1.5 py-0 h-4 border flex-shrink-0', ROLE_BADGE[topRole] ?? ROLE_BADGE.user)}>
                         {(topRole === 'super_admin' || topRole === 'admin') ? '👑 Admin' : topRole === 'moderator' ? '🛡 Moderator' : 'User'}
@@ -802,28 +834,47 @@ const UserManagementPage: React.FC = () => {
                         </Badge>
                       )}
                     </div>
-                    <div className="flex items-center gap-2 flex-wrap mt-0.5">
-                      <span className={cn('border rounded-full px-2 py-0 text-[10px] font-medium leading-5', STATUS_COLOR[u.status] ?? STATUS_COLOR.pending)}>
+
+                    {/* Account metadata */}
+                    <div className="flex items-center gap-x-2 gap-y-1 flex-wrap">
+                      <span className={cn('border rounded-full px-2 py-0 text-[10px] font-medium leading-4', STATUS_COLOR[u.status] ?? STATUS_COLOR.pending)}>
                         {u.status}
                       </span>
                       <span className="text-[10px] text-muted-foreground">
                         📱 {getMobileDisplay(u)}
                       </span>
-                      <span className="text-[10px] text-muted-foreground">
-                        {formatDistanceToNow(new Date(u.created_at), { addSuffix: true })}
+                      <span className="text-[10px] text-muted-foreground hidden sm:inline">
+                        Joined {formatDistanceToNow(new Date(u.created_at), { addSuffix: true })}
                       </span>
-                      {showActiveStatus && (
-                        <>
-                          <span className={cn('text-[10px] font-medium', online ? 'text-green-600' : 'text-muted-foreground')}>
-                            {online ? 'Active now' : (u.last_seen_at ? `Last active ${formatLastSeen(u.last_seen_at, activityNowMs)}` : 'Not active yet')}
-                          </span>
-                          <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
-                            <Clock size={10} />
-                            {formatActiveHours(u.active_seconds_total)}
-                          </span>
-                        </>
-                      )}
                     </div>
+
+                    {/* Presence & active time row (clean on mobile & desktop) */}
+                    {showActiveStatus && (
+                      <div className="flex items-center gap-x-2 gap-y-1 flex-wrap text-[10px]">
+                        {online ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-600 dark:text-emerald-400">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                            Active now
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-muted-foreground">
+                            <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground/40 flex-shrink-0" />
+                            {hasValidLastSeen(u.last_seen_at) ? (
+                              <>
+                                <span>Last active {formatLastSeen(u.last_seen_at, activityNowMs, u.active_seconds_total)}</span>
+                                <span className="hidden sm:inline opacity-75">· {formatLastSeenExact(u.last_seen_at)}</span>
+                              </>
+                            ) : (
+                              <span>{formatLastSeen(u.last_seen_at, activityNowMs, u.active_seconds_total)}</span>
+                            )}
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 rounded-full bg-muted/70 px-1.5 py-0.5 text-muted-foreground font-medium">
+                          <Clock size={10} />
+                          {formatActiveHours(u.active_seconds_total)}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   {/* Actions */}
@@ -1219,12 +1270,26 @@ const UserManagementPage: React.FC = () => {
                   <div className="grid grid-cols-3 gap-2 border-b pb-2">
                     <span className="font-medium text-muted-foreground">Last Seen</span>
                     <span className="col-span-2 text-foreground text-xs">
-                      {isUserOnline(viewTargetUser.last_seen_at, activityNowMs)
-                        ? <span className="text-green-600 font-medium">Active now</span>
-                        : (viewTargetUser.last_seen_at
-                            ? formatLastSeen(viewTargetUser.last_seen_at, activityNowMs)
-                            : 'Not active yet'
-                          )
+                      {viewTargetUser.user_id === currentUser?.id || isUserOnline(viewTargetUser.last_seen_at, activityNowMs)
+                        ? (
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-600 dark:text-emerald-400 font-medium">
+                            <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                            Active now
+                          </span>
+                        )
+                        : (
+                          <div className="space-y-0.5">
+                            <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                              <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
+                              {formatLastSeen(viewTargetUser.last_seen_at, activityNowMs, viewTargetUser.active_seconds_total)}
+                            </span>
+                            {formatLastSeenExact(viewTargetUser.last_seen_at) && (
+                              <p className="text-[11px] text-muted-foreground/80 pl-3.5">
+                                {formatLastSeenExact(viewTargetUser.last_seen_at)}
+                              </p>
+                            )}
+                          </div>
+                        )
                       }
                     </span>
                   </div>

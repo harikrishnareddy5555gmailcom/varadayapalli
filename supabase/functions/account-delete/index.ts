@@ -356,11 +356,65 @@ serve(async (req: Request) => {
         return json({ error: "Forbidden: You do not have permission to execute permanent account deletion." }, 403, req);
       }
 
-      const targetUserId = body?.targetUserId;
-      const requestId = body?.requestId;
+      let targetUserId: string | null = body?.targetUserId || null;
+      const requestId: string | null = body?.requestId || null;
+
+      // Fallback: resolve targetUserId from requestId if omitted or null (e.g. already-deleted/orphaned request)
+      if (!targetUserId && requestId) {
+        const { data: reqRow, error: reqLookupErr } = await adminClient
+          .from("account_deletion_requests")
+          .select("id, user_id, user_full_name, status")
+          .eq("id", requestId)
+          .maybeSingle();
+
+        if (reqLookupErr) {
+          return json({ error: `Failed to lookup deletion request: ${reqLookupErr.message}` }, 500, req);
+        }
+
+        if (!reqRow) {
+          return json({ error: "Deletion request record not found." }, 404, req);
+        }
+
+        if (reqRow.user_id) {
+          targetUserId = reqRow.user_id;
+        } else {
+          // User auth row was already removed (user_id set to NULL by ON DELETE SET NULL)
+          const nowIso = new Date().toISOString();
+          await adminClient
+            .from("account_deletion_requests")
+            .update({
+              status: "completed",
+              reviewed_by: callerUser.id,
+              reviewed_at: nowIso,
+              completed_at: nowIso,
+            })
+            .eq("id", requestId);
+
+          return json({
+            success: true,
+            alreadyDeleted: true,
+            message: "Orphaned deletion request resolved — user account was already deleted.",
+            requestId,
+          }, 200, req);
+        }
+      }
 
       if (!targetUserId) {
-        return json({ error: "Missing required targetUserId." }, 400, req);
+        return json({ error: "Missing required targetUserId or requestId." }, 400, req);
+      }
+
+      // Protection safeguard: NEVER allow deleting a super_admin (even by another delegated admin)
+      const { data: targetRoleRow } = await adminClient
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", targetUserId)
+        .eq("role", "super_admin")
+        .maybeSingle();
+
+      if (targetRoleRow) {
+        return json({
+          error: "Protected account: Super Admin accounts cannot be deleted.",
+        }, 403, req);
       }
 
       // Check target user exists

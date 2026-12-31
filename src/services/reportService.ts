@@ -9,6 +9,7 @@ export type ReportContentType =
   | 'event'
   | 'poll'
   | 'complaint'
+  | 'business'
   | 'user';
 
 export type ReportReason =
@@ -228,6 +229,7 @@ export async function resolveContentReport(params: {
         event: 'events',
         poll: 'polls',
         complaint: 'complaints',
+        business: 'businesses',
       };
       const targetTable = tableMap[params.contentType];
       if (targetTable) {

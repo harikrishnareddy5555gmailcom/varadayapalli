@@ -22,8 +22,8 @@ export interface AppVersionInfo {
  */
 export const WEB_BUNDLE_VERSION = import.meta.env.VITE_WEB_BUNDLE_VERSION || '2026.12.30.1';
 export const API_COMPATIBILITY_VERSION = 'v1';
-export const FALLBACK_NATIVE_VERSION = '1.0.512';
-export const FALLBACK_NATIVE_BUILD = '512';
+export const FALLBACK_NATIVE_VERSION = '1.0.513';
+export const FALLBACK_NATIVE_BUILD = '513';
 export const APP_DISPLAY_NAME = 'Varadayapalli Village Connect';
 
 /**

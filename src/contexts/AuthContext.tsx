@@ -1302,15 +1302,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // ================= SIGN OUT =================
   const signOut = useCallback(async () => {
     try {
-      if (user?.id) {
-        await supabase
-          .from('profiles')
-          .update({ last_seen_at: '1970-01-01T00:00:00Z' })
-          .eq('user_id', user.id);
-      }
       await authSignOut();
     } catch (e) {
-      console.error('Error resetting active status on logout:', e);
+      console.error('Error during sign out:', e);
     } finally {
       if (typeof window !== 'undefined') {
         window.localStorage.removeItem('vc-query-cache:v1');

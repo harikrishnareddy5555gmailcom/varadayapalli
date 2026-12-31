@@ -41,6 +41,8 @@ const REALTIME_MANAGED_KEYS = new Set([
 const matchesQueryPrefix = (queryKey: readonly unknown[], prefixes: string[]) =>
   prefixes.includes(String(queryKey[0] ?? ''));
 
+// Keep the global channel lean for Supabase Free Tier (Nano 512MB RAM).
+// Subscribing every user to ~39 tables inflates realtime.subscription & WAL buffers.
 const LIVE_TABLES: LiveTableConfig[] = [
   {
     table: 'posts',
@@ -66,53 +68,9 @@ const LIVE_TABLES: LiveTableConfig[] = [
     queryPrefixes: ['all-votes', 'my-votes', 'vote-details', 'polls'],
   },
   {
-    table: 'villages',
-    queryPrefixes: ['villages', 'map-businesses', 'map-complaints', 'village-payment'],
-  },
-  {
     table: 'events',
     villageScoped: true,
     queryPrefixes: ['events', 'stats-events'],
-  },
-  {
-    table: 'event_programs',
-    queryPrefixes: ['events', 'event-programs'],
-  },
-  {
-    table: 'discussions',
-    villageScoped: true,
-    queryPrefixes: ['discussions', 'stats-activity'],
-  },
-  {
-    table: 'discussion_replies',
-    queryPrefixes: ['discussions', 'discussion-replies'],
-  },
-  {
-    table: 'projects',
-    villageScoped: true,
-    queryPrefixes: ['projects'],
-  },
-  {
-    table: 'project_updates',
-    queryPrefixes: ['projects', 'project-updates'],
-  },
-  {
-    table: 'teams',
-    villageScoped: true,
-    queryPrefixes: ['teams'],
-  },
-  {
-    table: 'team_tasks',
-    queryPrefixes: ['teams', 'team-tasks'],
-  },
-  {
-    table: 'team_members',
-    queryPrefixes: ['teams', 'team-members', 'village-users'],
-  },
-  {
-    table: 'businesses',
-    villageScoped: true,
-    queryPrefixes: ['businesses', 'map-businesses'],
   },
   {
     table: 'profiles',
@@ -125,19 +83,7 @@ const LIVE_TABLES: LiveTableConfig[] = [
       'village-users',
       'stats-members',
       'notifications',
-      'teams',
-      'team-members',
-      'discussions',
-      'events',
-      'projects',
-      'posts',
-      'businesses',
-      'memories',
     ],
-  },
-  {
-    table: 'user_roles',
-    queryPrefixes: ['all-users', 'pending-users', 'active-users-count', 'v-admin-roles', 'aperms', 'all-perms'],
   },
   {
     table: 'memories',
@@ -150,84 +96,8 @@ const LIVE_TABLES: LiveTableConfig[] = [
     queryPrefixes: ['village-statuses', 'notifications'],
   },
   {
-    table: 'village_status_views',
-    queryPrefixes: ['village-statuses'],
-  },
-  {
-    table: 'village_status_reactions',
-    queryPrefixes: ['village-statuses'],
-  },
-  {
-    table: 'village_status_hidden_users',
-    queryPrefixes: ['village-statuses', 'village-status-hidden-ids'],
-  },
-  {
-    table: 'village_notification_settings',
-    queryPrefixes: ['village-notification-settings', 'notifications'],
-  },
-  {
     table: 'memory_comments',
     queryPrefixes: ['memories', 'memory-comments'],
-  },
-  {
-    table: 'donations',
-    villageScoped: true,
-    queryPrefixes: ['dons', 'total-donations-count', 'stats-donations'],
-  },
-  {
-    table: 'expenses',
-    villageScoped: true,
-    queryPrefixes: ['exps'],
-  },
-  {
-    table: 'donation_campaigns',
-    villageScoped: true,
-    queryPrefixes: ['camps', 'dons', 'exps'],
-  },
-  {
-    table: 'games',
-    villageScoped: true,
-    queryPrefixes: ['games'],
-  },
-  {
-    table: 'game_teams',
-    queryPrefixes: ['games', 'game-teams', 'game-teams-all'],
-  },
-  {
-    table: 'game_team_members',
-    queryPrefixes: ['games', 'game-team-members'],
-  },
-  {
-    table: 'scores',
-    queryPrefixes: ['games', 'game-scores', 'game-scores-all'],
-  },
-  {
-    table: 'game_commentary',
-    queryPrefixes: ['game-commentary'],
-  },
-  {
-    table: 'game_permissions',
-    queryPrefixes: ['game-permissions'],
-  },
-  {
-    table: 'game_timers',
-    queryPrefixes: ['games', 'game-timer', 'game-timers-all'],
-  },
-  {
-    table: 'game_kabaddi_states',
-    queryPrefixes: ['game-kabaddi-state'],
-  },
-  {
-    table: 'game_cricket_states',
-    queryPrefixes: ['game-cricket-state'],
-  },
-  {
-    table: 'game_cricket_player_stats',
-    queryPrefixes: ['game-cricket-player-stats'],
-  },
-  {
-    table: 'game_memories',
-    queryPrefixes: ['game-memories'],
   },
 ];
 

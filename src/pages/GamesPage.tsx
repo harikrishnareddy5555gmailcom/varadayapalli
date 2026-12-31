@@ -17,6 +17,7 @@ import { useVillage } from '@/contexts/VillageContext';
 import { supabase } from '@/services/supabaseService';
 import { toast } from 'sonner';
 import { useOverlayBackNavigation } from '@/hooks/useOverlayBackNavigation';
+import { useLiveGameUpdates } from '@/hooks/useLiveGameUpdates';
 import { useTranslation } from '@/contexts/LanguageContext';
 import { CricketMatchPage } from '@/components/games/cricket/CricketMatchPage';
 import { CricketBallEditDraft } from '@/components/games/cricket/types';
@@ -415,10 +416,30 @@ const GamesPage: React.FC = () => {
     return () => clearInterval(id);
   }, []);
 
+  const gamesQuery = useQuery({
+    queryKey: ['games', villageId],
+    enabled: !!villageId,
+    queryFn: async () => {
+      const { data, error } = await supabase.from('games').select('*')
+        .eq('village_id', villageId)
+        .order('festival_date', { ascending: false, nullsFirst: false })
+        .order('created_at', { ascending: false });
+      if (error) throw error;
+      return (data ?? []) as GameRow[];
+    },
+  });
+
+  const games = gamesQuery.data ?? [];
+  const gameIds = games.map(g => g.id);
+  const hasLiveGame = games.some(
+    (g) => g.status === 'live' || g.status === 'ongoing' || g.status === 'active'
+  );
+  useLiveGameUpdates({ villageId, enabled: hasLiveGame });
+
   const serverTimeQuery = useQuery({
     queryKey: ['server-time'],
-    enabled: !!user?.id,
-    refetchInterval: 30_000,
+    enabled: !!user?.id && hasLiveGame,
+    refetchInterval: hasLiveGame ? 60_000 : false,
     queryFn: async () => {
       const { data, error } = await (supabase as any).rpc('get_server_time');
       if (error) throw error;
@@ -435,22 +456,6 @@ const GamesPage: React.FC = () => {
   }, [serverTimeQuery.data]);
 
   const syncedNow = now + serverNowOffsetMs;
-
-  const gamesQuery = useQuery({
-    queryKey: ['games', villageId],
-    enabled: !!villageId,
-    queryFn: async () => {
-      const { data, error } = await supabase.from('games').select('*')
-        .eq('village_id', villageId)
-        .order('festival_date', { ascending: false, nullsFirst: false })
-        .order('created_at', { ascending: false });
-      if (error) throw error;
-      return (data ?? []) as GameRow[];
-    },
-  });
-
-  const games = gamesQuery.data ?? [];
-  const gameIds = games.map(g => g.id);
 
   const allTeamsQuery = useQuery({
     queryKey: ['game-teams-all', gameIds],

@@ -120,6 +120,7 @@ const BusinessDirectoryPage: React.FC = () => {
   const [deleteBusinessId, setDeleteBusinessId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ items: MediaItem[]; index: number } | null>(null);
   const [mapKey, setMapKey] = useState(0);
+  const [selectedBusiness, setSelectedBusiness] = useState<any | null>(null);
   const [reportTarget, setReportTarget] = useState<{
     contentType: 'business';
     contentId: string;

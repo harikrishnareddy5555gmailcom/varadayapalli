@@ -39,6 +39,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { supabase } from "@/services/supabaseService";
 import { OtaUpdateBanner } from "@/components/OtaUpdateBanner";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { initializeOtaBootGuard, confirmOtaBootSuccess } from "@/lib/ota/otaService";
 
 const LoginPage = React.lazy(() => import("@/pages/auth/LoginPage"));
@@ -595,10 +596,35 @@ function AppBehaviorManager() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("beforeunload", onBeforeUnload);
 
+    // Native Android/iOS background/foreground lifecycle hook
+    let removeAppStateListener: (() => void) | null = null;
+    if (Capacitor.isNativePlatform()) {
+      void import("@capacitor/app")
+        .then(({ App: NativeApp }) =>
+          NativeApp.addListener("appStateChange", ({ isActive }) => {
+            if (!isActive) {
+              void recordActivity(true, true);
+            } else {
+              activityStartedAtRef.current = Date.now();
+              void recordActivity(false);
+            }
+          })
+        )
+        .then((handle) => {
+          removeAppStateListener = () => {
+            void handle.remove().catch(() => {});
+          };
+        })
+        .catch(() => {});
+    }
+
     return () => {
       window.clearInterval(intervalId);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("beforeunload", onBeforeUnload);
+      if (removeAppStateListener) {
+        removeAppStateListener();
+      }
     };
   }, [profile?.status, user?.id]);
 
@@ -844,15 +870,17 @@ const App = () => (
               <VillageProvider>
                 <AppBehaviorManager />
                 <OtaUpdateBanner />
-                <React.Suspense
-                  fallback={
-                    <div className="flex items-center justify-center min-h-[40vh] p-6 text-emerald-600">
-                      <Loader2 size={32} className="animate-spin" />
-                    </div>
-                  }
-                >
-                  <AppRoutes />
-                </React.Suspense>
+                <ErrorBoundary>
+                  <React.Suspense
+                    fallback={
+                      <div className="flex items-center justify-center min-h-[40vh] p-6 text-emerald-600">
+                        <Loader2 size={32} className="animate-spin" />
+                      </div>
+                    }
+                  >
+                    <AppRoutes />
+                  </React.Suspense>
+                </ErrorBoundary>
               </VillageProvider>
             </AuthProvider>
           </LanguageProvider>

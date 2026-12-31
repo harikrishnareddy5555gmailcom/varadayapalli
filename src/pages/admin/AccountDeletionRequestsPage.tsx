@@ -137,15 +137,20 @@ export const AccountDeletionRequestsPage: React.FC = () => {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: async ({ requestId, userId }: { requestId: string; userId: string }) => {
-      const res = await superAdminExecutePermanentDelete(requestId, userId);
+    mutationFn: async ({ requestId, userId }: { requestId: string; userId?: string | null }) => {
+      const res = await superAdminExecutePermanentDelete(requestId, userId ?? null);
       if (!res.success) throw new Error(res.error || 'Failed to delete user');
       return res;
     },
     onSuccess: (data) => {
-      toast.success('Account permanently deleted and purged from system.');
+      toast.success(
+        data.alreadyDeleted
+          ? 'Orphaned deletion request resolved — user account was already deleted.'
+          : 'Account permanently deleted and purged from system.'
+      );
       setDeleteAlertOpen(false);
       setTargetForDelete(null);
+      setTypedConfirm('');
       queryClient.invalidateQueries({ queryKey: ['admin-account-deletion-requests'] });
       queryClient.invalidateQueries({ queryKey: ['all-users'] });
       queryClient.invalidateQueries({ queryKey: ['active-users-count'] });
@@ -515,8 +520,15 @@ export const AccountDeletionRequestsPage: React.FC = () => {
               <div className="space-y-3 text-xs text-left">
                 <p>
                   You are about to permanently delete the account of{' '}
-                  <strong className="text-foreground">{targetForDelete?.profiles?.full_name || 'User'}</strong>.
+                  <strong className="text-foreground">
+                    {targetForDelete?.user_full_name || targetForDelete?.profiles?.full_name || 'User'}
+                  </strong>.
                 </p>
+                {!targetForDelete?.user_id && (
+                  <p className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400">
+                    Note: This user's auth account is already removed. Confirming will mark this orphaned request as completed.
+                  </p>
+                )}
                 <div className="p-3 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive space-y-1.5 text-left">
                   <p className="font-bold text-foreground">Data Destruction & Retention Rules:</p>
                   <p>• <strong>Personal Auth & Profile:</strong> User account, login credentials, and session tokens are completely destroyed.</p>

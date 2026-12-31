@@ -259,15 +259,19 @@ export async function superAdminRejectDeletionRequest(
  */
 export async function superAdminExecutePermanentDelete(
   requestId: string,
-  targetUserId: string,
-): Promise<{ success: boolean; error?: string; cloudinaryResult?: string }> {
+  targetUserId?: string | null,
+): Promise<{ success: boolean; error?: string; cloudinaryResult?: string; alreadyDeleted?: boolean; message?: string }> {
   try {
+    const payload: Record<string, unknown> = {
+      action: 'super_admin_execute_delete',
+      requestId,
+    };
+    if (targetUserId) {
+      payload.targetUserId = targetUserId;
+    }
+
     const { data, error } = await supabase.functions.invoke('account-delete', {
-      body: {
-        action: 'super_admin_execute_delete',
-        requestId,
-        targetUserId,
-      },
+      body: payload,
     });
 
     if (error) {
@@ -297,6 +301,8 @@ export async function superAdminExecutePermanentDelete(
     return {
       success: true,
       cloudinaryResult: data.cloudinaryResult,
+      alreadyDeleted: Boolean(data.alreadyDeleted),
+      message: data.message,
     };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Network error deleting user account.' };
