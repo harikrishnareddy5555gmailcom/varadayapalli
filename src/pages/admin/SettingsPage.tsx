@@ -98,6 +98,31 @@ const SettingsPage: React.FC = () => {
   const [latInput, setLatInput] = useState(currentVillage?.latitude?.toString() ?? '');
   const [lngInput, setLngInput] = useState(currentVillage?.longitude?.toString() ?? '');
 
+  const [aiAssistantEnabled, setAiAssistantEnabled] = useState<boolean>(
+    Boolean((currentVillage as any)?.ai_assistant_enabled)
+  );
+
+  const toggleAiAssistant = useMutation({
+    mutationFn: async (enabled: boolean) => {
+      if (!currentVillage) return enabled;
+      const { error } = await (supabase as any)
+        .from('villages')
+        .update({ ai_assistant_enabled: enabled })
+        .eq('id', currentVillage.id);
+      if (error) throw error;
+      return enabled;
+    },
+    onSuccess: async (enabled) => {
+      setAiAssistantEnabled(enabled);
+      await refreshVillage();
+      queryClient.invalidateQueries({ queryKey: ['villages'] });
+      toast.success(enabled ? 'Village AI enabled for all users' : 'Village AI disabled for regular users');
+    },
+    onError: (err: Error) => {
+      toast.error(err.message || 'Failed to update Village AI setting');
+    },
+  });
+
   // Password reset method toggles (cast to any since types not yet regenerated)
   const [resetEmailEnabled, setResetEmailEnabled] = useState<boolean>(
     (currentVillage as any)?.reset_via_email_enabled ?? true
@@ -652,6 +677,25 @@ const SettingsPage: React.FC = () => {
                 : <><Save size={14} className="mr-2" />Save Recovery Settings</>
               }
             </Button>
+          </div>
+        </div>
+      )}
+
+      {isSuperAdmin && (
+        <div className="vcp-card p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="font-semibold text-foreground">Village AI Page (Feature Control)</h2>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                When disabled, the Village AI page is hidden and disabled for all regular users and admins. Super Admin can still preview it.
+              </p>
+            </div>
+            <Switch
+              checked={aiAssistantEnabled}
+              disabled={toggleAiAssistant.isPending}
+              onCheckedChange={(val) => toggleAiAssistant.mutate(val)}
+              className="flex-shrink-0 mt-1"
+            />
           </div>
         </div>
       )}

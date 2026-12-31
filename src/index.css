@@ -219,14 +219,17 @@
   /* Sidebar link */
   .nav-link {
     @apply flex items-center gap-2.5 px-3 py-1.5 rounded-lg text-[13px] font-medium transition-all duration-150;
+    color: hsl(var(--sidebar-foreground) / 0.88);
   }
   .nav-link:hover {
     background: hsl(var(--sidebar-accent));
-    color: hsl(var(--sidebar-accent-foreground));
+    color: hsl(var(--sidebar-foreground));
   }
-  .nav-link.active {
+  .nav-link.active,
+  .nav-link.active:hover {
     background: hsl(var(--sidebar-primary));
     color: hsl(var(--sidebar-primary-foreground));
+    font-weight: 600;
   }
 
   /* Telugu text helper */

@@ -74,8 +74,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
   const { language, setLanguage, t } = useTranslation();
   const location = useLocation();
   const isAdmin = role === 'admin' || role === 'super_admin' || role === 'moderator';
-  const appDownloadUrl = (currentVillage as any)?.app_download_url as string | undefined;
-  const appVersion = (currentVillage as any)?.app_version as string | undefined;
+  const isSuperAdmin = role === 'super_admin';
+  const aiAssistantEnabled = Boolean((currentVillage as any)?.ai_assistant_enabled);
 
   const handleSignOut = async () => {
     await signOut();
@@ -121,22 +121,27 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
       <nav className="flex-1 px-2 py-1 space-y-0.5 overflow-y-auto">
         {navItems
           .filter((item) => !item.adminOnly && !item.superAdminOnly)
+          .filter((item) => item.to !== '/ai-assistant' || aiAssistantEnabled || isSuperAdmin)
           .map((item) => {
             const labelText = language === 'te' ? item.labelTe : item.label;
+            const isActive = location.pathname === item.to || location.pathname.startsWith(item.to + '/');
             return (
               <Link
                 key={item.to}
                 to={item.to}
                 onClick={onClose}
                 className={cn(
-                  "nav-link transition-all duration-300 transform hover:translate-x-1.5 hover:shadow-md hover:bg-sidebar-accent/50",
-                  location.pathname === item.to || location.pathname.startsWith(item.to + '/')
-                    ? 'active border-l-4 border-l-primary shadow-sm bg-primary/10 text-primary'
-                    : 'text-sidebar-foreground/80'
+                  "nav-link",
+                  isActive && "active shadow-sm"
                 )}
               >
                 {item.icon}
                 <span className="flex-1">{labelText}</span>
+                {item.to === '/ai-assistant' && !aiAssistantEnabled && isSuperAdmin && (
+                  <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-200 border border-amber-400/40">
+                    Off
+                  </span>
+                )}
               </Link>
             );
           })}
@@ -152,16 +157,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
               .filter(item => !item.superAdminOnly || role === 'super_admin')
               .map((item) => {
                 const labelText = language === 'te' ? item.labelTe : item.label;
+                const isActive = location.pathname === item.to || location.pathname.startsWith(item.to + '/');
                 return (
                   <Link
                     key={item.to}
                     to={item.to}
                     onClick={onClose}
                     className={cn(
-                      "nav-link transition-all duration-300 transform hover:translate-x-1.5 hover:shadow-md hover:bg-sidebar-accent/50",
-                      location.pathname === item.to || location.pathname.startsWith(item.to + '/')
-                        ? 'active border-l-4 border-l-primary shadow-sm bg-primary/10 text-primary'
-                        : 'text-sidebar-foreground/80'
+                      "nav-link",
+                      isActive && "active shadow-sm"
                     )}
                   >
                     {item.icon}
@@ -175,18 +179,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
 
       {/* User Profile Footer */}
       <div className="px-2 py-2 border-t border-sidebar-border space-y-1">
-        {!Capacitor.isNativePlatform() && appDownloadUrl && (
-          <Link
-            to="/download"
-            onClick={onClose}
-            className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar-primary text-sidebar-primary-foreground hover:opacity-90 transition-opacity text-xs font-semibold"
-          >
-            <Download size={13} />
-            <span className="truncate">{t('Download App')}{appVersion ? ` ${appVersion}` : ''}</span>
-          </Link>
-        )}
-
-        {/* Share App Link (shown in both APK & Website) */}
+        {/* Share App Link (high contrast in both Light & Dark themes) */}
         <button
           type="button"
           onClick={async () => {
@@ -210,7 +203,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
             }
             if (onClose) onClose();
           }}
-          className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600/25 transition-colors text-xs font-semibold"
+          className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar-accent text-sidebar-foreground hover:bg-sidebar-primary hover:text-sidebar-primary-foreground transition-colors text-xs font-semibold border border-sidebar-border"
         >
           <Share2 size={13} />
           <span className="truncate">{language === 'te' ? 'యాప్ లింక్ షేర్ చేయండి' : 'Share App Link'}</span>

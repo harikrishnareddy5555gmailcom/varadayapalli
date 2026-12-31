@@ -180,6 +180,35 @@ async function fetchLiveWeather(
 }
 
 export default function AiAssistantPage() {
+  const { role } = useAuth();
+  const { currentVillage } = useVillage();
+  const { language } = useTranslation();
+  const aiEnabled = Boolean((currentVillage as any)?.ai_assistant_enabled);
+
+  if (!aiEnabled && role !== "super_admin") {
+    return (
+      <div className="flex min-h-[65vh] items-center justify-center px-5 py-12">
+        <div className="w-full max-w-md rounded-2xl border bg-card p-6 text-center shadow-sm space-y-3">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 text-primary text-2xl">
+            ✨
+          </div>
+          <h2 className="text-lg font-bold text-foreground">
+            {language === "te" ? "గ్రామ AI త్వరలో వస్తోంది" : "Village AI Coming Soon"}
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            {language === "te"
+              ? "ఈ ఫీచర్ ప్రస్తుతం అభివృద్ధిలో ఉంది. పూర్తయిన తర్వాత అందరికీ అందుబాటులోకి వస్తుంది."
+              : "This feature is currently disabled while improvements are in progress. It will be enabled for everyone soon."}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return <AiAssistantInner />;
+}
+
+function AiAssistantInner() {
   const { user } = useAuth();
   const { currentVillage } = useVillage();
   const { language, t } = useTranslation();
