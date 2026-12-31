@@ -5,9 +5,11 @@ import {
   Briefcase, Calendar, AlertTriangle, Building2,
   LogOut, MapPin, BarChart3, Globe,
   Menu, X, IndianRupee, BookUser, Sun, Moon, Shield, ShieldAlert,
-  BookHeart, Vote, CreditCard, Trophy, FolderArchive, Download, Sparkles,
+  BookHeart, Vote, CreditCard, Trophy, FolderArchive, Download, Share2, Sparkles,
   Trash2, Flag
 } from 'lucide-react';
+import { Capacitor } from '@capacitor/core';
+import { toast } from 'sonner';
 import { useAuth } from '@/contexts/AuthContext';
 import { useVillage } from '@/contexts/VillageContext';
 import { useTheme } from '@/contexts/ThemeContext';
@@ -173,19 +175,46 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
 
       {/* User Profile Footer */}
       <div className="px-2 py-2 border-t border-sidebar-border space-y-1">
-        {appDownloadUrl && (
-          <button
-            type="button"
-            onClick={() => {
-              void downloadFile(appDownloadUrl, APP_RELEASE_FILENAME);
-              if (onClose) onClose();
-            }}
-            className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar-primary text-sidebar-primary-foreground hover:opacity-90 transition-opacity text-xs font-semibold animate-pulse"
+        {!Capacitor.isNativePlatform() && appDownloadUrl && (
+          <Link
+            to="/download"
+            onClick={onClose}
+            className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar-primary text-sidebar-primary-foreground hover:opacity-90 transition-opacity text-xs font-semibold"
           >
             <Download size={13} />
             <span className="truncate">{t('Download App')}{appVersion ? ` ${appVersion}` : ''}</span>
-          </button>
+          </Link>
         )}
+
+        {/* Share App Link (shown in both APK & Website) */}
+        <button
+          type="button"
+          onClick={async () => {
+            const shareUrl = 'https://varadayapalli.vercel.app/download';
+            const shareText = language === 'te'
+              ? 'వరదాయపల్లి విలేజ్ కనెక్ట్ యాప్ డౌన్‌లోడ్ చేసుకోండి:'
+              : 'Download Varadayapalli Village Connect app:';
+            try {
+              if (navigator.share) {
+                await navigator.share({
+                  title: 'Varadayapalli Village Connect',
+                  text: shareText,
+                  url: shareUrl,
+                });
+              } else if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(shareUrl);
+                toast.success(language === 'te' ? 'యాప్ లింక్ కాపీ అయింది!' : 'App link copied to clipboard!');
+              }
+            } catch {
+              // User cancelled share dialog
+            }
+            if (onClose) onClose();
+          }}
+          className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-600/25 transition-colors text-xs font-semibold"
+        >
+          <Share2 size={13} />
+          <span className="truncate">{language === 'te' ? 'యాప్ లింక్ షేర్ చేయండి' : 'Share App Link'}</span>
+        </button>
 
         {/* Language Toggle */}
         <button
