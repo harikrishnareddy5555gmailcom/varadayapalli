@@ -131,8 +131,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
                 to={item.to}
                 onClick={onClose}
                 className={cn(
-                  "nav-link",
-                  isActive && "active shadow-sm"
+                  "nav-link transition-all duration-300 transform hover:translate-x-1.5 hover:shadow-md",
+                  isActive && "active border-l-4 border-l-sidebar-foreground/30 shadow-sm"
                 )}
               >
                 {item.icon}
@@ -164,8 +164,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
                     to={item.to}
                     onClick={onClose}
                     className={cn(
-                      "nav-link",
-                      isActive && "active shadow-sm"
+                      "nav-link transition-all duration-300 transform hover:translate-x-1.5 hover:shadow-md",
+                      isActive && "active border-l-4 border-l-sidebar-foreground/30 shadow-sm"
                     )}
                   >
                     {item.icon}
@@ -203,7 +203,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobile, onClose }) => {
             }
             if (onClose) onClose();
           }}
-          className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar-accent text-sidebar-foreground hover:bg-sidebar-primary hover:text-sidebar-primary-foreground transition-colors text-xs font-semibold border border-sidebar-border"
+          className="w-full flex items-center gap-2 px-3 py-1.5 rounded-lg bg-sidebar-accent text-sidebar-foreground hover:bg-sidebar-primary hover:text-sidebar-primary-foreground transition-all duration-300 transform hover:translate-x-1 hover:shadow-md text-xs font-semibold border border-sidebar-border"
         >
           <Share2 size={13} />
           <span className="truncate">{language === 'te' ? 'యాప్ లింక్ షేర్ చేయండి' : 'Share App Link'}</span>
