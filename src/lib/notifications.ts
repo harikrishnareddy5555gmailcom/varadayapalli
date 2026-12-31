@@ -18,7 +18,7 @@ interface BroadcastVillageNotificationArgs {
   villageId: string;
   title: string;
   message: string;
-  type?: 'general' | 'alert' | 'event' | 'complaint' | 'status' | 'feed';
+  type?: 'general' | 'alert' | 'event' | 'complaint' | 'status' | 'feed' | 'announcement' | 'complaint_update';
   actionUrl?: string | null;
   referenceId?: string | null;
   excludeUserId?: string | null;
